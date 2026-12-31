@@ -1,0 +1,16 @@
+[package]
+name = "tv"
+description = "Playlists, programme guides, and which guide belongs to which channel"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+jiff.workspace = true
+quick-xml.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true
