@@ -107,7 +107,6 @@ pub struct Motion {
     pub room_open: Spring,
     pub sx: Spring,
     pub sy: Spring,
-    pub aside: Spring,
     /// Scroll of the open page of a title.
     pub ly: Spring,
     /// How far the closed drawer is dragged: posters of the row ride on it.
@@ -168,7 +167,6 @@ impl Motion {
             room_open: Spring::unit(g.room_open, Tune::PANEL),
             sx: Spring::px(state.sx, Tune::SCROLL),
             sy: Spring::px(state.sy, Tune::SCROLL),
-            aside: Spring::px(state.aside, Tune::SCROLL),
             ly: Spring::px(state.ly, Tune::SCROLL),
             lift: Spring::px(0., Tune::DRAWER),
             posters: HashMap::new(),
@@ -200,7 +198,6 @@ impl Motion {
         let resized = frame != self.frame;
         self.frame = frame;
         let g = layout::layout(state, frame, aspect);
-        self.aside.goal = state.aside;
         self.ly.goal = state.ly;
         self.aim_parts(&g, resized);
         if state.mini {
@@ -394,10 +391,6 @@ impl Motion {
         self.on_pixels(self.ly.get())
     }
 
-    pub fn aside_scroll(&self) -> f32 {
-        self.on_pixels(self.aside.get())
-    }
-
     /// A poster comes to rest with its edges on whole pixels.
     fn settled(&self, goal: layout::Poster) -> layout::Poster {
         // An even width gives a whole height: posters are two by three.
@@ -431,7 +424,7 @@ impl Motion {
     }
 
     fn advance(&mut self, state: &State, dt: f32, reduced: bool) -> bool {
-        let mut moving = self.tx.step(dt, reduced) | self.aside.step(dt, reduced) | self.ly.step(dt, reduced);
+        let mut moving = self.tx.step(dt, reduced) | self.ly.step(dt, reduced);
         for card in &mut self.cards {
             moving |= card.y.step(dt, reduced) | card.scale.step(dt, reduced);
         }
@@ -646,7 +639,7 @@ mod tests {
             s
         };
         let mut places = vec![place(View::Home, false, Page::Home), place(View::Home, true, Page::Home)];
-        places.extend([Page::Person, Page::Requests, Page::Settings].map(|page| place(View::Home, true, page)));
+        places.extend([Page::Person, Page::ThisPc, Page::Settings].map(|page| place(View::Home, true, page)));
         places.extend([false, true].map(|open| place(View::Title, open, Page::Home)));
         places.extend([View::Play, View::End, View::Find].map(|view| place(view, false, Page::Home)));
         places.push(State { mini: true, ..place(View::Home, true, Page::Person) });

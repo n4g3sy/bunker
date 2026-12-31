@@ -98,7 +98,7 @@ impl Screen {
             view => view,
         };
         view == View::Home
-            && !matches!(self.state.page, Page::Requests | Page::ThisPc | Page::Person)
+            && !matches!(self.state.page, Page::ThisPc | Page::Person)
             && (self.playing.is_none() || self.state.mini)
             && self.under.is_none()
     }
@@ -209,6 +209,7 @@ impl Screen {
             _ if self.titled() => &self.page.scroll,
             Page::Settings => &self.settings_page.scroll,
             Page::Collections => &self.front.shelves,
+            Page::Requests => &self.asks.scroll,
             page if page.is_dated() => &self.days(page).scroll,
             _ => &self.front.home,
         }
@@ -274,6 +275,7 @@ impl Screen {
             _ if self.titled() => self.title_page(room, window, cx),
             _ if self.walled() => self.wall_page(room, cx),
             Page::Collections => self.collections_front(room, window, cx),
+            Page::Requests => self.requests_front(room, window, cx),
             Page::Settings => self.settings(room, window, cx),
             Page::Calendar => self.calendar_page(room, window, cx),
             Page::History => {

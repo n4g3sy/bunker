@@ -684,23 +684,9 @@ impl Screen {
         let f = self.motion.frame;
         match self.state.page {
             Page::Person => layout::shelf_max(self.state.starring.len(), f),
-            Page::Requests => self.asks.arranged(f).max(f),
             Page::ThisPc => layout::drawer_max(Page::ThisPc, self.local_height(), f),
             _ => 0.,
         }
-    }
-
-    /// How far the column next to the posters scrolls, when the pointer is over it.
-    fn aside_max(&self) -> Option<f32> {
-        let f = self.motion.frame;
-        let x = f32::from(self.pointer.x);
-        let max = match self.state.page {
-            Page::Requests if x > f.w - layout::RIGHT - layout::aside_w(f) - 16. => {
-                self.asks.aside_max(f.h - f.drawer_top(Page::Requests))
-            }
-            _ => return None,
-        };
-        Some(max).filter(|max| *max > 0.)
     }
 
     /// Whether what ends is a drag: what is under it was not clicked.
@@ -1047,15 +1033,6 @@ impl Screen {
             return;
         }
         let rested = self.last_wheel.elapsed();
-        if let Some(max) = self.aside_max().filter(|_| self.state.open) {
-            let to = (self.state.aside + dy).clamp(0., max);
-            // At its top, the wheel closes the drawer as it does elsewhere.
-            if to != self.state.aside || dy > 0. {
-                self.state.aside = to;
-                self.last_wheel = Instant::now();
-                return self.changed(cx);
-            }
-        }
         {
             if self.state.sy <= 0. && dy < 0. {
                 // Only a new gesture closes it, not the end of the one that reached the top.
@@ -1148,14 +1125,12 @@ impl Screen {
             (View::Home, "escape") if !self.fronted() => self.close(window, cx),
             (View::Home, "enter" | "down") if typing && self.state.page == Page::Requests => {
                 window.focus(&self.focus, cx);
-                self.requests_key("down", window, cx);
+                self.walk_home("down", window, cx);
+                cx.notify();
             }
             _ if typing => return,
             (View::Home, key) if self.fronted() && self.front_key(key, window, cx) => {}
             (View::Home | View::Title, "menu") => self.quick_from_keys(window, cx),
-            (View::Home, "right" | "left" | "down" | "up" | "enter") if self.state.page == Page::Requests => {
-                self.requests_key(&stroke.key, window, cx);
-            }
             (View::Home, key @ ("right" | "left" | "down" | "up" | "enter"))
                 if self.walks() && self.walk_page(key, window, cx) => {}
             (View::Home, "down") => self.scroll_by(200., cx),
@@ -1255,7 +1230,7 @@ impl Render for Screen {
         let moving = self.motion.step(&self.state, now, reduced) | self.picture.step(reduced, window, cx);
         let moving = moving | self.step_film(reduced, cx) | self.preview.fading();
         let moving = moving | (!reduced && ui::anim::since(self.ours.1) < film::FADE);
-        let shown = [self.asks.entered, self.find.entered];
+        let shown = [self.find.entered];
         let still = self.title_in.done(600) && self.page_in.done(1300) && shown.iter().all(|e| e.done(1000));
         let entering = !reduced && !still;
         if moving || entering {

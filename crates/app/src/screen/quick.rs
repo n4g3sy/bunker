@@ -101,6 +101,7 @@ impl Screen {
             let Some(id) = self.spots.at() else { return };
             let title = match id.0 {
                 "hero" | "collection" => None,
+                _ if self.state.page == crate::state::Page::Requests && !self.titled() => None,
                 super::days::DAY => self.dated_title(id.1),
                 _ => Some(id.1),
             };

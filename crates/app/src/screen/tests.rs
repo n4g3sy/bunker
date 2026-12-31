@@ -217,10 +217,9 @@ fn the_menus_open_every_page(cx: &mut TestAppContext) {
     }
     // The pages that keep the look of before have a menu of their own.
     w.click("go-pc");
-    for tab in 5..7 {
-        w.click(&format!("rail-{tab}"));
-        w.at(View::Home, true, Page::from_tab(tab));
-    }
+    w.click("rail-5");
+    w.at(View::Home, true, Page::Requests);
+    w.click("go-pc");
     w.click("rail-0");
     assert_eq!(w.get(|s| s.state.view), View::Find);
     w.keys("escape");
@@ -498,6 +497,15 @@ fn seasons_are_chosen_and_asked_for(cx: &mut TestAppContext) {
     w.click("send-request");
     w.until("the film is on its way", |s| s.home.requests.iter().any(|r| r.name == "Sentinelle du marais"));
     assert_eq!(sent(&w), 2);
+    w.keys("escape");
+    w.at(View::Home, true, Page::Requests);
+    // With the keyboard, from the posters to what is done with one.
+    w.until("the suggestions are back", |s| s.asks.count() > 3);
+    w.keys("down right enter");
+    assert_eq!(w.get(|s| s.spots.at()), Some(("ask", 1)));
+    w.until("it is described", |s| s.asks.described());
+    w.keys("escape");
+    assert!(w.get(|s| !s.asks.described()));
     w.keys("escape");
     w.at(View::Home, true, Page::Requests);
     w.keys("escape");

@@ -172,8 +172,6 @@ pub struct State {
     /// The collection that is open, and its titles.
     pub collection: Option<usize>,
     pub shelf: Vec<usize>,
-    /// Scroll of the column next to the posters: names of the collections, side of the requests.
-    pub aside: f32,
 }
 
 impl State {
@@ -191,7 +189,7 @@ impl State {
         self.scenes = false;
         self.page = page;
         self.open = page != Page::Home || again;
-        (self.sy, self.aside) = (0., 0.);
+        self.sy = 0.;
         self.only = None;
         self.hot = None;
         self.trail.clear();
