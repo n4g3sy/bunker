@@ -50,6 +50,8 @@ pub struct Settings {
     pub next: Option<u32>,
     /// The film runs behind the picture.
     pub animate: bool,
+    /// The browser whose YouTube sign-in yt-dlp may use for trailers, as yt-dlp names it. None keeps it out.
+    pub trailers: Option<String>,
     /// The film covers the window rather than showing black bars.
     pub fill: bool,
     /// Output of the sound as mpv names it. None is the one of the desktop.
@@ -94,6 +96,7 @@ impl Default for Settings {
             notify: true,
             next: Some(10),
             animate: true,
+            trailers: None,
             fill: false,
             output: None,
             passthrough: false,
