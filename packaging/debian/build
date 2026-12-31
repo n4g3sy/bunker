@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# The .deb of a binary that is built already: `packaging/debian/build target/release/bunker <folder>`.
+# Made on Debian 13, it also installs on newer Debian and Ubuntu releases.
+set -euo pipefail
+bin=$(realpath "$1") out=$(realpath "$2") here=$(realpath "$(dirname "$0")")
+version=$("$here/../version")
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+root=$work/root
+"$here/../install.sh" "$bin" "$root/usr"
+strip "$root/usr/bin/bunker"
+# Debian keeps the licences there.
+install -d "$root/usr/share/doc/bunker"
+mv "$root/usr/share/licenses/bunker/"* "$root/usr/share/doc/bunker/"
+mv "$root/usr/share/doc/bunker/LICENSE" "$root/usr/share/doc/bunker/copyright"
+rm -r "$root/usr/share/licenses"
+# The libraries it is linked to, with the versions it needs.
+mkdir "$work/debian"
+printf 'Source: bunker\n\nPackage: bunker\nArchitecture: amd64\n' > "$work/debian/control"
+libraries=$(cd "$work" && dpkg-shlibdeps -O "$root/usr/bin/bunker" | sed -n 's/^shlibs:Depends=//p')
+mkdir "$root/DEBIAN"
+cat > "$root/DEBIAN/control" <<CONTROL
+Package: bunker
+Version: $version
+Architecture: amd64
+Maintainer: n4g3sy <349240751+n4g3sy@users.noreply.github.com>
+Installed-Size: $(du -sk "$root/usr" | cut -f1)
+Depends: $libraries, libegl1, libvulkan1, libwayland-client0, mesa-vulkan-drivers | vulkan-icd, hicolor-icon-theme
+Recommends: gnome-keyring | org.freedesktop.secrets, xdg-desktop-portal, yt-dlp, mesa-va-drivers | va-driver
+Suggests: python3-secretstorage
+Section: video
+Priority: optional
+Homepage: https://github.com/n4g3sy/bunker
+Description: Player for your Silo server and your IPTV playlists
+ Bunker plays the films and series of a Silo server, and the channels of M3U
+ playlists and Xtream logins, with a TV guide. It is a native Wayland
+ application with hardware decoding through mpv. It comes with no content.
+CONTROL
+dpkg-deb --build --root-owner-group "$root" "$out/bunker_${version}_amd64.deb"

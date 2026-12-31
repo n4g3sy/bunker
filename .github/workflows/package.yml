@@ -1,10 +1,10 @@
 name: Package
-# The packages, on demand: artifacts of the run, never published.
+# The packages, on demand. With `release`, they also go to a draft release, which only a person can publish.
 on:
   workflow_dispatch:
     inputs:
-      flatpak:
-        description: Build the Flatpak as well
+      release:
+        description: Draft a release with the packages (main only)
         type: boolean
         default: false
 concurrency:
@@ -26,9 +26,6 @@ jobs:
           pacman -Syu --noconfirm --needed clang cmake git mold rustup wayland-protocols \
             fontconfig freetype2 libglvnd libva libxkbcommon mesa mpv vulkan-swrast vulkan-icd-loader wayland
       - uses: actions/checkout@v7
-        with:
-          # The version counts the commits.
-          fetch-depth: 0
       - name: Build the package
         run: |
           # makepkg refuses to run as root.
@@ -49,8 +46,88 @@ jobs:
           name: bunker-arch
           path: packaging/arch/bunker-*.pkg.tar.zst
           retention-days: 14
+  debian:
+    runs-on: ubuntu-latest
+    container: debian:13
+    timeout-minutes: 60
+    steps:
+      - name: System packages
+        run: |
+          apt-get update -qq
+          DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
+            ca-certificates curl git build-essential pkg-config cmake clang mold libmpv-dev \
+            libegl-dev libgbm-dev libdrm-dev libva-dev libvulkan-dev libwayland-dev wayland-protocols \
+            libxkbcommon-dev libxkbcommon-x11-dev libx11-xcb-dev libxcb1-dev libfontconfig-dev libfreetype-dev \
+            libdbus-1-dev libudev-dev appstream desktop-file-utils
+      - uses: actions/checkout@v7
+      - name: What the desktop shows is well written
+        run: |
+          appstreamcli validate --no-net data/*.metainfo.xml
+          desktop-file-validate data/*.desktop
+          grep -q "<release version=\"$(packaging/version)\"" data/*.metainfo.xml
+      - name: Toolchain
+        run: |
+          curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          "$HOME/.cargo/bin/rustup" toolchain install
+      - name: Build the package
+        run: |
+          cargo build --release --locked -p bunker
+          packaging/debian/build target/release/bunker .
+      - name: It installs, and finds its libraries
+        run: |
+          DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends ./bunker_*.deb
+          ! ldd /usr/bin/bunker | grep 'not found'
+      - uses: actions/upload-artifact@v7
+        with:
+          name: bunker-debian
+          path: bunker_*.deb
+          retention-days: 14
+  ubuntu:
+    needs: debian
+    runs-on: ubuntu-latest
+    container: ubuntu:26.04
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: bunker-debian
+      - name: The package of Debian installs, and finds its libraries
+        run: |
+          apt-get update -qq
+          DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends ./bunker_*.deb
+          ! ldd /usr/bin/bunker | grep 'not found'
+  fedora:
+    runs-on: ubuntu-latest
+    container: fedora:latest
+    timeout-minutes: 60
+    steps:
+      - name: System packages
+        run: |
+          dnf install -y -q rpm-build git gcc gcc-c++ clang cmake mold pkgconf-pkg-config mpv-devel \
+            mesa-libEGL-devel mesa-libgbm-devel libdrm-devel libva-devel vulkan-loader-devel \
+            wayland-devel wayland-protocols-devel libxkbcommon-devel libxkbcommon-x11-devel libxcb-devel libX11-devel \
+            fontconfig-devel freetype-devel dbus-devel systemd-devel
+      - uses: actions/checkout@v7
+      - name: Toolchain
+        run: |
+          curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          "$HOME/.cargo/bin/rustup" toolchain install
+      - name: Build the package
+        run: |
+          cargo build --release --locked -p bunker
+          rpmbuild -bb packaging/fedora/bunker.spec -D "_rpmdir $PWD/rpm" \
+            -D "checkout $PWD" -D "version_ $(packaging/version)"
+      - name: It installs, and finds its libraries
+        run: |
+          dnf install -y -q --setopt=install_weak_deps=False rpm/x86_64/bunker-*.rpm
+          ! ldd /usr/bin/bunker | grep 'not found'
+      - uses: actions/upload-artifact@v7
+        with:
+          name: bunker-fedora
+          path: rpm/x86_64/bunker-*.rpm
+          retention-days: 14
   flatpak:
-    if: inputs.flatpak
     runs-on: ubuntu-latest
     container:
       image: ghcr.io/flathub-infra/flatpak-github-actions:freedesktop-26.08
@@ -72,3 +149,29 @@ jobs:
           manifest-path: packaging/flatpak.yml
           bundle: bunker.flatpak
           artifact-name: bunker-flatpak
+  draft:
+    if: inputs.release && github.ref == 'refs/heads/main'
+    needs: [arch, debian, ubuntu, fedora, flatpak]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v7
+        with:
+          path: built
+      - name: Draft the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(packaging/version)
+          # The names stay the same from one release to the next: the README links to them.
+          mkdir out
+          mv built/bunker-arch/*.pkg.tar.zst out/bunker-x86_64.pkg.tar.zst
+          mv built/bunker-debian/*.deb out/bunker-amd64.deb
+          mv built/bunker-fedora/*.rpm out/bunker-x86_64.rpm
+          mv built/bunker-flatpak/*.flatpak out/bunker.flatpak
+          (cd out && sha256sum * > SHA256SUMS)
+          # The tag is made when somebody publishes the draft.
+          gh release create "v$version" --draft --target "$GITHUB_SHA" --title "Bunker $version" \
+            --notes-file packaging/release.md out/*
