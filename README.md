@@ -14,7 +14,7 @@ It's written in Rust, plays through mpv, and uses your graphics card instead of 
 
 <img src="brand/screens/title.webp" width="100%" alt="A film's page: its artwork, poster, description, and buttons to resume or watch the trailer">
 
-<p align="center"><sub>A preview of the new interface, which is still being built.</sub></p>
+<p align="center"><sub>A preview of the new interface. Live TV has it today, and the other pages are on the way.</sub></p>
 
 > [!IMPORTANT]
 > **Bunker is only a player.** It doesn't come with films, series, channels or playlists. Bring your own Silo server, your own IPTV playlist, or both.
@@ -51,9 +51,10 @@ Bunker is in active development, and the first release isn't out yet.
 | Feature | Status |
 |:--|:--|
 | Silo library and playback | Working, in testing |
-| Live TV and guide | In progress |
+| Live TV: playlists, channels, search and player | Working, in testing |
+| Full TV guide and favourite channels | In progress |
 | Sport | In progress |
-| New interface | In progress |
+| New interface | Live TV done, other pages in progress |
 | Trailers inside the app | Planned |
 | Watching several channels at once | Planned, and off unless you turn it on |
 | Update checker | Planned |
@@ -78,7 +79,7 @@ rustup toolchain install
 cargo run --release -p bunker
 ```
 
-When it opens, enter your Silo server's address and sign in.
+When it opens, enter your Silo server's address and sign in. Then open Live TV to add a playlist.
 
 ## Questions
 
@@ -86,7 +87,7 @@ When it opens, enter your Silo server's address and sign in.
 No, and it never will. It plays what you already have.
 
 **Do I need a Silo server?**<br>
-For films and series, yes. Live TV will only need a playlist.
+For films and series, yes. Live TV only needs a playlist.
 
 **Which graphics cards work?**<br>
 AMD is what Bunker is tested on. NVIDIA hasn't been tried yet. HDR films play in standard range.
