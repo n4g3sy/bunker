@@ -62,4 +62,4 @@ Live channels come from two places behind one interface: the user's own M3U and 
 
 ## The first design, in short
 
-A silo goes up, a bunker goes down: three floors, one Silo colour each. Library is blue `#0034FB`, Live TV red `#F50B4F`, Sport orange `#FA7604`, on dark navy `#080D2B`, set in Archivo. `docs/design/*.dc.html` are the sources of a Claude Design canvas. Their pictures live in that canvas, so they are missing when a file is opened by itself. Fixtures, scores and channels in them are invented. The film art is from the [Blender open films](https://studio.blender.org/films/), CC BY.
+A silo goes up, a bunker goes down: three floors, one Silo colour each. Library is blue `#0034FB`, Live TV red `#F50B4F`, Sport orange `#FA7604`, on dark navy `#080D2B`, set in Archivo. `docs/design/*.dc.html` are the sources of a design canvas. Their pictures live in that canvas, so they are missing when a file is opened by itself. Fixtures, scores and channels in them are invented. The film art is from the [Blender open films](https://studio.blender.org/films/), CC BY.
