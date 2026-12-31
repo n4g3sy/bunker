@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use feeds::matches::{Favourite, League, Matches, Team, refresh_leagues, refresh_teams};
+use feeds::matches::{Favourite, Followed, League, Matches, Team, refresh_leagues, refresh_teams};
 use gpui::prelude::*;
 use gpui::{
     AnyElement, Context, Div, Entity, FontWeight, SharedString, Stateful, Subscription, UniformListScrollHandle,
@@ -25,7 +25,7 @@ const TILE_H: f32 = 118.;
 
 pub struct Teams {
     leagues: Vec<League>,
-    followed: (Vec<(League, bool)>, Vec<(Team, bool)>),
+    followed: Followed,
     /// By league or team: whether it is switched on.
     on: HashMap<String, bool>,
     /// The leagues that fit what was typed.
@@ -42,7 +42,7 @@ pub struct Teams {
 
 struct Read {
     leagues: Vec<League>,
-    followed: (Vec<(League, bool)>, Vec<(Team, bool)>),
+    followed: Followed,
 }
 
 fn read(store: &Matches) -> feeds::Result<Read> {
@@ -102,7 +102,7 @@ impl Live {
         });
         self.sport.teams = Some(Teams {
             leagues: Vec::new(),
-            followed: Default::default(),
+            followed: Followed::default(),
             on: HashMap::new(),
             shown: Vec::new(),
             league: None,
@@ -140,7 +140,7 @@ impl Live {
                 let Some(teams) = &mut this.sport.teams else { return };
                 match done {
                     Ok(read) => {
-                        let (leagues, some) = &read.followed;
+                        let Followed { leagues, teams: some } = &read.followed;
                         let ids = leagues.iter().map(|(l, on)| (l.id.clone(), *on));
                         teams.on = ids.chain(some.iter().map(|(t, on)| (t.id.clone(), *on))).collect();
                         (teams.leagues, teams.followed) = (read.leagues, read.followed);
@@ -199,6 +199,22 @@ impl Live {
             match on {
                 Some(on) => drop(teams.on.insert(id.clone(), on)),
                 None => drop(teams.on.remove(id)),
+            }
+        }
+        // The list of teams has names that guides use, and boards leave out.
+        if on == Some(true) {
+            let leagues = teams.leagues.iter().filter(|l| what.contains(&Favourite::League(l.id.clone())));
+            for league in leagues.cloned().collect::<Vec<_>>() {
+                let file = self.sport.file();
+                self.handle.spawn(async move {
+                    let done = match feeds::fetch::client() {
+                        Ok(client) => refresh_teams(&client, &file, &league, Timestamp::now()).await,
+                        Err(error) => Err(error),
+                    };
+                    if let Err(error) = done {
+                        log::warn!("teams of a league: {error}");
+                    }
+                });
             }
         }
         let file = self.sport.file();
@@ -426,7 +442,7 @@ impl Live {
     }
 
     fn all_followed(&self, teams: &Teams, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        let (leagues, some) = &teams.followed;
+        let Followed { leagues, teams: some } = &teams.followed;
         let mut rows = Vec::new();
         let leagues = leagues.iter().map(|(l, _)| {
             (Favourite::League(l.id.clone()), &l.id, &l.name, crest(picture(l).as_ref(), &l.name, 34., window, cx))
@@ -507,7 +523,9 @@ mod tests {
     use super::*;
 
     fn league(id: &str, sport: &str, name: &str) -> League {
-        League { id: id.into(), sport: sport.into(), name: name.into(), ..League::default() }
+        let mut league = League::default();
+        (league.id, league.sport, league.name) = (id.into(), sport.into(), name.into());
+        league
     }
 
     #[test]

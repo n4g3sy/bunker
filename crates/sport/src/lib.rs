@@ -461,6 +461,12 @@ struct Side {
     code: Option<Word>,
 }
 
+/// "Central Coast Mariners FC" as guides write it. A single word is left alone: it is often a city.
+fn without_club(name: &str) -> Option<&str> {
+    let short = [" FC", " AFC", " CF", " SC"].iter().find_map(|end| name.strip_suffix(end))?;
+    short.contains(' ').then_some(short)
+}
+
 /// How a text names a team.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Naming {
@@ -487,7 +493,8 @@ impl<'a> Matcher<'a> {
                 .chain(&team.aliases)
                 // Both teams of a derby are from the same place.
                 .filter(|n| !other.aliases.contains(n) && !team.nicknames.contains(n))
-                .filter_map(|n| words.known(n))
+                .flat_map(|n| [Some(n.as_str()), without_club(n)])
+                .filter_map(|n| words.known(n?))
                 .collect(),
             nicknames: all(&team.nicknames),
             code: team.code.as_ref().and_then(|c| words.known(c)).filter(|c| c.len() == 1).map(|c| c[0]),
@@ -534,6 +541,10 @@ impl<'a> Matcher<'a> {
             return Some((Confidence::Likely, Why::GuideNamesBoth));
         }
         let one = self.named(&p.title, &self.home).or(self.named(&p.title, &self.away)).is_some();
+        // "NBL: 36ers vs. JJumpers" shortens one team as nobody else does, and the description has both.
+        if league && one && !p.about_not_live && self.both(&p.about, false) {
+            return Some((Confidence::Likely, Why::GuideNamesBoth));
+        }
         // A title that names a pair names its match: one known team in it is then another match.
         (league && one && !self.versus(&p.title)).then_some((Confidence::Likely, Why::GuideNamesOneAndLeague))
     }

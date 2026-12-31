@@ -97,7 +97,9 @@ pub fn find(
         }
     };
     let shows = games.iter().map(|game| {
-        let shows = index.shows(&game.fixture, home);
+        let mut fixture = game.fixture.clone();
+        fixture.league.extend(also(&game.league.id).iter().map(|&name| name.to_owned()));
+        let shows = index.shows(&fixture, home);
         shows
             .iter()
             .map(|show| {
@@ -184,6 +186,8 @@ pub fn rows(games: &[Match], filter: &Filter, followed: &HashSet<String>, now: T
     }
     // Those that come are in the order of the clock, those that are on by how many people look for them.
     phases[0].sort_by_key(|k| (!is_followed(&games[*k], followed), known(&games[*k].league.id)));
+    phases[2].reverse();
+    phases[2].sort_by_key(|k| (!is_followed(&games[*k], followed), known(&games[*k].league.id) == KNOWN.len()));
     let [live, next, over] = phases;
     let mut rows = Vec::new();
     if !live.is_empty() {
@@ -225,6 +229,21 @@ pub const KNOWN: [&str; 22] = [
     "s:20~l:23",     // College football
 ];
 
+/// What guides call a league, when the source does not know it.
+fn also(league: &str) -> &'static [&'static str] {
+    match league {
+        "s:600~l:700" => &["Premier League", "EPL", "PL"],
+        "s:600~l:775" => &["Champions League", "UCL"],
+        "s:600~l:3906" => &["A-League", "ALM"],
+        "s:600~l:740" => &["LaLiga", "La Liga"],
+        "s:600~l:730" => &["Serie A"],
+        "s:600~l:720" => &["Bundesliga"],
+        "s:600~l:710" => &["Ligue 1"],
+        "s:600~l:3918" => &["FA Cup"],
+        _ => &[],
+    }
+}
+
 pub fn known(league: &str) -> usize {
     KNOWN.iter().position(|k| *k == league).unwrap_or(KNOWN.len())
 }
@@ -253,7 +272,7 @@ pub fn sport_name(sport: &str) -> &'static str {
 }
 
 #[cfg(test)]
-pub mod tests {
+mod tests {
     use super::*;
     use feeds::fetch::Version;
     use feeds::matches::Team;
@@ -263,10 +282,12 @@ pub mod tests {
         text.parse().unwrap()
     }
 
-    pub fn game(id: u64, league: &str, home: &str, away: &str, start: &str, state: State) -> Match {
+    fn game(id: u64, league: &str, home: &str, away: &str, start: &str, state: State) -> Match {
         let team = |name: &str| Team { id: name.into(), name: name.into(), ..Team::default() };
         let names =
             |name: &str| sport::Team { name: name.into(), aliases: Vec::new(), nicknames: Vec::new(), code: None };
+        let mut of = League::default();
+        (of.id, of.name, of.sport) = (league.into(), league.into(), "cricket".into());
         Match {
             fixture: sport::Fixture {
                 id: id.to_string(),
@@ -277,7 +298,7 @@ pub mod tests {
                 start: at(start),
                 length: SignedDuration::from_hours(3),
             },
-            league: League { id: league.into(), name: league.into(), sport: "cricket".into(), ..League::default() },
+            league: of,
             home: team(home),
             away: team(away),
             timed: true,

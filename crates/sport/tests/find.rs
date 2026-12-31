@@ -65,6 +65,26 @@ fn less_said_is_less_sure() {
 }
 
 #[test]
+fn a_team_that_the_title_shortens_is_in_the_description() {
+    let below = "Sydney Sixers host Sydney Thunder in the Big Bash.";
+    let title = show("08:00", "11:30", "BBL: Sixers v SThunder", below);
+    assert_eq!(verdict("Cricket", &[title]), Some((Likely, GuideNamesBoth)));
+    let other = show("08:00", "11:30", "BBL: Sixers v SThunder", "Sydney Sixers are at home.");
+    assert_eq!(verdict("Cricket", &[other]), None);
+}
+
+#[test]
+fn a_club_is_found_without_its_letters() {
+    let mut derby = derby();
+    derby.home.name = "Central Coast Mariners FC".into();
+    derby.away.name = "Macarthur FC".into();
+    derby.away.nicknames = vec!["Macarthur".into()];
+    let listing = Listing { channel: "Sport", station: Some(0), ..Listing::default() };
+    let below = [show("08:00", "11:30", "BBL: Macarthur v Mariners", "Macarthur FC and Central Coast Mariners meet.")];
+    assert_eq!(ask(&derby, listing, &below).map(|h| h.confidence), Some(Likely));
+}
+
+#[test]
 fn what_is_not_the_match_is_left_out() {
     for p in [
         show("08:00", "11:30", "BBL: Sixers v Thunder (Replay)", ""),

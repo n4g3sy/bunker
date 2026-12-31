@@ -775,7 +775,10 @@ impl Live {
 
     fn score(&self, game: &Match) -> Option<String> {
         let shown = !self.sport.hides && !matches!(game.state, State::Planned | State::Off);
-        let known = |s: &Option<String>| s.clone().filter(|s| !s.is_empty());
+        // Cricket adds the overs: "384 & 329/8 (88.1 ov)".
+        let known = |s: &Option<String>| {
+            s.as_deref().and_then(|s| s.split(" (").next()).filter(|s| !s.is_empty()).map(str::to_owned)
+        };
         match (known(&game.home_score), known(&game.away_score)) {
             (Some(home), Some(away)) if shown => Some(format!("{home} : {away}")),
             _ => None,
