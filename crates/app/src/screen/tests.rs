@@ -435,19 +435,27 @@ fn a_title_opens_and_is_rated(cx: &mut TestAppContext) {
 fn every_collection_shows_its_titles(cx: &mut TestAppContext) {
     let mut w = Walk::start(cx);
     w.click("go-collections");
-    let count = w.get(|s| s.home.collections.len());
-    for k in 0..count {
+    // They still move while the library is read, so each one is found again by its key.
+    w.until("those of the server are there", |s| s.home.collections[0].server);
+    let mut seen = std::collections::HashSet::new();
+    for _ in 0..60 {
+        let Some(k) = w.get(|s| s.home.collections.iter().position(|c| !seen.contains(&c.key))) else { break };
         w.screen.update(w.cx, |s, cx| {
             s.front.shelves.set_offset(gpui::point(px(0.), px(-(k as f32 / 4.).floor() * 250.)));
             cx.notify();
         });
         w.pass();
         w.click(&format!("collection-{k}"));
-        assert_eq!(w.get(|s| s.state.collection), Some(k));
-        assert!(w.get(|s| s.state.list == s.home.collections[k].titles && !s.state.list.is_empty()));
+        let (key, same) = w.get(|s| {
+            let open = &s.home.collections[s.state.collection.unwrap()];
+            (open.key.clone(), open.titles == s.state.list && !open.titles.is_empty())
+        });
+        assert!(same, "{key} shows its titles");
+        seen.insert(key);
         w.click("leave");
-        assert_eq!(w.get(|s| (s.state.collection, s.spots.at())), (None, Some(("collection", k))));
+        assert!(w.get(|s| s.state.collection.is_none() && s.spots.at().is_some_and(|at| at.0 == "collection")));
     }
+    assert!(w.get(|s| s.home.collections.iter().all(|c| seen.contains(&c.key))));
     // The same with the keyboard, to a title and back.
     w.click("go-collections");
     w.keys("down right enter");
