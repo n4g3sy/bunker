@@ -13,9 +13,10 @@ A native Linux app, mostly Rust, that plays films and series from a [Silo](https
 | `crates/tv` | Reads M3U playlists and XMLTV guides, and pairs channels with guides. Tested on invented samples only, never on a real playlist |
 | `crates/sport` | Given a match and the channels, says which show it, how sure it is and why. Same limit |
 | `docs/design` | First design: seven screens, a brand board and three logo options. **Not approved. The owner wants the UI redone** |
+| `brand/src/build.py` | Draft that draws logo option A, a README header and buttons. The logo is not chosen and its pictures were never reviewed |
 | [Rushes](https://github.com/Xeriioo/rushes) as the base | Commit `929e0d0` builds in debug on Ubuntu with mpv 0.37 headers. It was not run: no graphics card there |
 
-Not started: the README, the logo files, the app window, anything that opens a connection.
+Not started: the README, the final logo files, the app window, anything that opens a connection.
 
 Check the code with `cargo fmt --all --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test`.
 
