@@ -628,14 +628,19 @@ impl Live {
 
     fn main_menu(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let live = cx.entity().downgrade();
-        let here = if self.sport_on { To::Sport } else { To::Live };
-        menu::menu(here, false, None, move |to, window, cx| {
-            _ = live.update(cx, |this, cx| match to {
-                To::Page(page) => cx.emit(Told::Go(page)),
-                To::Live => this.close_sport(window, cx),
-                To::Sport => this.open_sport(window, cx),
-            });
-        })
+        menu::menu(
+            if self.sport_on { To::Sport } else { To::Live },
+            false,
+            None,
+            move |to, window, cx| {
+                _ = live.update(cx, |this, cx| match to {
+                    To::Page(page) => cx.emit(Told::Go(page)),
+                    To::Live => this.close_sport(window, cx),
+                    To::Sport => this.open_sport(window, cx),
+                });
+            },
+            cx,
+        )
     }
 
     fn groups_column(&self, cx: &mut Context<Self>) -> impl IntoElement {

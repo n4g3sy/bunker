@@ -6,7 +6,7 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Context, Entity, Focusable, MouseButton, MouseMoveEvent, Task, Window, div, px};
 use library::model::Only;
 use library::text::fold;
-use library::{Art, Kind};
+use library::{Art, Kind, Section};
 use silo::together::Invite;
 use ui::anim::{Entrance, use_spring};
 use ui::spring::Tune;
@@ -39,7 +39,6 @@ enum What {
     Random,
     /// One that is not in the rail.
     Dated(Page),
-    Theme,
     Profile,
     /// Asks for the code of a room, or goes in it with the one that was typed.
     Join,
@@ -271,7 +270,6 @@ impl Screen {
         actions.push(plain(What::Dated(Page::History), tr("Historique", "History"), page, "history"));
         let action = tr("Action", "Action");
         actions.push(plain(What::Random, tr("Un film au hasard", "A random movie"), action, "shuffle"));
-        actions.push(plain(What::Theme, tr("Clair ou sombre", "Light or dark"), action, "gear"));
         if self.client().is_some() {
             actions.push(plain(What::Profile, tr("Changer de profil", "Switch profile"), action, "home"));
         }
@@ -305,8 +303,9 @@ impl Screen {
             name.starts_with(q) || name.contains(&inside)
         };
         let films = [
-            (Page::Films, Kind::Film, ("film", "movie"), ("films", "movies")),
-            (Page::Series, Kind::Series, ("série", "series"), ("séries", "series")),
+            (Page::Films, Section::Films, ("film", "movie"), ("films", "movies")),
+            (Page::Series, Section::Series, ("série", "series"), ("séries", "series")),
+            (Page::Anime, Section::Anime, ("animé", "anime title"), ("animés", "anime titles")),
         ];
         let (mut makers, mut genres) = (Vec::new(), Vec::new());
         for (page, kind, one, many) in films {
@@ -419,7 +418,6 @@ impl Screen {
             What::Page(LIVE) => self.open_live(window, cx),
             What::Page(i) => self.go(Page::from_tab(i), window, cx),
             What::Dated(page) => self.open_dated(page, window, cx),
-            What::Theme => self.set(|s| s.light = !s.light, window, cx),
             What::Profile => self.change_profile(window, cx),
             What::Company => self.unfold_company(cx),
             What::Request => self.search_requests(&query, window, cx),

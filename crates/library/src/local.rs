@@ -356,7 +356,7 @@ mod tests {
         assert_eq!(sheet.episodes.iter().map(|e| (e.season, e.number)).collect::<Vec<_>>(), [(1, 1), (1, 2)]);
         assert_eq!(library.files[&sheet.episodes[1].id], std::path::Path::new("/v/Vagues/1x02.mkv"));
         // What nobody knows is in no wall.
-        assert_eq!(library.wall(Kind::Film, "", &Default::default(), Default::default()).len(), 1);
+        assert_eq!(library.wall(crate::Section::Films, "", &Default::default(), Default::default()).len(), 1);
     }
 
     #[test]

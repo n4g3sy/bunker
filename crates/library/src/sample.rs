@@ -116,7 +116,7 @@ pub fn load(root: &Path) -> io::Result<Library> {
     for c in sample.cast {
         let photo = file(format!("img/c/{}.jpg", c.person));
         if let Some(sheet) = library.sheets.get_mut(&c.title) {
-            sheet.cast.push(Member { id: c.person, name: c.name, role: c.role, photo });
+            sheet.cast.push(Member { id: c.person, name: c.name, role: c.role, photo, tmdb: String::new() });
         }
     }
     for e in sample.episodes {

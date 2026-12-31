@@ -1,7 +1,8 @@
 //! The main menu of the new design, on the left: with its words beside the pages, or only its icons next to channels.
 
 use gpui::prelude::*;
-use gpui::{App, FontWeight, Rgba, Window, div, px};
+use gpui::{AnyElement, App, FontWeight, Global, Rgba, Window, div, px};
+use library::Section;
 use ui::theme::Type;
 use ui::{icon, night};
 
@@ -29,10 +30,11 @@ pub struct Server {
 type Item = (&'static str, To, &'static str, (&'static str, &'static str));
 
 /// Selector, page, icon, and the name in French and in English.
-const PLACES: [Item; 5] = [
+const PLACES: [Item; 6] = [
     ("go-home", To::Page(Page::Home), "home", ("Accueil", "Home")),
     ("go-movies", To::Page(Page::Films), "film", ("Films", "Movies")),
     ("go-shows", To::Page(Page::Series), "tv", ("Séries", "Shows")),
+    ("go-anime", To::Page(Page::Anime), "anime", ("Animés", "Anime")),
     ("go-live", To::Live, "live", ("Direct", "Live TV")),
     ("go-sport", To::Sport, "cup", ("Sport", "Sport")),
 ];
@@ -44,12 +46,30 @@ const OTHERS: [Item; 5] = [
     ("go-settings", To::Page(Page::Settings), "gear", ("Réglages", "Settings")),
 ];
 
+/// The sections of the library there are.
+#[derive(Clone, PartialEq)]
+pub struct Sections(pub Vec<Section>);
+
+impl Global for Sections {}
+
+impl Sections {
+    /// Whether a page has something to show, or may have.
+    pub fn has(page: Page, cx: &App) -> bool {
+        let shown = |section| match cx.try_global::<Self>() {
+            Some(Self(all)) => all.contains(&section),
+            None => section != Section::Anime,
+        };
+        page.section().is_none_or(shown)
+    }
+}
+
 pub fn menu(
     here: To,
     wide: bool,
     server: Option<Server>,
     go: impl Fn(To, &mut Window, &mut App) + Clone + 'static,
-) -> impl IntoElement {
+    cx: &App,
+) -> AnyElement {
     let item = |(id, to, glyph, (fr, en)): Item| {
         let on = to == here;
         let color = if on { night::ink() } else { night::muted() };
@@ -70,6 +90,7 @@ pub fn menu(
             })
             .when(!on, |d| d.on_click(move |_, window, cx| go(to, window, cx)))
     };
+    let places = PLACES.into_iter().filter(|(_, to, ..)| !matches!(to, To::Page(page) if !Sections::has(*page, cx)));
     let mark = div()
         .flex_none()
         .flex()
@@ -95,7 +116,7 @@ pub fn menu(
         .border_r_1()
         .border_color(night::line())
         .child(mark)
-        .children(PLACES.map(&item))
+        .children(places.map(&item).collect::<Vec<_>>())
         .child(
             div()
                 .flex_none()
@@ -120,4 +141,5 @@ pub fn menu(
                 .child(div().size(px(8.)).rounded_full().bg(server.color))
                 .child(server.text)
         }))
+        .into_any_element()
 }

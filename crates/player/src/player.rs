@@ -88,6 +88,11 @@ impl Player {
         if let Some(audio) = req.audio {
             opts.push(format!("aid={audio}"));
         }
+        if let Some(sound) = &req.sound {
+            check_media_url(sound, generated)?;
+            // With its length: it may hold commas.
+            opts.push(format!("audio-file=%{}%{sound}", sound.len()));
+        }
         if req.silent || req.live {
             let ahead = if req.silent { 32 } else { 64 };
             opts.extend([format!("demuxer-max-bytes={ahead}MiB"), "demuxer-max-back-bytes=1MiB".into()]);

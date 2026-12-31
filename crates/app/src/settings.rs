@@ -1,7 +1,9 @@
 //! What the user chose in the settings, kept in a file next to the databases.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+use library::Goes;
 use player::{Player, Track, TrackKind};
 use serde::{Deserialize, Serialize};
 
@@ -77,7 +79,8 @@ pub struct Settings {
     pub time_left: bool,
     /// The folders of this PC that hold films.
     pub folders: Vec<PathBuf>,
-    pub light: bool,
+    /// The section of each library of the server, by its identifier. Those that are not here go where they say.
+    pub libraries: HashMap<String, Goes>,
     pub reduced: bool,
     /// Size of the interface, one of [`ZOOMS`].
     pub size: usize,
@@ -110,7 +113,7 @@ impl Default for Settings {
             deinterlace: 0,
             time_left: false,
             folders: Vec::new(),
-            light: false,
+            libraries: HashMap::new(),
             reduced: false,
             size: 1,
         }

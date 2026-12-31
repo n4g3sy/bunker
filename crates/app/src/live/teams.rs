@@ -383,7 +383,7 @@ impl Live {
                 )
                 .child(div().absolute().top(px(9.)).right(px(9.)).child(match on {
                     true => icon("star", 18., night::warning()),
-                    false => icon("star-line", 18., night::faint()),
+                    false => icon("unstar", 18., night::faint()),
                 }))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.follow(vec![what.clone()], (!on).then_some(true), cx);

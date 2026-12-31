@@ -581,8 +581,10 @@ pub fn show_requests(db: &Db, news: &Teller) {
 pub fn show(db: &Db, news: &Teller) {
     let started = Instant::now();
     let read = || -> library::db::Result<Content> {
+        let mut library = db.read()?;
+        library.folders = db.note(sync::FOLDERS)?.unwrap_or_default();
         Ok(Content {
-            library: db.read()?,
+            library,
             requests: asked(db)?,
             collections: db.note(sync::COLLECTIONS)?.unwrap_or_default(),
             whole: db.note::<Option<SystemTime>>(LISTED)?.is_some(),
@@ -845,8 +847,10 @@ async fn refresh(
     }
     if stale.catalog && !all {
         sync::latest(client, db).await?;
+        warn("libraries", sync::folders(client, db, false).await);
     }
     if all {
+        warn("libraries", sync::folders(client, db, true).await);
         sync::catalog(client, db, || show(db, news)).await?;
         db.set_note(LISTED, &Some(SystemTime::now()))?;
     }

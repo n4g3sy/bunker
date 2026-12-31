@@ -54,12 +54,6 @@ struct Row {
 impl Screen {
     pub(super) fn right_click(&mut self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         self.wake();
-        if self.state.view == View::Title {
-            if let Some(k) = self.motion.card_at(at.x.into(), at.y.into()) {
-                self.open_episode_menu(k, at, window, cx);
-            }
-            return;
-        }
         if self.state.view != View::Home {
             return;
         }
@@ -68,7 +62,13 @@ impl Screen {
         }
     }
 
-    fn open_episode_menu(&mut self, k: usize, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn open_episode_menu(
+        &mut self,
+        k: usize,
+        at: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         // The cards of a film are its scenes, or its cast.
         let Some(id) = self.episodes().nth(k).map(|e| e.id.clone()) else { return };
         self.open_quick(self.state.current, at, window, cx);
@@ -88,9 +88,10 @@ impl Screen {
 
     /// The menu of the poster the arrows are on.
     pub(super) fn quick_from_keys(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.state.view == View::Title {
-            let Some((k, y)) = self.state.hot_card.and_then(|k| Some((k, self.motion.card_y(k)?))) else { return };
-            self.open_episode_menu(k, gpui::point(px(self.motion.card_x(k) + 60.), px(y + 40.)), window, cx);
+        if self.titled() {
+            let Some(id) = self.spots.at().filter(|id| id.0 == "episode") else { return };
+            let Some(b) = self.spots.place(id) else { return };
+            self.open_episode_menu(id.1, b.center(), window, cx);
             if let Some(quick) = &mut self.quick {
                 quick.hot = Some(0);
             }

@@ -55,7 +55,6 @@ fn main() {
         }
     };
     let mut settings = backend.as_ref().map(|(b, _)| settings::Settings::load(&b.settings_file())).unwrap_or_default();
-    settings.light |= std::env::var("BUNKER_THEME").as_deref() == Ok("light");
     settings.reduced |= std::env::var_os("BUNKER_REDUCE_MOTION").is_some();
     gpui_platform::application().with_assets(ui::Assets).run(move |cx: &mut App| {
         if let Err(error) = ui::load_fonts(cx) {
