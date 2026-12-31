@@ -1,33 +1,46 @@
 //! Asking for what the library does not have. Sending may start a download on the server: only ever on a click.
 
-use std::cell::Cell;
 use std::collections::BTreeSet;
-use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, Entity, Focusable, SharedString, Task, Window, div, px};
+use gpui::{
+    AnyElement, Context, Entity, Focusable, FontWeight, ScrollHandle, SharedString, Task, Window, div, point, px, rgba,
+};
 use library::{Art, Db, Remote, sync};
 use silo::Client;
 use silo::types::{
     DiscoverSection, MediaRequestCreate, RequestMediaDetail, RequestMediaResult, RequestMediaSeason, RequestMediaState,
 };
-use ui::anim::{Entrance, use_spring};
-use ui::spring::Tune;
-use ui::theme::{Type, alpha, mix, theme};
-use ui::{Button, Look, Paragraph, TextField, art, icon};
+use ui::theme::{Theme, Type};
+use ui::{Button, Look, TextField, art, icon, night};
 
 use super::Screen;
+use super::front::{EDGE, Shown};
 use crate::asked::{Leave, Mark, Request, Stage};
 use crate::backend::Account;
 use crate::i18n::{count, tr};
-use crate::layout::{self, ASK_H, ASK_HEAD, ASK_PITCH, ASK_TOP, ASK_W, Asks, Frame, LEFT, RIGHT};
+use crate::live::look::{line, press, search};
 use crate::state::Page as Open;
 
 /// The server is asked once the user stops typing, or stops on a title.
 const TYPING: Duration = Duration::from_millis(300);
 const RESTING: Duration = Duration::from_millis(120);
-const FIELD_W: f32 = 340.;
+
+/// The least width of a poster, the room between two, and what is written under it.
+const POSTER_W: f32 = 140.;
+const GAP: f32 = 16.;
+const WORDS: f32 = 66.;
+/// The name of a theme, and the lines of it that show until all of it is wanted.
+const NAME: f32 = 50.;
+const LINES: usize = 2;
+const BETWEEN: f32 = 14.;
+/// Between the posters and the card next to them.
+const APART: f32 = 28.;
+const PAD: f32 = 20.;
+
+/// The posters, for the arrows.
+const ASK: &str = "ask";
 
 /// A title of the world: `movie` or `series`, and its TMDB identifier.
 type Key = (String, i64);
@@ -57,9 +70,9 @@ pub(super) struct Page {
     asking: Task<()>,
     picked: BTreeSet<u32>,
     sending: bool,
-    /// Height of the column on the right, once drawn.
-    tall: Rc<Cell<f32>>,
-    pub entered: Entrance,
+    /// The posters, and the card next to them.
+    pub scroll: ScrollHandle,
+    aside: ScrollHandle,
 }
 
 impl Page {
@@ -83,8 +96,8 @@ impl Page {
             asking: Task::ready(()),
             picked: BTreeSet::new(),
             sending: false,
-            tall: Rc::default(),
-            entered: Entrance::now(),
+            scroll: ScrollHandle::new(),
+            aside: ScrollHandle::new(),
         }
     }
 
@@ -102,13 +115,17 @@ impl Page {
         self.list().iter().position(|r| r.tmdb_id == *id && r.media_type == *kind)
     }
 
-    pub fn arranged(&self, f: Frame) -> Asks {
-        if self.query.is_empty() {
-            let groups: Vec<usize> = self.themes.iter().map(|t| t.1).collect();
-            Asks::new(&groups, true, self.whole, f)
-        } else {
-            Asks::new(&[self.found.len()], false, None, f)
+    /// The groups of posters: the name, the first one, and how many. What is found has no name.
+    fn groups(&self) -> Vec<(Option<&str>, usize, usize)> {
+        if !self.query.is_empty() {
+            return vec![(None, 0, self.found.len())];
         }
+        let (mut first, mut groups) = (0, Vec::new());
+        for (name, count) in &self.themes {
+            groups.push((Some(name.as_str()), first, *count));
+            first += count;
+        }
+        groups
     }
 
     /// A title is in the first theme that has it. Nothing to ask for: a film that is here, a series that is whole.
@@ -126,11 +143,6 @@ impl Page {
                 self.themes.push((theme_name(&section.key, section.title), self.proposed.len() - before));
             }
         }
-    }
-
-    /// How far the column on the right scrolls.
-    pub fn aside_max(&self, room: f32) -> f32 {
-        (ASK_TOP + self.tall.get() + 24. - room).max(0.)
     }
 }
 
@@ -242,7 +254,7 @@ impl Screen {
             let field = self.asks.field.clone();
             self.asks = Page { field, of: account, ..Page::new(cx) };
         }
-        self.asks.entered = Entrance::now();
+        self.asks.scroll.set_offset(point(px(0.), px(0.)));
         self.unchoose(cx);
         self.look_for_requests(Duration::ZERO, cx);
     }
@@ -253,7 +265,7 @@ impl Screen {
             return;
         }
         self.asks.query = query;
-        self.state.sy = 0.;
+        self.asks.scroll.set_offset(point(px(0.), px(0.)));
         self.unchoose(cx);
         self.look_for_requests(TYPING, cx);
     }
@@ -308,8 +320,7 @@ impl Screen {
         (page.chosen, page.detail, page.asking) = (None, None, Task::ready(()));
         page.opened = None;
         page.picked.clear();
-        page.entered = Entrance::now();
-        self.state.aside = 0.;
+        page.aside.set_offset(point(px(0.), px(0.)));
         self.changed(cx);
     }
 
@@ -533,26 +544,6 @@ impl Screen {
         true
     }
 
-    pub(super) fn requests_key(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let f = self.motion.frame;
-        let asks = self.asks.arranged(f);
-        let Some(first) = asks.spots.first().map(|s| s.0) else { return };
-        let to = match (key, self.asks.at()) {
-            ("enter", _) => return,
-            ("up", None) => return self.close(window, cx),
-            (_, None) => first,
-            (_, Some(k)) => match asks.next(k, key) {
-                Some(to) => to,
-                None => return self.unchoose(cx),
-            },
-        };
-        if Some(to) != self.asks.at() {
-            self.choose_request(to, cx);
-        }
-        self.state.sy = asks.follow(self.state.sy, to, f);
-        self.changed(cx);
-    }
-
     /// Opens the requests on a search.
     pub(super) fn search_requests(&mut self, query: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.go(Open::Requests, window, cx);
@@ -562,111 +553,132 @@ impl Screen {
 
     // ---- drawing -------------------------------------------------------------------------
 
-    pub(super) fn requests_page(&self, opacity: f32, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let t = theme(cx);
-        let f = self.motion.frame;
-        let page = &self.asks;
-        let list = page.list();
-        let columns = layout::ask_columns(f);
-        let wide = columns as f32 * ASK_PITCH.0 - (ASK_PITCH.0 - ASK_W);
-        let sy = self.motion.scroll();
-        let chosen = page.at();
-        let mut posters = Vec::new();
-        let asks = page.arranged(f);
-        for (k, x, y) in asks.visible(sy, f) {
-            posters.push(self.ask_poster(k, &list[k], (x, y - sy), chosen, window, cx));
-        }
-        if page.query.is_empty() {
-            posters.extend((0..page.themes.len()).map(|g| self.ask_theme(g, asks.heads[g] - sy, columns, cx)));
-        }
-        let name = match page.problem {
-            Some(problem) if list.is_empty() || !page.query.is_empty() => problem.to_owned(),
-            _ if page.ready && list.is_empty() && !page.query.is_empty() => {
-                format!("{} « {} »", tr("Aucun résultat pour", "Nothing for"), page.query)
-            }
-            _ => tr("Demandes", "Requests").to_owned(),
-        };
-        // Above few posters, the heading takes the room there is before the column.
-        let head_w = if columns < 3 { f.content() - layout::aside_w(f) - 35. } else { wide };
-        let field = FIELD_W.min(head_w - 170.).max(150.);
+    pub(super) fn requests_front(&self, room: f32, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let aside = (room * 0.32).clamp(250., 400.);
+        // Nobody to ask without a server.
+        let field = self.client().is_some().then(|| search(&self.asks.field, 42.).w(px(320.)).flex_shrink(1.));
         let head = div()
-            .absolute()
-            .left(px(LEFT))
-            .top(px(26.))
-            .w(px(head_w))
-            .h(px(40.))
+            .flex_none()
+            .px(px(EDGE))
+            .pt(px(8.))
+            .pb(px(12.))
             .flex()
             .items_center()
+            .justify_between()
             .gap(px(20.))
-            .child(div().flex_1().min_w_0().page().truncate().text_color(t.fg).child(name))
-            // Nobody to ask without a server.
-            .children(self.client().is_some().then(|| {
-                div()
-                    .flex_none()
-                    .w(px(field))
-                    .h(px(40.))
-                    .px(px(14.))
-                    .rounded(px(12.))
-                    .bg(t.raised)
-                    .border_1()
-                    .border_color(t.line)
-                    .body(15.)
-                    .text_color(t.fg)
-                    .child(page.field.clone())
-            }));
-        // The lines go under the search, not over it.
-        let below = |x: f32, w: f32| {
-            div().absolute().left(px(x)).top(px(ASK_HEAD)).w(px(w)).h(px(f.h - ASK_HEAD)).overflow_hidden()
-        };
-        let aside_w = layout::aside_w(f);
-        let aside = f.w - RIGHT - aside_w;
-        let aside_sy = self.motion.aside_scroll();
-        let tall = page.tall.clone();
-        let column = div()
-            .absolute()
-            .left(px(10.))
-            .top(px(ASK_TOP - ASK_HEAD - aside_sy))
-            .w(px(aside_w))
+            .child(div().flex_none().heading(28., "Geist T25").child(tr("Demandes", "Requests")))
+            .children(field);
+        let card = div()
+            .id("ask-card")
+            .track_scroll(&self.asks.aside)
+            .w_full()
+            .max_h_full()
+            .overflow_y_scroll()
+            .p(px(PAD))
+            .rounded(px(18.))
+            .bg(night::card())
             .flex()
             .flex_col()
-            .on_children_prepainted(move |parts, _, _| {
-                let ends = parts.first().zip(parts.last());
-                tall.set(ends.map_or(0., |(first, last)| f32::from(last.bottom() - first.top())));
-            })
-            .children(self.ask_column(window, cx));
+            .children(self.ask_column(aside - 2. * PAD, window, cx));
         div()
-            .absolute()
-            .inset_0()
-            .opacity(opacity)
-            .child(below(LEFT - 10., wide + 20.).children(posters).child(ui::veil(sy, cx)))
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
             .child(head)
-            .child(below(aside - 10., aside_w + 20.).child(column).child(ui::veil(aside_sy, cx)))
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .child(self.ask_posters(room - aside - APART, window, cx))
+                    .child(div().flex_none().w(px(aside)).h_full().pt(px(8.)).pb(px(24.)).child(card)),
+            )
+            .into_any_element()
+    }
+
+    /// What the server proposes, or what it found.
+    fn ask_posters(&self, wide: f32, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let page = &self.asks;
+        let columns = (((wide + GAP) / (POSTER_W + GAP)) as usize).max(1);
+        let width = ((wide + GAP) / columns as f32 - GAP).floor();
+        let row = (width * 1.5).round() + WORDS;
+        let shown = Shown::new(&page.scroll, window);
+        let empty = page.list().is_empty();
+        let word = match page.problem {
+            Some(problem) if empty || !page.query.is_empty() => Some(problem.to_owned()),
+            _ if !empty => None,
+            _ if !page.ready => Some(tr("Un instant…", "One moment…").to_owned()),
+            _ if page.query.is_empty() => Some(tr("Rien à proposer", "Nothing to suggest").to_owned()),
+            _ => Some(format!("{} « {} »", tr("Aucun résultat pour", "Nothing for"), page.query)),
+        };
+        let mut parts = Vec::new();
+        parts.extend(word.map(|word| {
+            div().pt(px(12.)).pb(px(12.)).body(15.).text_color(night::muted()).child(word).into_any_element()
+        }));
+        let mut top = 8.;
+        for (g, (name, first, count)) in page.groups().into_iter().enumerate() {
+            let whole = name.is_none() || page.whole == Some(g);
+            if let Some(name) = name {
+                parts.push(self.ask_theme(g, name, count > LINES * columns, cx));
+                top += NAME;
+            }
+            let count = if whole { count } else { count.min(LINES * columns) };
+            for line in (first..first + count).step_by(columns) {
+                let near = shown.near(top, row);
+                let line = line..(line + columns).min(first + count);
+                let posters: Vec<_> = if near {
+                    line.map(|k| self.ask_poster(k, &page.list()[k], width, window, cx)).collect()
+                } else {
+                    Vec::new()
+                };
+                parts.push(div().flex_none().h(px(row)).flex().gap(px(GAP)).children(posters).into_any_element());
+                top += row;
+            }
+            parts.push(div().flex_none().h(px(BETWEEN)).into_any_element());
+            top += BETWEEN;
+        }
+        div()
+            .id("ask-posters")
+            .track_scroll(&page.scroll)
+            .flex_none()
+            .w(px(EDGE + wide + APART))
+            .h_full()
+            .overflow_y_scroll()
+            .pl(px(EDGE))
+            .pt(px(8.))
+            .pb(px(24.))
+            .flex()
+            .flex_col()
+            .children(parts)
             .into_any_element()
     }
 
     /// The name of a theme, and the way to the rest of it.
-    fn ask_theme(&self, g: usize, y: f32, columns: usize, cx: &mut Context<Self>) -> AnyElement {
-        let page = &self.asks;
-        let (name, count) = &page.themes[g];
-        let whole = page.whole == Some(g);
-        let more = (*count > layout::ASK_LINES * columns).then(|| {
+    fn ask_theme(&self, g: usize, name: &str, more: bool, cx: &mut Context<Self>) -> AnyElement {
+        let whole = self.asks.whole == Some(g);
+        let more = more.then(|| {
             let label = if whole { tr("Réduire", "Show less") } else { tr("Tout voir", "See all") };
-            Button::new(("ask-all", g), Look::Bare).small().label(label).on_click(cx.listener(move |this, _, _, cx| {
-                this.asks.whole = if whole { None } else { Some(g) };
-                this.unchoose(cx);
-            }))
+            press(("ask-all", g), label)
+                .medium(14.)
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(night::muted())
+                .hover(|s| s.text_color(night::ink()))
+                .child(label)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.asks.whole = if whole { None } else { Some(g) };
+                    this.unchoose(cx);
+                }))
         });
-        let e = if cx.reduce_motion() { 1. } else { self.page_in.at(g * 2 + 1, 18, 620) };
         div()
-            .absolute()
-            .left(px(10.))
-            .top(px(ASK_TOP - ASK_HEAD + y + 26. * (1. - e)))
-            .opacity(e)
-            .h(px(32.))
+            .flex_none()
+            .h(px(NAME))
+            .pb(px(12.))
+            .pr(px(APART))
             .flex()
-            .items_center()
-            .gap(px(4.))
-            .child(div().section().whitespace_nowrap().text_color(theme(cx).fg).child(name.clone()))
+            .items_end()
+            .justify_between()
+            .child(div().heading(20., "Geist T18").text_color(night::ink()).child(name.to_owned()))
             .children(more)
             .into_any_element()
     }
@@ -689,69 +701,64 @@ impl Screen {
         &self,
         k: usize,
         one: &RequestMediaResult,
-        (x, y): (f32, f32),
-        chosen: Option<usize>,
-        window: &mut Window,
+        width: f32,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let t = theme(cx);
-        let id = |part: &str| SharedString::from(format!("{part}-{}-{}", one.media_type, one.tmdb_id));
-        let up = use_spring(id("ask-up"), if chosen == Some(k) { 1. } else { 0. }, Tune::NAV, window, cx);
-        let dim = if chosen.is_none_or(|c| c == k) { 1. } else { 0.45 };
-        let dim = use_spring(id("ask-dim"), dim, Tune::FADE, window, cx).clamp(0., 1.);
-        let e = if cx.reduce_motion() { 1. } else { self.page_in.at(k.min(20) + 2, 18, 620) };
-        let grow = 0.04 * up;
-        let image = poster(one.poster_path.as_deref()).and_then(|a| art::get(&a, ASK_W, ASK_H, window, cx));
-        let missing = image.is_none();
-        div()
-            .id(id("ask"))
-            .debug_selector(|| format!("ask-{k}"))
-            .role(gpui::accesskit::Role::Button)
-            .aria_label(one.title.clone())
-            .absolute()
-            .left(px(10. + x - ASK_W * grow / 2.))
-            .top(px(ASK_TOP - ASK_HEAD + y - 8. * up - ASK_H * grow / 2. + 26. * (1. - e)))
-            .w(px(ASK_W * (1. + grow)))
-            .opacity(dim * e)
-            .cursor_pointer()
-            .child(div().relative().w_full().h(px(ASK_H * (1. + grow))).child(art::cover(image, 13., &t)).when(
-                missing,
-                |d| {
-                    let title = div().absolute().inset_0().p(px(12.)).medium(14.).text_color(t.muted);
-                    d.child(title.child(one.title.clone()))
-                },
-            ))
-            .child(div().mt(px(9.)).medium(13.5).truncate().text_color(t.fg).child(one.title.clone()))
-            .child(div().body(13.).truncate().text_color(t.muted).child(self.ask_note(one)))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                if !this.dragged() {
-                    this.choose_request(k, cx);
-                }
-            }))
+        let chosen = self.asks.at() == Some(k);
+        let image = poster(one.poster_path.as_deref()).and_then(|a| art::get(&a, POSTER_W, POSTER_W * 1.5, window, cx));
+        // Without artwork the title says what it is.
+        let name = image.is_none().then(|| {
+            let name = div().absolute().inset_0().p(px(12.)).overflow_hidden().medium(14.);
+            name.text_color(night::faint()).child(one.title.clone())
+        });
+        let shine = div().absolute().inset_0().rounded(px(14.)).invisible().bg(rgba(0xffffff1a));
+        press((ASK, k), one.title.clone())
+            .w(px(width))
+            .rounded(px(14.))
+            .group("ask")
+            .when(self.asks.at().is_some() && !chosen, |d| d.opacity(0.5))
+            .child(
+                div()
+                    .relative()
+                    .w(px(width))
+                    .h(px((width * 1.5).round()))
+                    .child(art::cover(image, 14., &Theme::dark()))
+                    .children(name)
+                    .child(shine.group_hover("ask", |s| s.visible()))
+                    .child(self.spot((ASK, k), 14., None, cx, move |this, _, cx| this.choose_request(k, cx))),
+            )
+            .child(
+                div()
+                    .mt(px(9.))
+                    .medium(14.)
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .truncate()
+                    .text_color(night::ink())
+                    .child(one.title.clone()),
+            )
+            .child(div().body(13.).truncate().text_color(night::muted()).child(self.ask_note(one)))
+            .on_click(cx.listener(move |this, _, _, cx| this.choose_request(k, cx)))
             .into_any_element()
     }
 
-    /// The right column: what is on its way, or the chosen title.
-    fn ask_column(&self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let lines = match (self.opened_request(), self.asks.at()) {
+    /// The card on the right: what is on its way, or the chosen title. `wide` is the room in it.
+    fn ask_column(&self, wide: f32, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        match (self.opened_request(), self.asks.at()) {
             (Some(request), _) => self.request_lines(request, cx),
-            (None, Some(k)) => self.ask_lines(&self.asks.list()[k], window, cx),
+            (None, Some(k)) => self.ask_lines(&self.asks.list()[k], wide, cx),
             (None, None) => self.waiting_lines(window, cx),
-        };
-        let reduced = cx.reduce_motion();
-        let enter = |(i, line): (usize, AnyElement)| {
-            let e = if reduced { 1. } else { self.asks.entered.at(i, 35, 480) };
-            div().relative().w_full().top(px(14. * (1. - e))).opacity(e).child(line).into_any_element()
-        };
-        lines.into_iter().enumerate().map(enter).collect()
+        }
     }
 
     fn waiting_lines(&self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let t = theme(cx);
         let requests = &self.home.requests;
         let head = |text: &str, first: bool| {
-            let head =
-                div().mt(px(if first { 0. } else { 20. })).h(px(32.)).flex().items_center().section().text_color(t.fg);
+            let head = div()
+                .mt(px(if first { 0. } else { 20. }))
+                .pb(px(6.))
+                .heading(18., "Geist T18")
+                .text_color(night::ink());
             head.child(text.to_owned()).into_any_element()
         };
         let mut lines = Vec::new();
@@ -768,7 +775,7 @@ impl Screen {
                 lines.push(head(name, i == 0));
             }
             let last = requests.get(i + 1).is_none_or(|next| next.stage != r.stage);
-            lines.push(self.request_line(("waiting", i), r, last, true, window, cx));
+            lines.push(self.request_line(i, r, last, window, cx));
         }
         if self.home.hidden > 0 {
             let label = match self.home.hidden {
@@ -785,68 +792,68 @@ impl Screen {
         lines
     }
 
-    /// A line that opens its request. `drop` puts the button that takes it away.
-    pub(super) fn request_line(
+    /// A line that opens its request, with the button that takes it away.
+    fn request_line(
         &self,
-        id: (&'static str, usize),
+        k: usize,
         r: &Request,
         last: bool,
-        drop: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let group = SharedString::from(format!("{}-{}", id.0, id.1));
-        let open = r.id.clone();
-        let spot = self.spot(id, 8., None, cx, {
-            let open = open.clone();
-            move |this, window, cx| this.open_request(&open, window, cx)
-        });
-        let away = drop.then(|| {
-            let gone = r.id.clone();
-            let button = Button::new((if id.0 == "waiting" { "drop" } else { "drop-home" }, id.1), Look::Bare)
-                .small()
-                .icon("close")
-                .name(leave_label(r.leave))
-                .shy(group.clone())
-                .disabled(self.asks.acting || self.offline && r.leave == Leave::Cancel);
-            button.on_click(cx.listener(move |this, _, _, cx| {
+        let group = SharedString::from(format!("waiting-{k}"));
+        let open = {
+            let id = r.id.clone();
+            move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| this.open_request(&id, window, cx)
+        };
+        let gone = r.id.clone();
+        let away = Button::new(("drop", k), Look::Bare)
+            .small()
+            .icon("close")
+            .name(leave_label(r.leave))
+            .shy(group.clone())
+            .disabled(self.asks.acting || self.offline && r.leave == Leave::Cancel)
+            .on_click(cx.listener(move |this, _, _, cx| {
                 cx.stop_propagation();
                 this.drop_request(&gone, cx);
-            }))
-        });
-        self.request_row(r, last, window, cx)
-            .id(id)
-            .debug_selector(|| format!("{}-{}", id.0, id.1))
+            }));
+        press(("waiting", k), r.name.clone())
+            .relative()
             .group(group)
-            .cursor_pointer()
-            .child(spot)
-            .children(away)
-            .on_click(cx.listener(move |this, _, window, cx| {
-                if !this.dragged() {
-                    this.open_request(&open, window, cx);
-                }
-            }))
+            .child(self.request_row(r, last, window, cx).child(away))
+            .child(self.spot(("waiting", k), 8., None, cx, open.clone()))
+            .on_click(cx.listener(move |this, _, window, cx| open(this, window, cx)))
             .into_any_element()
     }
 
     /// One request: its life so far, and what can be done.
     fn request_lines(&self, r: &Request, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let t = theme(cx);
         let name = r.name.split(", ").next().unwrap_or(&r.name).to_owned();
         let mut lines = vec![
-            div().page().line_height(px(28.)).text_color(t.fg).child(name).into_any_element(),
-            div().mt(px(4.)).mb(px(18.)).body(14.5).text_color(t.muted).child(r.facts.clone()).into_any_element(),
+            div()
+                .heading(22., "Geist T18")
+                .line_height(px(27.))
+                .text_color(night::ink())
+                .child(name)
+                .into_any_element(),
+            div()
+                .mt(px(4.))
+                .mb(px(18.))
+                .body(14.5)
+                .text_color(night::muted())
+                .child(r.facts.clone())
+                .into_any_element(),
         ];
         for (i, step) in r.steps.iter().enumerate() {
             let last = i + 1 == r.steps.len();
-            let color = if step.mark == Mark::Next { t.muted } else { t.fg };
+            let color = if step.mark == Mark::Next { night::muted() } else { night::ink() };
             let dot = div().size(px(11.)).rounded_full().border_2().border_color(match step.mark {
-                Mark::Next => t.line,
-                _ => t.fg,
+                Mark::Next => night::line(),
+                _ => night::ink(),
             });
             let dot = match step.mark {
-                Mark::Done => dot.bg(t.fg).into_any_element(),
-                Mark::Wrong => icon("close", 15., t.fg).into_any_element(),
+                Mark::Done => dot.bg(night::ink()).into_any_element(),
+                Mark::Wrong => icon("close", 15., night::ink()).into_any_element(),
                 Mark::Now | Mark::Next => dot.into_any_element(),
             };
             // The line goes from one dot to the next.
@@ -859,24 +866,29 @@ impl Screen {
                 .child(div().h(px(21.)).flex().items_center().child(dot))
                 .when(!last, |d| {
                     let passed = matches!(step.mark, Mark::Done);
-                    d.child(div().flex_1().w(px(2.)).rounded(px(1.)).bg(if passed { t.muted } else { t.line }))
+                    d.child(div().flex_1().w(px(2.)).rounded(px(1.)).bg(if passed {
+                        night::muted()
+                    } else {
+                        night::line()
+                    }))
                 });
             let bar = r.done.filter(|_| step.mark == Mark::Now).map(|done| {
-                let whole = div().flex_1().h(px(4.)).rounded(px(2.)).bg(t.tile);
                 div()
                     .mt(px(8.))
                     .flex()
                     .items_center()
                     .gap(px(12.))
-                    .child(whole.child(div().h_full().w(gpui::relative(done)).rounded(px(2.)).bg(t.fg)))
-                    .child(div().mono(12.5).text_color(t.muted).child(format!("{:.0} %", done * 100.)))
+                    .child(div().flex_1().child(line(done, 4., night::track(), night::ink())))
+                    .child(div().mono(12.5).text_color(night::muted()).child(format!("{:.0} %", done * 100.)))
             });
             let text = div()
                 .flex_1()
                 .min_w_0()
                 .pb(px(if last { 0. } else { 18. }))
                 .child(div().medium(15.).line_height(px(21.)).text_color(color).child(step.name.clone()))
-                .when(!step.note.is_empty(), |d| d.child(div().body(14.).text_color(t.muted).child(step.note.clone())))
+                .when(!step.note.is_empty(), |d| {
+                    d.child(div().body(14.).text_color(night::muted()).child(step.note.clone()))
+                })
                 .children(bar);
             lines.push(div().flex().gap(px(14.)).child(rail).child(text).into_any_element());
         }
@@ -885,13 +897,14 @@ impl Screen {
                 "Déjà envoyée au téléchargement : Silo ne peut plus l’annuler.",
                 "Already sent for download: Silo cannot cancel it any more.",
             );
-            lines.push(div().mt(px(18.)).body(14.).text_color(t.muted).child(why).into_any_element());
+            lines.push(div().mt(px(18.)).body(14.).text_color(night::muted()).child(why).into_any_element());
         }
         let busy = self.asks.acting;
         let gone = r.id.clone();
         let buttons = div()
             .mt(px(20.))
             .flex()
+            .flex_wrap()
             .gap(px(8.))
             .when(r.again.is_some(), |d| {
                 let again = Button::new("request-again", Look::Primary).label(tr("Redemander", "Request again"));
@@ -919,8 +932,7 @@ impl Screen {
         lines
     }
 
-    fn ask_lines(&self, one: &RequestMediaResult, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let t = theme(cx);
+    fn ask_lines(&self, one: &RequestMediaResult, wide: f32, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let page = &self.asks;
         let detail = page.detail.as_ref();
         let by = detail.map(|d| match &d.director {
@@ -930,27 +942,30 @@ impl Screen {
         let year = detail.and_then(|d| d.year).or(one.year).map(|y| y.to_string());
         let facts: Vec<String> = by.into_iter().chain(year).filter(|part| !part.is_empty()).collect();
         let overview = detail.and_then(|d| d.overview.clone()).or_else(|| one.overview.clone()).unwrap_or_default();
-        let title = div().page().line_height(px(28.)).text_color(t.fg).child(one.title.clone());
+        let title =
+            div().heading(22., "Geist T18").line_height(px(27.)).text_color(night::ink()).child(one.title.clone());
         let mut lines = vec![
             title.into_any_element(),
-            div().mt(px(4.)).mb(px(12.)).body(14.5).text_color(t.muted).child(facts.join(", ")).into_any_element(),
+            div()
+                .mt(px(4.))
+                .mb(px(12.))
+                .body(14.5)
+                .text_color(night::muted())
+                .child(facts.join(", "))
+                .into_any_element(),
         ];
         if !overview.is_empty() {
-            let overview = div()
-                .mb(px(14.))
-                .body(15.)
-                .line_height(px(22.5))
-                .text_color(t.fg)
-                .child(Paragraph::new(overview, layout::aside_w(self.motion.frame)));
+            let overview =
+                div().mb(px(14.)).body(15.).line_height(px(22.5)).text_color(night::ink()).w(px(wide)).child(overview);
             lines.push(overview.into_any_element());
         }
         let state = detail.map_or(&one.request, |d| &d.request);
         let series = one.media_type == "series";
         for (i, season) in detail.iter().flat_map(|d| &d.seasons).enumerate() {
-            lines.push(self.season_row(i, season, state.requestable, window, cx));
+            lines.push(self.season_row(i, season, state.requestable, cx));
         }
         if detail.is_some() && !state.requestable {
-            let why = div().mt(px(if series { 14. } else { 0. })).medium(14.5).text_color(t.muted);
+            let why = div().mt(px(if series { 14. } else { 0. })).medium(14.5).text_color(night::muted());
             lines.push(why.child(reason(state)).into_any_element());
         }
         let here = detail.and_then(|d| d.library_content_id.as_deref()).and_then(|id| self.library.on_silo(id));
@@ -965,10 +980,13 @@ impl Screen {
         let buttons = div()
             .mt(px(18.))
             .flex()
+            .flex_wrap()
             .gap(px(8.))
             .when(state.requestable, |d| {
                 let send = Button::new("send-request", Look::Primary).label(label).disabled(!can);
-                d.child(send.on_click(cx.listener(|this, _, _, cx| this.send_request(cx))))
+                let send = send.on_click(cx.listener(|this, _, _, cx| this.send_request(cx)));
+                let spot = can.then(|| self.spot(("send", 0), 12., None, cx, |this, _, cx| this.send_request(cx)));
+                d.child(div().relative().child(send).children(spot))
             })
             .when_some(here, |d, title| {
                 let sheet = Button::new("request-sheet", Look::Tile).label(tr("Fiche", "Details"));
@@ -988,15 +1006,11 @@ impl Screen {
         i: usize,
         season: &RequestMediaSeason,
         requestable: bool,
-        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let t = theme(cx);
         let n = season.season_number;
         let free = requestable && open(season);
         let on = free && self.asks.picked.contains(&n);
-        let mark = use_spring(("season-mark", i), if on { 1. } else { 0. }, Tune::PANEL, window, cx);
-        let shade = mark.clamp(0., 1.);
         let name = match n {
             0 => tr("Bonus", "Specials").to_owned(),
             n => format!("{} {n}", tr("Saison", "Season")),
@@ -1007,22 +1021,26 @@ impl Screen {
             "partial" => tr("Incomplète", "Incomplete").to_owned(),
             _ => count(season.episode_count as usize, ("épisode", "episode"), ("épisodes", "episodes")),
         };
-        let size = 22. * (1. + 0.06 * mark);
-        let check = div().size(px(22.)).flex_none().flex().items_center().justify_center().child(
-            div()
-                .flex_none()
-                .size(px(size))
-                .rounded(px(7.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .bg(alpha(t.primary, shade))
-                .border_1()
-                .border_color(mix(t.muted, t.primary, shade))
-                .child(icon("check", 15., alpha(t.on_primary, shade))),
-        );
+        let check = div()
+            .size(px(22.))
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(7.))
+            .border_1()
+            .border_color(if on { night::blue() } else { night::faint() })
+            .when(on, |d| d.bg(night::blue()).child(icon("check", 15., night::ink())));
+        let turn = move |this: &mut Self, cx: &mut Context<Self>| {
+            if !this.asks.picked.remove(&n) {
+                this.asks.picked.insert(n);
+            }
+            cx.notify();
+        };
         div()
             .id(("season", i))
+            .relative()
+            .flex_none()
             .debug_selector(|| format!("season-{i}"))
             .role(gpui::accesskit::Role::CheckBox)
             .aria_label(name.clone())
@@ -1032,21 +1050,18 @@ impl Screen {
             .h(px(46.))
             .w_full()
             .border_b_1()
-            .border_color(t.line)
+            .border_color(night::line())
             .medium(15.)
-            .text_color(if free { t.fg } else { t.muted })
+            .text_color(if free { night::ink() } else { night::muted() })
             .child(check)
             .child(name)
-            .child(div().ml_auto().body(15.).text_color(t.muted).child(note))
+            .child(div().ml_auto().body(15.).text_color(night::muted()).child(note))
             .when(free, |d| {
-                d.tab_index(0).cursor_pointer().focus_visible(|s| s.border_color(t.muted)).on_click(cx.listener(
-                    move |this, _, _, cx| {
-                        if !this.asks.picked.remove(&n) {
-                            this.asks.picked.insert(n);
-                        }
-                        cx.notify();
-                    },
-                ))
+                d.tab_index(0)
+                    .cursor_pointer()
+                    .focus_visible(|s| s.border_color(night::muted()))
+                    .child(self.spot(("season", i), 8., None, cx, move |this, _, cx| turn(this, cx)))
+                    .on_click(cx.listener(move |this, _, _, cx| turn(this, cx)))
             })
             .into_any_element()
     }
