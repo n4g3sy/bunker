@@ -61,16 +61,26 @@ fn found(home: &Path) -> Vec<(&'static str, &'static str)> {
 
 /// What yt-dlp is given to find it. Only for one of the list: the setting comes from a file anybody can edit.
 pub fn for_ytdlp(id: &str) -> Option<String> {
-    named(id, &home())
+    let desktop = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
+    named(id, &home(), &desktop)
 }
 
-fn named(id: &str, home: &Path) -> Option<String> {
+fn named(id: &str, home: &Path, desktop: &str) -> Option<String> {
     let browser = BROWSERS.iter().find(|b| b.id == id)?;
     let folder = browser.folder(home)?;
-    Some(match browser.from {
-        None => browser.id.to_owned(),
-        Some(from) => format!("{from}:{}", folder.to_str()?),
-    })
+    let kind = browser.from.unwrap_or(browser.id);
+    // The browsers made from Chromium lock their cookies with a key of the keyring. yt-dlp looks for it only on the
+    // desktops it knows: on the others it has to be told. KDE has its own, which it finds.
+    let keyring = kind != "firefox" && !desktop.split(':').any(|d| d.eq_ignore_ascii_case("kde"));
+    let mut found = kind.to_owned();
+    if keyring {
+        found.push_str("+gnomekeyring");
+    }
+    if browser.from.is_some() {
+        found.push(':');
+        found.push_str(folder.to_str()?);
+    }
+    Some(found)
 }
 
 #[cfg(test)]
@@ -90,10 +100,12 @@ mod tests {
             std::fs::write(home.join(folder).join(file), "").unwrap();
         }
         assert_eq!(found(&home), [("firefox", "Firefox"), ("helium", "Helium")]);
-        assert_eq!(named("firefox", &home).as_deref(), Some("firefox"));
-        let helium = format!("chromium:{}", home.join(".config/net.imput.helium").display());
-        assert_eq!(named("helium", &home), Some(helium));
-        assert_eq!((named("opera", &home), named("brave:/etc", &home)), (None, None));
+        assert_eq!(named("firefox", &home, "sway").as_deref(), Some("firefox"));
+        let folder = home.join(".config/net.imput.helium");
+        let helium = |desktop| named("helium", &home, desktop).unwrap();
+        assert_eq!(helium("sway:wlroots"), format!("chromium+gnomekeyring:{}", folder.display()));
+        assert_eq!(helium("KDE"), format!("chromium:{}", folder.display()));
+        assert_eq!((named("opera", &home, ""), named("brave:/etc", &home, "")), (None, None));
         std::fs::remove_dir_all(&home).unwrap();
     }
 }
