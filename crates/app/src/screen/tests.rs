@@ -155,15 +155,6 @@ impl<'a> Walk<'a> {
         self.pass();
     }
 
-    /// Clicks on the poster of a title.
-    fn click_poster(&mut self, title: usize) {
-        let b = self.get(|s| {
-            let motion = &s.motion;
-            motion.poster_box(&motion.posters[&title])
-        });
-        self.click_at(gpui::point(px(b.x + b.w / 2.), px(b.y + b.h / 2.)));
-    }
-
     #[track_caller]
     fn at(&mut self, view: View, open: bool, page: Page) {
         assert_eq!(self.get(|s| (s.state.view, s.state.open, s.state.page)), (view, open, page));
@@ -226,7 +217,7 @@ fn the_menus_open_every_page(cx: &mut TestAppContext) {
     }
     // The pages that keep the look of before have a menu of their own.
     w.click("go-pc");
-    for tab in 4..7 {
+    for tab in 5..7 {
         w.click(&format!("rail-{tab}"));
         w.at(View::Home, true, Page::from_tab(tab));
     }
@@ -445,30 +436,32 @@ fn every_collection_shows_its_titles(cx: &mut TestAppContext) {
     let mut w = Walk::start(cx);
     w.click("go-collections");
     let count = w.get(|s| s.home.collections.len());
-    for k in (0..count).rev() {
-        // The arrows bring the names that are further down.
+    for k in 0..count {
         w.screen.update(w.cx, |s, cx| {
-            s.state.aside = layout::names_follow(s.state.aside, k, count, s.motion.frame);
-            s.changed(cx);
+            s.front.shelves.set_offset(gpui::point(px(0.), px(-(k as f32 / 4.).floor() * 250.)));
+            cx.notify();
         });
         w.pass();
         w.click(&format!("collection-{k}"));
-        assert_eq!(w.get(|s| s.state.collection), k);
+        assert_eq!(w.get(|s| s.state.collection), Some(k));
         assert!(w.get(|s| s.state.list == s.home.collections[k].titles && !s.state.list.is_empty()));
+        w.click("leave");
+        assert_eq!(w.get(|s| (s.state.collection, s.spots.at())), (None, Some(("collection", k))));
     }
-    w.keys("down");
-    assert_eq!(w.get(|s| s.state.collection), 1);
+    // The same with the keyboard, to a title and back.
+    w.click("go-collections");
+    w.keys("down right enter");
+    assert_eq!(w.get(|s| s.state.collection), Some(1));
     w.keys("right enter");
-    let list = w.get(|s| s.home.collections[1].titles.clone());
-    assert_eq!(w.get(|s| (s.state.view, s.state.current)), (View::Title, list[0]));
+    let first = w.get(|s| s.home.collections[1].titles[0]);
+    assert_eq!(w.get(|s| (s.state.view, s.state.current)), (View::Title, first));
     w.keys("escape");
     w.at(View::Home, true, Page::Collections);
-    assert_eq!(w.get(|s| s.state.collection), 1);
-    let last = *list.last().unwrap();
-    if w.get(|s| s.motion.posters.contains_key(&last)) {
-        w.click_poster(last);
-        assert_eq!(w.get(|s| (s.state.view, s.state.current)), (View::Title, last));
-    }
+    assert_eq!(w.get(|s| s.state.collection), Some(1));
+    w.keys("escape escape");
+    assert_eq!(w.get(|s| s.state.collection), None);
+    w.keys("escape escape");
+    w.at(View::Home, false, Page::Home);
 }
 
 #[gpui::test]

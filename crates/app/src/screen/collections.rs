@@ -1,136 +1,178 @@
-//! The collections: their names in large on the left, the titles of the chosen one on the right.
+//! The collections, those of the server then those the library makes, and the titles of the one that is open.
 
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, MouseMoveEvent, Window, div, px};
-use ui::anim::use_spring;
-use ui::spring::Tune;
-use ui::theme::{Type, alpha, mix, theme};
+use gpui::{AnyElement, Context, FontWeight, Window, div, px};
+use ui::theme::{Theme, Type};
+use ui::{art, night};
 
-use super::{HOVER, Screen};
-use crate::layout::{self, LEFT, NAME_H, NAMES_TOP};
-use crate::state::{Page, View};
+use super::Screen;
+use super::front::{EDGE, Shown};
+use super::posters::DECODED;
+use crate::i18n::{count, tr};
+use crate::live::look::{press, square};
+use crate::state::Page;
+
+/// The least width of a card, its height, and the room between two.
+const CARD: (f32, f32) = (270., 236.);
+const GAP: f32 = 18.;
+const PICTURES: usize = 3;
+const PICTURE_GAP: f32 = 8.;
+const PICTURE_H: f32 = 142.;
+const HEADING: f32 = 58.;
+/// Over the headings: the name of the page.
+const HEAD: f32 = 52.;
 
 impl Screen {
-    /// The titles of the chosen collection.
+    /// The titles of the open collection.
     pub(super) fn refresh_shelf(&mut self) {
-        let last = self.home.collections.len().saturating_sub(1);
-        self.state.collection = self.state.collection.min(last);
-        self.state.shelf =
-            self.home.collections.get(self.state.collection).map(|c| c.titles.clone()).unwrap_or_default();
-    }
-
-    pub(super) fn pick_collection(&mut self, k: usize, cx: &mut Context<Self>) {
-        self.hover = None;
-        if k == self.state.collection || k >= self.home.collections.len() {
-            return;
+        let open = self.state.collection.and_then(|k| self.home.collections.get(k));
+        self.state.shelf = open.map(|c| c.titles.clone()).unwrap_or_default();
+        if open.is_none() {
+            self.state.collection = None;
         }
-        (self.state.collection, self.state.sy, self.state.hot) = (k, 0., None);
-        self.changed(cx);
-    }
-
-    /// Brings the name of the chosen collection into view.
-    pub(super) fn follow_collection(&mut self, cx: &mut Context<Self>) {
-        let (k, count) = (self.state.collection, self.home.collections.len());
-        self.state.aside = layout::names_follow(self.state.aside, k, count, self.motion.frame);
-        self.changed(cx);
     }
 
     pub(super) fn open_collection(&mut self, k: usize, window: &mut Window, cx: &mut Context<Self>) {
-        self.state.collection = k;
-        self.go(Page::Collections, window, cx);
-        self.follow_collection(cx);
-    }
-
-    pub(super) fn collections_key(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let k = self.state.collection;
-        let at = self.state.hot.and_then(|t| self.state.list.iter().position(|&l| l == t));
-        let to = match (key, at) {
-            ("up", _) if k == 0 => return self.close(window, cx),
-            ("up" | "down", _) => {
-                self.pick_collection(if key == "up" { k - 1 } else { k + 1 }, cx);
-                return self.follow_collection(cx);
-            }
-            ("enter", Some(at)) => return self.open_title(self.state.list[at], window, cx),
-            ("right", None) => 0,
-            ("right", Some(at)) => at + 1,
-            ("left", Some(at)) if at > 0 => at - 1,
-            _ => return,
-        };
-        let Some(&title) = self.state.list.get(to) else { return };
-        self.state.hot = Some(title);
-        let sy = layout::shelf_follow(Page::Collections, self.state.sy, to, self.motion.frame);
-        self.state.sy = sy.clamp(0., self.page_max());
+        if self.state.page != Page::Collections || self.titled() {
+            self.go(Page::Collections, window, cx);
+        }
+        self.state.collection = Some(k);
+        self.front_top();
         self.changed(cx);
     }
 
-    pub(super) fn collections_page(&self, opacity: f32, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let t = theme(cx);
-        let reduced = cx.reduce_motion();
-        let top = NAMES_TOP - self.motion.aside_scroll();
-        let seen = -NAME_H..self.motion.frame.h;
-        let names = self.home.collections.iter().enumerate().filter_map(|(k, c)| {
-            let y = top + k as f32 * NAME_H;
-            if !seen.contains(&y) {
-                return None;
+    /// Back to all of them, on the one that was open.
+    pub(super) fn leave_collection(&mut self, cx: &mut Context<Self>) {
+        let Some(k) = self.state.collection.take() else { return };
+        self.stand_on(Some(("collection", k)));
+        self.changed(cx);
+    }
+
+    pub(super) fn collections_front(&self, room: f32, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let columns = (((room + GAP) / (CARD.0 + GAP)) as usize).max(1);
+        let width = ((room + GAP) / columns as f32 - GAP).floor();
+        let shown = Shown::new(&self.front.shelves, window);
+        let all = &self.home.collections;
+        let mut page = div().w(px(room)).flex().flex_col().child(
+            div()
+                .h(px(HEAD))
+                .pt(px(8.))
+                .heading(28., "Geist T25")
+                .text_color(night::ink())
+                .child(tr("Collections", "Collections")),
+        );
+        let mut top = HEAD;
+        for (server, name) in [
+            (true, tr("De ton serveur Silo", "From your Silo server")),
+            (false, tr("D’après ta bibliothèque", "Made from your library")),
+        ] {
+            let ours: Vec<usize> = (0..all.len()).filter(|k| all[*k].server == server).collect();
+            if ours.is_empty() && !server {
+                continue;
             }
-            let goal = if k == self.state.collection { 1. } else { 0. };
-            let on = use_spring(("collection-on", k), goal, Tune::NAV, window, cx);
-            let e = if reduced { 1. } else { self.page_in.at(k.min(12) + 2, 18, 620) };
-            let name = div()
-                .id(("collection", k))
-                .debug_selector(|| format!("collection-{k}"))
-                .role(gpui::accesskit::Role::Tab)
-                .aria_label(c.name.clone())
-                .absolute()
-                .left_0()
-                .top(px(y + 26. * (1. - e)))
-                .w(px(layout::names_w(self.motion.frame)))
-                .h(px(NAME_H))
-                .opacity(e)
-                .cursor_pointer()
-                .heading(layout::names_size(self.motion.frame), "Geist T35")
-                .line_height(px(NAME_H))
-                .truncate()
-                .text_color(mix(alpha(t.muted, 0.75), t.fg, on.clamp(0., 1.)))
-                .child(c.name.clone())
-                .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, _, cx| {
-                    // A name that comes under a still pointer does not take the choice from the keyboard.
-                    if event.position == this.pointer || this.hovered == Some(k) {
-                        return;
-                    }
-                    this.hovered = Some(k);
-                    // Crossing a name on the way to a poster does not choose it.
-                    this.hover = Some(cx.spawn(async move |this, cx| {
-                        cx.background_executor().timer(HOVER).await;
-                        _ = this.update(cx, |this, cx| {
-                            let here = this.state.view == View::Home && this.state.page == Page::Collections;
-                            if here && this.hovered == Some(k) {
-                                this.pick_collection(k, cx);
-                            }
-                        });
-                    }));
-                }))
-                .on_hover(cx.listener(move |this, on: &bool, _, _| {
-                    if !on && this.hovered == Some(k) {
-                        this.hovered = None;
-                    }
-                }))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if !this.dragged() {
-                        this.pick_collection(k, cx);
-                    }
-                }));
-            Some(name)
-        });
-        let names: Vec<_> = names.collect();
+            page = page
+                .child(div().h(px(HEADING)).pt(px(18.)).heading(20., "Geist T18").text_color(night::ink()).child(name));
+            top += HEADING;
+            if ours.is_empty() {
+                let text = tr(
+                    "Les collections faites sur ton serveur Silo apparaissent ici.",
+                    "Collections made on your Silo server show here.",
+                );
+                page = page.child(div().h(px(40.)).body(15.).text_color(night::muted()).child(text));
+                top += 40.;
+                continue;
+            }
+            for line in ours.chunks(columns) {
+                let near = shown.near(top, CARD.1);
+                let cards = line.iter().map(|&k| self.collection_card(k, width, window, cx));
+                let cards: Vec<_> = if near { cards.collect() } else { Vec::new() };
+                page = page.child(div().flex_none().h(px(CARD.1 + GAP)).flex().gap(px(GAP)).children(cards));
+                top += CARD.1 + GAP;
+            }
+        }
         div()
-            .absolute()
-            .left(px(LEFT))
-            .top_0()
-            .w(px(layout::names_w(self.motion.frame)))
-            .h_full()
-            .opacity(opacity)
-            .children(names)
+            .id("collections")
+            .track_scroll(&self.front.shelves)
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .px(px(EDGE))
+            .pb(px(40.))
+            .child(page)
+            .into_any_element()
+    }
+
+    fn collection_card(&self, k: usize, width: f32, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let c = &self.home.collections[k];
+        let wide = ((width - 28. - (PICTURES - 1) as f32 * PICTURE_GAP) / PICTURES as f32).floor();
+        let with = c.titles.iter().filter_map(|t| self.library.titles.get(*t)?.poster.as_ref());
+        let mut pictures: Vec<_> = with.take(PICTURES).map(Some).collect();
+        pictures.resize(PICTURES, None);
+        let pictures = pictures.into_iter().map(|a| {
+            let place = div().flex_none().w(px(wide)).h(px(PICTURE_H));
+            match a {
+                Some(a) => place.child(art::cover(art::get(a, DECODED.0, DECODED.1, window, cx), 10., &Theme::dark())),
+                None => place.rounded(px(10.)).bg(night::raised()),
+            }
+        });
+        let pictures: Vec<_> = pictures.collect();
+        let open =
+            move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| this.open_collection(k, window, cx);
+        press(("collection", k), c.name.clone())
+            .relative()
+            .w(px(width))
+            .h(px(CARD.1))
+            .p(px(14.))
+            .flex()
+            .flex_col()
+            .rounded(px(18.))
+            .bg(night::card())
+            .hover(|s| s.bg(night::raised()))
+            .child(div().flex().gap(px(PICTURE_GAP)).children(pictures))
+            .child(
+                div()
+                    .mt(px(14.))
+                    .medium(16.)
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .truncate()
+                    .text_color(night::ink())
+                    .child(c.name.clone()),
+            )
+            .child(div().mt(px(2.)).body(13.5).text_color(night::muted()).child(count(
+                c.titles.len(),
+                ("titre", "title"),
+                ("titres", "titles"),
+            )))
+            .child(self.spot(("collection", k), 18., None, cx, open))
+            .on_click(cx.listener(move |this, _, window, cx| open(this, window, cx)))
+            .into_any_element()
+    }
+
+    /// Over the titles of a collection.
+    pub(super) fn collection_head(&self, found: usize, cx: &mut Context<Self>) -> AnyElement {
+        let name = self.state.collection.and_then(|k| self.home.collections.get(k)).map(|c| c.name.clone());
+        let back = square(
+            "leave",
+            tr("Toutes les collections", "All collections"),
+            "left",
+            42.,
+            (night::card(), night::raised(), night::ink()),
+        );
+        div()
+            .flex_none()
+            .px(px(EDGE))
+            .pt(px(8.))
+            .pb(px(12.))
+            .flex()
+            .items_center()
+            .gap(px(14.))
+            .child(back.on_click(cx.listener(|this, _, _, cx| this.leave_collection(cx))))
+            .child(div().min_w_0().truncate().heading(28., "Geist T25").child(name.unwrap_or_default()))
+            .child(div().flex_none().pt(px(6.)).body(14.).text_color(night::muted()).child(count(
+                found,
+                ("titre", "title"),
+                ("titres", "titles"),
+            )))
             .into_any_element()
     }
 }

@@ -329,7 +329,7 @@ impl Motion {
             // What is on screen now, and what will be once the scroll has settled.
             // The pages of the movies and of the shows draw their own.
             let count = if s.page.is_wall() { 0 } else { s.list.len() };
-            let now = layout::visible(s.page, count, self.sy.get(), f);
+            let now = layout::visible(count, self.sy.get(), f);
             let birth = if !before.home || !before.open {
                 Birth::Rise
             } else if before.version != s.list_version {
@@ -616,7 +616,7 @@ mod tests {
         for open in [false, true] {
             let mut s = state(60);
             if open {
-                s.go(Page::Collections);
+                s.go(Page::Person);
             }
             let mut m = Motion::new(&s, F, 2.4);
             settle(&mut m, &s);
@@ -646,10 +646,10 @@ mod tests {
             s
         };
         let mut places = vec![place(View::Home, false, Page::Home), place(View::Home, true, Page::Home)];
-        places.extend([Page::Collections, Page::Requests, Page::Settings].map(|page| place(View::Home, true, page)));
+        places.extend([Page::Person, Page::Requests, Page::Settings].map(|page| place(View::Home, true, page)));
         places.extend([false, true].map(|open| place(View::Title, open, Page::Home)));
         places.extend([View::Play, View::End, View::Find].map(|view| place(view, false, Page::Home)));
-        places.push(State { mini: true, ..place(View::Home, true, Page::Collections) });
+        places.push(State { mini: true, ..place(View::Home, true, Page::Person) });
         let near = |a: Box2, b: Box2| {
             [(a.x, b.x), (a.y, b.y), (a.w, b.w), (a.h, b.h)].iter().all(|(a, b)| (a - b).abs() < 1.01)
         };
@@ -682,7 +682,7 @@ mod tests {
             let mut s = state(60);
             let mut m = Motion::new(&s, F, 2.4);
             m.density = density;
-            s.go(Page::Collections);
+            s.go(Page::Person);
             s.hot = Some(4);
             m.aim(&s, F, 2.4);
             settle(&mut m, &s);
@@ -706,7 +706,7 @@ mod tests {
                 if s.open {
                     s.close_drawer()
                 } else {
-                    s.go(Page::Collections)
+                    s.go(Page::Person)
                 }
                 m.aim(&s, F, 2.4);
             }
@@ -742,7 +742,7 @@ mod tests {
     #[test]
     fn scrolling_a_long_page_keeps_few_posters() {
         let mut s = state(20_000);
-        s.go(Page::Collections);
+        s.go(Page::Person);
         let mut m = Motion::new(&s, F, 2.4);
         for step in 0..300 {
             s.sy = (step * 400) as f32;

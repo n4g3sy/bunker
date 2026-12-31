@@ -25,6 +25,8 @@ pub struct Collection {
     pub key: String,
     pub name: String,
     pub titles: Vec<usize>,
+    /// Made on the server, and not here.
+    pub server: bool,
 }
 
 /// Longest film of the "short films" line, in minutes.
@@ -71,6 +73,7 @@ fn collections(library: &Library, shelves: &[sync::Collection]) -> Vec<Collectio
             key: format!("{:?}:{}", c.shelf, c.id),
             name: c.name.clone(),
             titles: c.titles.iter().filter_map(|id| library.on_silo(id)).collect(),
+            server: true,
         })
         .collect();
     all.extend(directors(library));
@@ -78,6 +81,7 @@ fn collections(library: &Library, shelves: &[sync::Collection]) -> Vec<Collectio
         key: key.to_owned(),
         name: name.to_owned(),
         titles: library.titles.iter().enumerate().filter(|(_, t)| test(t)).map(|(i, _)| i).collect(),
+        server: false,
     };
     let short = |t: &Title| t.kind == Kind::Film && t.minutes > 40. && t.minutes <= SHORT;
     all.push(pick("short", tr("Moins de 1 h 45", "Under 1h 45m"), &short));
@@ -92,7 +96,12 @@ fn directors(library: &Library) -> Vec<Collection> {
     for (i, t) in library.titles.iter().enumerate().take(2000).filter(|(_, t)| !t.is_series() && !t.by.is_empty()) {
         match found.iter_mut().find(|c| c.name == t.by) {
             Some(c) => c.titles.push(i),
-            None => found.push(Collection { key: format!("by:{}", t.by), name: t.by.clone(), titles: vec![i] }),
+            None => found.push(Collection {
+                key: format!("by:{}", t.by),
+                name: t.by.clone(),
+                titles: vec![i],
+                server: false,
+            }),
         }
     }
     found.retain(|c| c.titles.len() > 1);
