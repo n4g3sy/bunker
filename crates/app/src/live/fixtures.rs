@@ -83,7 +83,7 @@ fn day_name(day: Date) -> String {
     day.strftime("%a %-d %b").to_string()
 }
 
-fn clock(at: Timestamp) -> String {
+pub(super) fn clock(at: Timestamp) -> String {
     at.to_zoned(TimeZone::system()).strftime("%-I:%M %P").to_string()
 }
 

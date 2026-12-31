@@ -1,7 +1,8 @@
 //! What the pages of the channels show, read from the database away from the window.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
+use feeds::store::Key;
 use feeds::{Origin, Result, Store};
 use gpui::SharedString;
 use jiff::Timestamp;
@@ -25,6 +26,27 @@ pub struct Channel {
     pub address: Address,
     pub headers: Vec<(String, Address)>,
     pub station: Option<Station>,
+    /// As the playlist numbers it.
+    pub number: Option<SharedString>,
+    /// Its name in the guide according to the playlist, and its place among the channels with the same names.
+    guide: String,
+    nth: u32,
+}
+
+impl Channel {
+    /// What it is remembered by.
+    pub fn key(&self) -> Key {
+        Key { name: self.name.to_string(), guide: self.guide.clone(), nth: self.nth }
+    }
+}
+
+/// Which channels are asked for.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub enum Of {
+    #[default]
+    All,
+    Favourites,
+    Group(usize),
 }
 
 #[derive(Debug, PartialEq)]
@@ -52,6 +74,7 @@ impl List {
         let finders: Vec<_> = guides.iter().map(|(id, guide)| (*id, Finder::new(guide))).collect();
         let mut list = Self::default();
         let mut known: HashMap<String, usize> = HashMap::new();
+        let mut same: HashMap<(String, String), u32> = HashMap::new();
         for channel in store.channels(playlist)? {
             if channel.role() != Role::Station {
                 continue;
@@ -69,6 +92,9 @@ impl List {
                 group.channels.push(list.channels.len());
                 group.logo = group.logo.take().or_else(|| logo.clone());
             }
+            let guide = channel.guide_id.unwrap_or_default();
+            let count = same.entry((channel.name.clone(), guide.clone())).or_default();
+            let nth = std::mem::replace(count, *count + 1);
             list.channels.push(Channel {
                 low: channel.name.to_lowercase(),
                 name: channel.name.into(),
@@ -76,13 +102,24 @@ impl List {
                 address: channel.address,
                 headers: channel.headers,
                 station,
+                number: channel.number.map(Into::into),
+                guide,
+                nth,
             });
         }
         Ok(list)
     }
 
-    /// The channels to show: those of a group, or every one of them, whose name or programme holds `query`.
-    pub fn pick(&self, group: Option<usize>, query: &str, on: &On) -> Vec<usize> {
+    /// The channels that have a star, when `keys` do.
+    pub fn starred(&self, keys: &HashSet<Key>) -> HashSet<usize> {
+        if keys.is_empty() {
+            return HashSet::new();
+        }
+        (0..self.channels.len()).filter(|k| keys.contains(&self.channels[*k].key())).collect()
+    }
+
+    /// The channels to show: those of `of` whose name or programme holds `query`.
+    pub fn pick(&self, of: Of, stars: &HashSet<usize>, query: &str, on: &On) -> Vec<usize> {
         let query = query.trim().to_lowercase();
         let fits = |k: &usize| {
             let Some(channel) = self.channels.get(*k) else { return false };
@@ -90,9 +127,12 @@ impl List {
                 || channel.low.contains(&query)
                 || self.on(*k, on).is_some_and(|p| p.title.to_lowercase().contains(&query))
         };
-        match group.and_then(|g| self.groups.get(g)) {
-            Some(group) => group.channels.iter().copied().filter(fits).collect(),
-            None => (0..self.channels.len()).filter(fits).collect(),
+        match of {
+            Of::Group(group) => {
+                self.groups.get(group).map_or(&[][..], |g| &g.channels).iter().copied().filter(fits).collect()
+            }
+            Of::Favourites => (0..self.channels.len()).filter(|k| stars.contains(k)).filter(fits).collect(),
+            Of::All => (0..self.channels.len()).filter(fits).collect(),
         }
     }
 
@@ -208,15 +248,30 @@ http://h/3
         let on = on_at(&store, at("2026-12-21T11:00:00Z")).unwrap();
         assert_eq!(list.on(0, &on).unwrap().title, "The Day");
         assert_eq!(list.on(1, &on), None);
-        assert_eq!(list.pick(None, " the DAY", &on), [0]);
-        assert_eq!(list.pick(None, "sports", &on), [1]);
-        assert_eq!(list.pick(None, "", &on), [0, 1]);
-        let sport = list.groups.iter().position(|g| g.name == "Sport");
-        assert_eq!(list.pick(sport, "", &on), [1]);
+        let stars = HashSet::from([1]);
+        assert_eq!(list.pick(Of::All, &stars, " the DAY", &on), [0]);
+        assert_eq!(list.pick(Of::All, &stars, "sports", &on), [1]);
+        assert_eq!(list.pick(Of::All, &stars, "", &on), [0, 1]);
+        let sport = list.groups.iter().position(|g| g.name == "Sport").unwrap();
+        assert_eq!(list.pick(Of::Group(sport), &stars, "", &on), [1]);
+        assert_eq!(list.pick(Of::Favourites, &stars, "", &on), [1]);
+        assert!(list.pick(Of::Favourites, &stars, "dw", &on).is_empty());
         // It ends when the next one starts, and not before.
         let next = on_at(&store, at("2026-12-21T11:30:00Z")).unwrap();
         assert_eq!(list.on(0, &next).unwrap().title, "Later");
         assert!(on_at(&store, at("2026-12-21T12:00:00Z")).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_star_finds_its_channel_among_those_with_the_same_name() {
+        let twice = "#EXTM3U\n#EXTINF:-1 tvg-id=\"a\",News\nhttp://h/1\n#EXTINF:-1 tvg-id=\"a\",News\nhttp://h/2\n\
+                     #EXTINF:-1 tvg-id=\"b\",News\nhttp://h/3\n";
+        let mut store = Store::in_memory().unwrap();
+        let id = store.add("l", &Origin::Playlist(Place::File("l".into()))).unwrap();
+        store.put_channels(id, &tv::playlist::parse(twice), &Version::default()).unwrap();
+        let list = List::read(&store, id).unwrap();
+        store.favour(id, &list.channels[1].key(), true).unwrap();
+        assert_eq!(list.starred(&store.favourites(id).unwrap()), HashSet::from([1]));
     }
 
     #[test]

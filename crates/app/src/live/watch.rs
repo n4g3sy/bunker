@@ -109,6 +109,7 @@ impl Live {
             again: Task::ready(()),
         });
         self.hot = self.shown.iter().position(|k| *k == channel);
+        self.guide.at = None;
         window.focus(&self.focus, cx);
         self.load(cx);
     }
@@ -574,6 +575,15 @@ impl Live {
             .child(slider.width(110.).over_film())
             .child(live_mark(watch.stage == Stage::Playing && watch.paused.is_none()))
             .child(div().flex_1())
+            .children(self.list.channels.get(watch.channel).map(|_| {
+                let channel = watch.channel;
+                let on = self.stars.contains(&channel);
+                let (name, glyph) =
+                    if on { ("Remove from favourites", "star") } else { ("Add to favourites", "unstar") };
+                let ink = if on { night::warning() } else { night::ink() };
+                square("watch-star", name, glyph, 48., (night::glass(), night::control(), ink))
+                    .on_click(cx.listener(move |this, _, _, cx| this.star(channel, cx)))
+            }))
             .child(panel_button(Panel::Facts, "watch-facts", "Stream details", "info", cx))
             .child(panel_button(Panel::Tracks, "watch-tracks", "Audio and subtitles", "cc", cx))
             .child(

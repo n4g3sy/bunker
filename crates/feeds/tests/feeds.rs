@@ -1,12 +1,13 @@
 #![expect(clippy::unwrap_used, reason = "a test that cannot go on should panic")]
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
+use feeds::store::Key;
 use feeds::xtream::{self, Login};
 use feeds::{Error, Origin, Place, Refreshed, Store, refresh};
 use flate2::Compression;
@@ -288,4 +289,35 @@ async fn the_channels_watched_last_come_first() {
     let last = store.last_watched(5).unwrap();
     assert!(last.iter().all(|(source, _)| *source == id));
     assert_eq!(names(last.into_iter().map(|(_, c)| c).collect()), ["Three", "Two"], "one that left is not shown");
+}
+
+#[tokio::test]
+async fn a_star_stays_with_its_channel_and_older_builds_still_open_the_file() {
+    let (dir, server) = (Dir::new("stars"), Server::start());
+    server.page("/list", 200, "", LIST);
+    let store = Store::open(&dir.db()).unwrap();
+    let id = store.add("Mine", &Origin::Playlist(server.link("/list"))).unwrap();
+    let client = feeds::fetch::client().unwrap();
+    let key = |nth| Key { name: "Cricket".into(), guide: "cricket".into(), nth };
+    store.favour(id, &key(0), true).unwrap();
+    store.favour(id, &key(1), true).unwrap();
+    store.favour(id, &key(1), false).unwrap();
+    refresh(&client, &dir.db(), id, day()).await.unwrap();
+    assert_eq!(Store::open(&dir.db()).unwrap().favourites(id).unwrap(), HashSet::from([key(0)]));
+    let version: u32 =
+        rusqlite::Connection::open(dir.db()).unwrap().query_row("PRAGMA user_version", [], |row| row.get(0)).unwrap();
+    assert_eq!(version, 2, "an older build refuses a higher one");
+    store.remove(id).unwrap();
+    assert!(store.favourites(id).unwrap().is_empty());
+}
+
+#[test]
+fn the_channels_can_be_read_while_a_refresh_writes() {
+    let dir = Dir::new("busy");
+    drop(Store::open(&dir.db()).unwrap());
+    let writer = rusqlite::Connection::open(dir.db()).unwrap();
+    writer.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let began = std::time::Instant::now();
+    assert!(Store::open(&dir.db()).unwrap().sources().unwrap().is_empty());
+    assert!(began.elapsed() < std::time::Duration::from_secs(5));
 }
