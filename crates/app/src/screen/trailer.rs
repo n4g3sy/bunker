@@ -31,8 +31,17 @@ pub(super) struct Trailer {
 }
 
 /// The address of the picture, 1080 lines at most, and the one of the sound when it is apart.
-fn find(address: &str) -> std::io::Result<(String, Option<String>)> {
+/// The sign-in of the browser is used only once YouTube refused to answer without it.
+fn find(address: &str, browser: Option<&str>) -> std::io::Result<(String, Option<String>)> {
+    match (ask(address, None), browser) {
+        (Err(error), Some(_)) if error.kind() == std::io::ErrorKind::PermissionDenied => ask(address, browser),
+        (found, _) => found,
+    }
+}
+
+fn ask(address: &str, browser: Option<&str>) -> std::io::Result<(String, Option<String>)> {
     let mut asked = Command::new("yt-dlp")
+        .args(browser.into_iter().flat_map(|b| ["--cookies-from-browser", b]))
         .args(["--ignore-config", "--no-playlist", "--no-warnings", "--socket-timeout", "10"])
         .args(["--format", "bv*[height<=1080]+ba/b[height<=1080]/b", "--get-url", "--", address])
         .stdin(Stdio::null())
@@ -67,7 +76,9 @@ impl Screen {
         }
         self.drop_preview();
         let asked = address.clone();
-        let found = cx.background_executor().spawn(async move { find(&asked) });
+        let browser = self.settings.trailers.as_deref().and_then(crate::browsers::for_ytdlp);
+        let with = browser.clone();
+        let found = cx.background_executor().spawn(async move { find(&asked, with.as_deref()) });
         let work = cx.spawn(async move |this, cx| {
             let found = found.await;
             let engine = match &found {
@@ -79,10 +90,16 @@ impl Screen {
             };
             _ = this.update(cx, |this, cx| match (found, engine) {
                 (Err(error), _) if error.kind() == std::io::ErrorKind::PermissionDenied => {
-                    let text = tr(
-                        "YouTube demande de se connecter : la bande-annonce s’ouvre dans le navigateur.",
-                        "YouTube asks for a sign-in, so the trailer opens in your browser.",
-                    );
+                    let text = match browser {
+                        None => tr(
+                            "YouTube demande de se connecter. Voir Réglages, Lecture, Bandes-annonces.",
+                            "YouTube asks for a sign-in. See Settings, Playback, Trailers.",
+                        ),
+                        Some(_) => tr(
+                            "YouTube refuse la connexion de ce navigateur. La bande-annonce s’y ouvre.",
+                            "YouTube did not accept the sign-in of that browser, so the trailer opens outside.",
+                        ),
+                    };
                     this.complain(text, cx);
                     this.trailer_outside(cx);
                 }

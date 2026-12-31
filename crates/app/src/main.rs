@@ -2,6 +2,7 @@
 
 mod asked;
 mod backend;
+mod browsers;
 mod data;
 mod desktop;
 mod diary;

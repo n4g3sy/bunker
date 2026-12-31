@@ -42,8 +42,25 @@ pub(super) const SOURCES: usize = 4;
 const HEARING: [Knob; 4] = [Knob::Raw, Knob::Night, Knob::Voices, Knob::AudioDelay];
 /// Longest choice shown on one line.
 const CHOICE_W: f32 = 520.;
+const PLAYBACK: usize = 0;
 /// Widest the cards are.
 const WIDTH: f32 = 900.;
+
+/// What the user agrees to when a browser is chosen.
+const TRAILERS: [(&str, &str); 2] = [
+    (
+        "Bunker lit les bandes-annonces avec yt-dlp, que YouTube refuse parfois sans connexion. Choisissez le \
+         navigateur où vous êtes connecté : yt-dlp s’en sert seulement quand YouTube refuse.",
+        "Bunker plays trailers through yt-dlp, which YouTube sometimes refuses without a sign-in. Choose the browser \
+         where you are signed in: yt-dlp uses it only when YouTube refuses.",
+    ),
+    (
+        "yt-dlp peut alors lire tous les cookies de ce navigateur, sur ce PC. Bunker ne les lit pas et ne les garde \
+         pas. YouTube peut limiter un compte utilisé ainsi : un compte à part est plus sûr.",
+        "This lets yt-dlp read all the cookies of that browser, on this PC. Bunker does not read or keep them. YouTube \
+         may restrict an account used this way, so a spare one is safer.",
+    ),
+];
 
 /// What the settings page needs besides the settings themselves.
 pub(super) struct Page {
@@ -51,6 +68,8 @@ pub(super) struct Page {
     saving: Task<()>,
     /// Outputs of the sound, once read.
     pub outputs: Vec<AudioDevice>,
+    /// The browsers of this PC, as yt-dlp names them and by name.
+    browsers: Vec<(&'static str, &'static str)>,
     /// Changes on their way to the server, and what is wanted in the end. What it says meanwhile is older.
     pub habits: HashMap<&'static str, Value>,
     /// When the last of them ended.
@@ -65,6 +84,7 @@ impl Default for Page {
             outputs: Vec::new(),
             habits: HashMap::new(),
             sent: None,
+            browsers: crate::browsers::here(),
             scroll: gpui::ScrollHandle::new(),
         }
     }
@@ -317,6 +337,12 @@ impl Screen {
                 page = page.child(self.subtitles_shown(width, window, cx));
             }
             page = page.child(card(self.lines(cx)));
+            if here == PLAYBACK {
+                page = page.child(title(tr("Bandes-annonces", "Trailers")).pt(px(16.))).child(self.trailer_card(cx));
+                for text in TRAILERS.map(|(fr, en)| tr(fr, en)) {
+                    page = page.child(div().px(px(4.)).body(13.5).text_color(night::muted()).child(text));
+                }
+            }
         }
         div()
             .flex_1()
@@ -343,6 +369,25 @@ impl Screen {
                     .child(page),
             )
             .into_any_element()
+    }
+
+    /// The browser whose YouTube sign-in trailers may use.
+    fn trailer_card(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let here = &self.settings_page.browsers;
+        let mut names = vec![tr("Aucun", "Off")];
+        names.extend(here.iter().map(|(_, name)| *name));
+        let wanted = self.settings.trailers.as_deref();
+        let at = here.iter().position(|(id, _)| Some(*id) == wanted).map_or(0, |k| k + 1);
+        let (screen, ids) = (cx.entity().downgrade(), here.clone());
+        let control = Segments::new("trailers", names, at, move |k, window, cx| {
+            let browser = k.checked_sub(1).and_then(|k| ids.get(k)).map(|(id, _)| (*id).to_owned());
+            _ = screen.update(cx, |this, cx| this.set(|s| s.trailers = browser, window, cx));
+        });
+        card(vec![Line {
+            name: tr("Connexion à YouTube", "YouTube sign-in").into(),
+            note: None,
+            control: Some(control.into_any_element()),
+        }])
     }
 
     /// Where the titles of each library of the server go.
@@ -408,7 +453,7 @@ impl Screen {
         let line =
             |name: &'static str, control: AnyElement| Line { name: name.into(), note: None, control: Some(control) };
         match self.state.section {
-            0 => {
+            PLAYBACK => {
                 let next = [tr("Attendre", "Wait"), "5 s", "10 s"];
                 let at = NEXT.iter().position(|n| *n == s.next).unwrap_or(2);
                 let animate = tr("Animer l’image des titres", "Play the film behind its page");
