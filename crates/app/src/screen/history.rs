@@ -10,7 +10,6 @@ use super::Screen;
 use super::days::Days;
 use crate::diary::watched;
 use crate::i18n::{count, tr};
-use crate::layout::Print;
 use crate::state::{Page, View};
 
 /// The older pages of the server are read this many screens before the end.
@@ -37,7 +36,7 @@ pub(super) struct History {
 impl Default for History {
     fn default() -> Self {
         Self {
-            days: Days::new(Print::Scene),
+            days: Days::default(),
             all: None,
             counts: (0, 0),
             told: false,
@@ -51,9 +50,6 @@ impl Default for History {
 
 impl Screen {
     pub(super) fn enter_history(&mut self, cx: &mut Context<Self>) {
-        if self.history.days.list.is_empty() {
-            self.history.days.enter(0.);
-        }
         self.reread_history(cx);
         self.history.cursor = None;
         self.ask_history(cx);
@@ -146,15 +142,7 @@ impl Screen {
         {
             backend.show_again();
         }
-        let days = watched(&self.library, all, &jiff::tz::TimeZone::system());
-        let (here, known) = (self.state.page == Page::History, !self.history.days.list.is_empty());
-        let at = self.history.days.set(days, self.state.at.filter(|_| here));
-        if here {
-            self.state.at = at;
-        }
-        if !known && !self.history.days.list.is_empty() {
-            self.history.days.arrived();
-        }
+        self.history.days.list = watched(&self.library, all, &jiff::tz::TimeZone::system());
     }
 
     /// Reads further back when the end of what is known comes near.
@@ -163,13 +151,14 @@ impl Screen {
         if !shown || self.history.asking || self.history.cursor.is_none() {
             return;
         }
-        let f = self.motion.frame;
-        if self.state.sy > self.history.days.max(f) - AHEAD * f.h {
+        let scroll = &self.history.days.scroll;
+        let left = f32::from(scroll.max_offset().y + scroll.offset().y);
+        if left < AHEAD * self.motion.frame.h {
             self.ask_history(cx);
         }
     }
 
-    pub(super) fn history_page(&self, opacity: f32, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn history_page(&mut self, room: f32, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let (films, episodes) = self.history.counts;
         let mut note = Vec::new();
         if films > 0 {
@@ -183,6 +172,6 @@ impl Screen {
             Some(_) if !self.history.asking => tr("Rien n’a été vu avec ce profil", "Nothing was watched here yet"),
             _ => tr("Lecture de l’historique…", "Reading the history…"),
         };
-        self.dated_page(opacity, head, Some(empty), window, cx)
+        self.dated_page(room, head, empty, window, cx)
     }
 }

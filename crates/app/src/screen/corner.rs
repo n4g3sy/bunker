@@ -69,7 +69,7 @@ impl Screen {
         // At once at the size it will have: it is looked at from the first image.
         p.forget_size();
         let title = self.library.find(&p.key);
-        let still = self.library.titles.get(self.behind()).and_then(|t| t.backdrop.clone());
+        let still = self.library.titles.get(self.state.current).and_then(|t| t.backdrop.clone());
         self.under = Some(Under { title: self.state.current, still });
         self.state.mini = false;
         if let Some(title) = title.filter(|&t| t != self.state.current || self.state.view != View::Title) {

@@ -257,16 +257,13 @@ impl Screen {
         let t = theme(cx);
         let page = m.page.alpha();
         let content = match self.shown {
-            Page::Collections if page > 0.02 => Some(self.collections_page(page, window, cx)),
             Page::ThisPc if page > 0.02 => Some(self.pc_page(page, window, cx)),
             Page::Requests if page > 0.02 => Some(self.requests_page(page, window, cx)),
             Page::Person if page > 0.02 => Some(self.person_page(page, window, cx)),
-            Page::Calendar if page > 0.02 => Some(self.calendar_page(page, window, cx)),
-            Page::History if page > 0.02 => Some(self.history_page(page, window, cx)),
             _ => None,
         };
         // Pages without a heading of their own scroll up to the handle.
-        let bare = matches!(self.shown, Page::Home | Page::Settings | Page::Collections | Page::Person);
+        let bare = matches!(self.shown, Page::Home | Page::Person);
         let edge = (bare && self.state.open && m.scroll() > 0.).then(|| {
             // Beside the round corners of the drawer.
             let band = div().absolute().left(px(24.)).right(px(24.)).top_0().h(px(layout::GRIP)).bg(t.bg);

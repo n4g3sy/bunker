@@ -97,17 +97,14 @@ impl Screen {
             }
             return;
         }
-        if self.state.open && self.state.page.is_dated() {
-            let Some((title, at)) = self.lifted() else { return };
-            self.open_quick(title, at, window, cx);
-            if let Some(quick) = &mut self.quick {
-                quick.hot = Some(0);
-            }
-            return;
-        }
         if self.fronted() {
-            let spot = self.spots.at().filter(|id| id.0 != "hero");
-            let Some((title, b)) = spot.and_then(|id| Some((id.1, self.spots.place(id)?))) else { return };
+            let Some(id) = self.spots.at() else { return };
+            let title = match id.0 {
+                "hero" | "collection" => None,
+                super::days::DAY => self.dated_title(id.1),
+                _ => Some(id.1),
+            };
+            let Some((title, b)) = title.zip(self.spots.place(id)) else { return };
             self.open_quick(title, gpui::point(b.center().x, b.top() + b.size.height * 0.4), window, cx);
             if let Some(quick) = &mut self.quick {
                 quick.hot = Some(0);

@@ -103,7 +103,6 @@ pub struct Place {
     pub ly: f32,
     pub only: Option<Only>,
     pub person: Option<String>,
-    pub at: Option<usize>,
 }
 
 /// What the cards of a title are.
@@ -150,8 +149,6 @@ pub struct State {
     pub sy: f32,
     /// Title under the pointer in an open page.
     pub hot: Option<usize>,
-    /// Number of the picture that stands out in a page by day.
-    pub at: Option<usize>,
     pub rail_open: bool,
     /// The way back, the last place on top.
     pub trail: Vec<Place>,
@@ -172,8 +169,8 @@ pub struct State {
     /// Whose page is open, and their titles.
     pub person: Option<String>,
     pub starring: Vec<usize>,
-    /// The collection that is chosen, and its titles.
-    pub collection: usize,
+    /// The collection that is open, and its titles.
+    pub collection: Option<usize>,
     pub shelf: Vec<usize>,
     /// Scroll of the column next to the posters: names of the collections, side of the requests.
     pub aside: f32,
@@ -255,7 +252,6 @@ impl State {
             ly: self.ly,
             only: self.only.clone(),
             person: self.person.clone(),
-            at: self.at,
         }
     }
 
@@ -284,7 +280,7 @@ impl State {
         self.open = true;
         self.page = page;
         self.sy = 0.;
-        (self.hot, self.hot_card, self.at) = (None, None, None);
+        (self.hot, self.hot_card) = (None, None);
     }
 
     /// Back to where this title or this person was opened from.
@@ -297,7 +293,7 @@ impl State {
         };
         (self.view, self.open, self.page, self.sy) = (place.view, place.open, place.page, place.sy);
         (self.season, self.tx, self.ly, self.person) = (place.season, place.tx, place.ly, place.person);
-        (self.only, self.at) = (place.only, place.at);
+        self.only = place.only;
         if self.view == View::Title || self.page == Page::Person {
             self.current = place.current;
         } else if !self.open {
@@ -384,10 +380,10 @@ mod tests {
         s.go(Page::Home);
         s.sy = 300.;
         s.open_over(Page::History);
-        (s.sy, s.at) = (900., Some(12));
+        s.sy = 900.;
         s.open_title(9);
         s.back();
-        assert_eq!((s.page, s.open, s.sy, s.at), (Page::History, true, 900., Some(12)));
+        assert_eq!((s.page, s.open, s.sy), (Page::History, true, 900.));
         s.back();
         assert_eq!((s.page, s.open, s.sy), (Page::Home, true, 300.));
     }

@@ -62,6 +62,8 @@ enum Choice {
 #[derive(Default)]
 pub(super) struct Front {
     pub home: ScrollHandle,
+    /// All the collections.
+    pub shelves: ScrollHandle,
     wall: UniformListScrollHandle,
     /// Posters in a line of the wall.
     columns: usize,
@@ -96,7 +98,7 @@ impl Screen {
             view => view,
         };
         view == View::Home
-            && matches!(self.state.page, Page::Home | Page::Films | Page::Series | Page::Anime | Page::Settings)
+            && !matches!(self.state.page, Page::Requests | Page::ThisPc | Page::Person)
             && (self.playing.is_none() || self.state.mini)
             && self.under.is_none()
     }
@@ -131,6 +133,11 @@ impl Screen {
             To::Page(page) if page.is_dated() => self.open_dated(page, window, cx),
             To::Page(page) => self.go(page, window, cx),
         }
+    }
+
+    /// Whether the page is a wall of posters.
+    fn walled(&self) -> bool {
+        self.state.page.is_wall() || self.state.page == Page::Collections && self.state.collection.is_some()
     }
 
     /// Back to the top, on another page.
@@ -171,16 +178,20 @@ impl Screen {
 
     /// Returns whether the key means something.
     pub(super) fn front_key(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let wall = self.state.page.is_wall();
+        let wall = self.walled();
         match key {
             "escape" if self.front.choice.take().is_some() => {}
             "escape" if self.spots.leave() => {}
+            "escape" if self.state.collection.is_some() => self.leave_collection(cx),
             "escape" if self.state.only.is_some() => self.narrow(Only::default(), cx),
             "escape" => self.close(window, cx),
             "/" => self.open_find("", window, cx),
             "menu" => self.quick_from_keys(window, cx),
             "right" | "left" if self.state.page == Page::Settings => self.next_section(key == "right", cx),
             "down" | "up" if self.state.page == Page::Settings => self.scroll_settings(key == "down"),
+            "pageup" | "pagedown" if self.state.page == Page::Calendar => {
+                self.turn_weeks(if key == "pagedown" { 1 } else { -1 }, cx);
+            }
             "right" | "left" | "down" | "up" | "enter" if !wall => self.walk_home(key, window, cx),
             "right" | "left" | "down" | "up" | "enter" | "pageup" | "pagedown" | "home" | "end" if wall => {
                 self.walk_wall(key, window, cx);
@@ -197,6 +208,8 @@ impl Screen {
         match self.state.page {
             _ if self.titled() => &self.page.scroll,
             Page::Settings => &self.settings_page.scroll,
+            Page::Collections => &self.front.shelves,
+            page if page.is_dated() => &self.days(page).scroll,
             _ => &self.front.home,
         }
     }
@@ -257,11 +270,17 @@ impl Screen {
             cx,
         );
         let room = self.motion.frame.w - if words { menu::WIDE } else { menu::NARROW } - 2. * EDGE;
-        let main = match self.state.page.is_wall() {
+        let main = match self.state.page {
             _ if self.titled() => self.title_page(room, window, cx),
-            true => self.wall_page(room, cx),
-            false if self.state.page == Page::Settings => self.settings(room, window, cx),
-            false => self.home_front(room, window, cx),
+            _ if self.walled() => self.wall_page(room, cx),
+            Page::Collections => self.collections_front(room, window, cx),
+            Page::Settings => self.settings(room, window, cx),
+            Page::Calendar => self.calendar_page(room, window, cx),
+            Page::History => {
+                self.follow_history(cx);
+                self.history_page(room, window, cx)
+            }
+            _ => self.home_front(room, window, cx),
         };
         div()
             .absolute()
@@ -681,7 +700,10 @@ impl Screen {
             .relative()
             .flex()
             .flex_col()
-            .child(self.wall_head(found, cx))
+            .child(match self.state.page {
+                Page::Collections => self.collection_head(found, cx),
+                _ => self.wall_head(found, cx).into_any_element(),
+            })
             .children(empty)
             .child(rows.track_scroll(&self.front.wall).flex_1().min_h_0())
             .children(self.choices(cx))
@@ -690,7 +712,11 @@ impl Screen {
 
     fn wall_head(&self, found: usize, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let only = self.chosen();
-        let films = self.state.page == Page::Films;
+        let name = match self.state.page {
+            Page::Films => tr("Films", "Movies"),
+            Page::Anime => tr("Animés", "Anime"),
+            _ => tr("Séries", "Shows"),
+        };
         let button = |id: &'static str, name: SharedString, on: bool| {
             press(id, name.clone())
                 .h(px(42.))
@@ -735,11 +761,7 @@ impl Screen {
             .flex_wrap()
             .items_center()
             .gap(px(8.))
-            .child(div().heading(28., "Geist T25").child(if films {
-                tr("Films", "Movies")
-            } else {
-                tr("Séries", "Shows")
-            }))
+            .child(div().heading(28., "Geist T25").child(name))
             .child(div().flex_1().pl(px(6.)).pt(px(6.)).body(14.).text_color(night::muted()).child(found))
             .children(maker)
             .child(opens("genres", genre.into(), only.genre.is_some(), Choice::Genre, cx))
@@ -848,6 +870,22 @@ impl Screen {
             )
             .child(list);
         Some(around.into_any_element())
+    }
+}
+
+/// What shows of a page that scrolls, to draw nothing of the rest.
+pub(super) struct Shown(std::ops::RangeInclusive<f32>);
+
+impl Shown {
+    pub fn new(scroll: &ScrollHandle, window: &Window) -> Self {
+        // The arrows need one more line on each side.
+        const MORE: f32 = 420.;
+        let top = -f32::from(scroll.offset().y);
+        Self(top - MORE..=top + f32::from(window.viewport_size().height) + MORE)
+    }
+
+    pub fn near(&self, top: f32, height: f32) -> bool {
+        top <= *self.0.end() && top + height >= *self.0.start()
     }
 }
 

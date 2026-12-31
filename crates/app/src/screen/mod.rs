@@ -64,8 +64,6 @@ use hello::{Hello, Step};
 use player_menu::Panel;
 pub(crate) use settings::SUBTITLES;
 
-/// The pointer rests this long on a name before its posters follow.
-const HOVER: Duration = Duration::from_millis(110);
 /// Under this distance a press is a click.
 const SLOP: f32 = 7.;
 /// Between two wheel events that open or close the drawer.
@@ -411,10 +409,10 @@ impl Screen {
         let before = std::mem::replace(&mut self.library, library);
         (self.shelves_told, self.asked) = (content.collections, content.requests);
 
-        let chosen = self.home.collections.get(self.state.collection).map(|c| c.key.clone());
+        let chosen = self.state.collection.and_then(|k| self.home.collections.get(k)).map(|c| c.key.clone());
         self.home = Home::new(&self.library, &self.shelves_told, &self.asked);
         let chosen = chosen.and_then(|key| self.home.collections.iter().position(|c| c.key == key));
-        self.state.collection = chosen.unwrap_or(0);
+        self.state.collection = chosen;
         let to = |old: usize| self.library.find(&before.titles.get(old)?.id);
         // At rest on the first poster, it stays on the first: what was watched last comes there.
         let first = self.state.focus == 0 && self.state.view == View::Home && self.state.page != Page::Person;
@@ -450,7 +448,7 @@ impl Screen {
         cx.set_global(Sections(self.library.shown.clone()));
         self.home = Home::new(&self.library, &self.shelves_told, &self.asked);
         self.state.renumber(Some, self.home.row());
-        self.state.collection = 0;
+        self.state.collection = None;
         self.changed(cx);
     }
 
@@ -483,7 +481,6 @@ impl Screen {
         self.refresh_shelf();
         self.state.refresh(&self.library);
         self.refresh_cards();
-        self.arrange_days();
         self.motion.aim(&self.state, frame, self.aspect());
         let page = self.state.open.then_some(self.state.page);
         if let Some(backend) = &self.backend {
@@ -495,7 +492,7 @@ impl Screen {
             self.shown = page.unwrap_or(self.shown);
         }
         self.page.unfolded = self.state.view == View::Title && (self.page.unfolded || self.state.open);
-        let current = self.behind();
+        let current = self.state.current;
         let ours = current == self.state.current;
         if ours != self.ours.0 {
             self.ours = (ours, Instant::now());
@@ -505,26 +502,11 @@ impl Screen {
             None => self.picture.show(usize::MAX, Some(Art::Welcome), 0.),
         }
         self.aim_preview(cx);
-        self.follow_history(cx);
         let home = self.fronted() && self.state.page == Page::Home && !self.live_on;
         if let Some(airing) = self.front.airing.clone() {
             airing.update(cx, |airing, cx| airing.show(home, cx));
         }
         cx.notify();
-    }
-
-    /// The title whose picture is behind everything. A page has one of its own above its drawer: the one of the home page
-    /// may have nothing to do with it, or be black at the top.
-    fn behind(&self) -> usize {
-        let current = self.state.current;
-        if self.state.view != View::Home || !self.state.open || self.playing.is_some() {
-            return current;
-        }
-        let drawn = |k: &&usize| self.library.titles.get(**k).is_some_and(|t| t.backdrop.is_some());
-        match self.state.page {
-            Page::Collections => self.state.shelf.iter().find(drawn).copied().unwrap_or(current),
-            _ => current,
-        }
     }
 
     fn go(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
@@ -534,6 +516,8 @@ impl Screen {
             (self.side, self.title_in) = (0., Entrance::now());
         }
         self.lines.clear();
+        self.state.collection = None;
+        self.front.shelves.set_offset(gpui::point(px(0.), px(0.)));
         self.front_top();
         self.state.rail_open = false;
         self.clear_filter(window, cx);
@@ -699,13 +683,10 @@ impl Screen {
     fn page_max(&self) -> f32 {
         let f = self.motion.frame;
         match self.state.page {
-            // These scroll by themselves: see `front.rs`.
-            Page::Home | Page::Films | Page::Series | Page::Anime | Page::Settings => 0.,
-            Page::Person => layout::shelf_max(Page::Person, self.state.starring.len(), f),
-            Page::Collections => layout::shelf_max(Page::Collections, self.state.shelf.len(), f),
+            Page::Person => layout::shelf_max(self.state.starring.len(), f),
             Page::Requests => self.asks.arranged(f).max(f),
             Page::ThisPc => layout::drawer_max(Page::ThisPc, self.local_height(), f),
-            Page::Calendar | Page::History => self.days(self.state.page).max(f),
+            _ => 0.,
         }
     }
 
@@ -714,9 +695,6 @@ impl Screen {
         let f = self.motion.frame;
         let x = f32::from(self.pointer.x);
         let max = match self.state.page {
-            Page::Collections if x < layout::LEFT + layout::names_w(self.motion.frame) => {
-                layout::names_max(self.home.collections.len(), f)
-            }
             Page::Requests if x > f.w - layout::RIGHT - layout::aside_w(f) - 16. => {
                 self.asks.aside_max(f.h - f.drawer_top(Page::Requests))
             }
@@ -1064,7 +1042,8 @@ impl Screen {
         if self.state.view == View::Play {
             return self.wheel_on_film(dx, dy, cx);
         }
-        if self.state.view == View::Title {
+        // Those pages scroll by themselves.
+        if self.state.view == View::Title || self.fronted() {
             return;
         }
         let rested = self.last_wheel.elapsed();
@@ -1080,7 +1059,7 @@ impl Screen {
         {
             if self.state.sy <= 0. && dy < 0. {
                 // Only a new gesture closes it, not the end of the one that reached the top.
-                if rested > WHEEL_PAUSE / 2 && self.state.page != Page::Settings {
+                if rested > WHEEL_PAUSE / 2 {
                     self.close(window, cx);
                 }
                 self.last_wheel = Instant::now();
@@ -1088,7 +1067,7 @@ impl Screen {
             }
             self.last_wheel = Instant::now();
             self.state.sy = (self.state.sy + dy).clamp(0., self.page_max());
-            (self.state.hot, self.state.at) = (None, None);
+            self.state.hot = None;
             self.changed(cx);
         }
     }
@@ -1174,16 +1153,8 @@ impl Screen {
             _ if typing => return,
             (View::Home, key) if self.fronted() && self.front_key(key, window, cx) => {}
             (View::Home | View::Title, "menu") => self.quick_from_keys(window, cx),
-            (View::Home, "right" | "left" | "down" | "up" | "enter") if self.state.page == Page::Collections => {
-                self.collections_key(&stroke.key, window, cx);
-            }
             (View::Home, "right" | "left" | "down" | "up" | "enter") if self.state.page == Page::Requests => {
                 self.requests_key(&stroke.key, window, cx);
-            }
-            (View::Home, "right" | "left" | "down" | "up" | "enter" | "pageup" | "pagedown")
-                if open && self.state.page.is_dated() =>
-            {
-                self.days_key(&stroke.key, window, cx);
             }
             (View::Home, key @ ("right" | "left" | "down" | "up" | "enter"))
                 if self.walks() && self.walk_page(key, window, cx) => {}
@@ -1285,11 +1256,7 @@ impl Render for Screen {
         let moving = moving | self.step_film(reduced, cx) | self.preview.fading();
         let moving = moving | (!reduced && ui::anim::since(self.ours.1) < film::FADE);
         let shown = [self.asks.entered, self.find.entered];
-        let still = self.title_in.done(600)
-            && self.page_in.done(1300)
-            && shown.iter().all(|e| e.done(1000))
-            && !self.calendar.days.entering()
-            && !self.history.days.entering();
+        let still = self.title_in.done(600) && self.page_in.done(1300) && shown.iter().all(|e| e.done(1000));
         let entering = !reduced && !still;
         if moving || entering {
             window.request_animation_frame();

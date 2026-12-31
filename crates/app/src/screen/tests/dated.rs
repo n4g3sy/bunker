@@ -9,6 +9,23 @@ fn find(s: &Screen, page: Page, is: impl Fn(&crate::diary::Thing) -> bool) -> Op
     s.days(page).things().position(is)
 }
 
+/// Puts a picture on screen, and the arrows on it.
+fn show(w: &mut Walk, page: Page, k: usize) {
+    w.screen.update(w.cx, |s, cx| {
+        let days = if page == Page::Calendar { &mut s.calendar.days } else { &mut s.history.days };
+        let mut seen = 0;
+        let day = days.list.iter().find(|day| {
+            seen += day.things.len();
+            seen > k
+        });
+        days.aim = day.map(|day| day.date);
+        s.stand_on(Some(("day", k)));
+        cx.notify();
+    });
+    w.pass();
+    w.pass();
+}
+
 fn home(w: &mut Walk) {
     w.home();
 }
@@ -41,14 +58,6 @@ fn the_calendar_goes_from_weeks_to_weeks(cx: &mut TestAppContext) {
     w.until("back to today", |s| within(s, 0));
     assert!(w.cx.debug_bounds("today").is_none(), "nothing to go back to");
 
-    // The arrows go over the edge of the page, and come back by the same way.
-    let last = w.get(|s| s.calendar.days.count() - 1);
-    w.screen.update(w.cx, |s, cx| s.lift_thing(last, cx));
-    w.keys("right");
-    w.until("the first picture of the next weeks", |s| within(s, 4) && s.state.at == Some(0));
-    w.keys("left");
-    w.until("the last picture of these weeks", |s| within(s, 0) && s.state.at == Some(last));
-
     w.keys("escape");
     w.at(View::Home, false, Page::Home);
 }
@@ -61,20 +70,19 @@ fn the_calendar_opens_the_titles_of_the_library(cx: &mut TestAppContext) {
     w.until("the days are there", |s| s.calendar.days.count() > 0);
     let k = w.get(|s| find(s, Page::Calendar, |t| t.title.is_some())).unwrap();
     let title = w.get(|s| s.calendar.days.thing(k).unwrap().title.unwrap());
-    w.screen.update(w.cx, |s, cx| s.lift_thing(k, cx));
-    w.pass();
+    show(&mut w, Page::Calendar, k);
     w.click(&format!("day-{k}"));
     assert_eq!(w.get(|s| (s.state.view, s.state.current)), (View::Title, title));
     w.click("back");
     w.at(View::Home, true, Page::Calendar);
     // The same with the keyboard only, and its menu.
-    w.screen.update(w.cx, |s, cx| s.lift_thing(k, cx));
+    show(&mut w, Page::Calendar, k);
     w.keys("enter");
     assert_eq!(w.get(|s| (s.state.view, s.state.current)), (View::Title, title));
     w.keys("escape");
     w.at(View::Home, true, Page::Calendar);
-    assert_eq!(w.get(|s| s.state.at), Some(k), "the picture is still the one that stands out");
-    w.click("leave");
+    assert_eq!(w.get(|s| s.spots.at()), Some(("day", k)), "the picture is still the one that stands out");
+    w.keys("escape");
     w.at(View::Home, false, Page::Home);
 }
 
@@ -92,9 +100,8 @@ fn the_history_opens_what_was_watched(cx: &mut TestAppContext) {
     let k = w.get(|s| find(s, Page::History, |t| t.episode.is_some())).unwrap();
     let thing = w.get(|s| s.history.days.thing(k).cloned()).unwrap();
     let (season, episode) = thing.episode.clone().unwrap();
-    w.screen.update(w.cx, |s, cx| s.lift_thing(k, cx));
-    w.pass();
-    let from = w.get(|s| s.state.sy);
+    show(&mut w, Page::History, k);
+    let from = w.get(|s| s.history.days.scroll.offset());
     w.click(&format!("day-{k}"));
     assert_eq!(w.get(|s| (s.state.view, Some(s.state.current))), (View::Title, thing.title));
     w.until("its card stands out", |s| {
@@ -103,12 +110,12 @@ fn the_history_opens_what_was_watched(cx: &mut TestAppContext) {
     assert_eq!(w.get(|s| s.state.season), Some(season));
     w.keys("escape");
     w.at(View::Home, true, Page::History);
-    assert_eq!(w.get(|s| s.state.sy), from);
+    assert_eq!(w.get(|s| s.history.days.scroll.offset()), from);
 
     // A film, with the keyboard.
     let k = w.get(|s| find(s, Page::History, |t| t.title.is_some() && t.episode.is_none())).unwrap();
     let title = w.get(|s| s.history.days.thing(k).unwrap().title.unwrap());
-    w.screen.update(w.cx, |s, cx| s.lift_thing(k, cx));
+    show(&mut w, Page::History, k);
     w.keys("enter");
     assert_eq!(w.get(|s| (s.state.view, s.state.current)), (View::Title, title));
     w.keys("escape");
@@ -124,16 +131,27 @@ fn the_arrows_walk_through_the_history(cx: &mut TestAppContext) {
     w.at(View::Home, true, Page::History);
     w.until("there is more than one line", |s| s.history.days.count() > 8);
     w.keys("down");
-    assert_eq!(w.get(|s| s.state.at), Some(0));
+    assert_eq!(w.get(|s| s.spots.at()), Some(("day", 0)));
+    // How many things a day has depends on the time zone.
+    let k = w.get(|s| {
+        let mut first = 0;
+        let days = &s.history.days.list;
+        let fits = |day: &&crate::diary::Day| {
+            first += day.things.len();
+            day.things.len() > 1
+        };
+        days.iter().find(fits).map(|day| day.things.len()).map(|count| first - count)
+    });
+    let k = k.unwrap();
+    show(&mut w, Page::History, k);
     w.keys("right");
-    assert_eq!(w.get(|s| s.state.at), Some(1));
+    assert_eq!(w.get(|s| s.spots.at()), Some(("day", k + 1)));
     w.keys("down");
-    assert!(w.get(|s| s.state.at).unwrap() > 2, "another line");
-    w.keys("pagedown");
-    assert!(w.get(|s| s.state.sy) > 0.);
-    w.keys("up up up up up up up up up up");
-    // Over the first line nothing stands out, then the page is left.
-    w.until("the page is left", |s| s.state.page == Page::Home);
+    assert!(w.get(|s| s.spots.at()).unwrap().1 > k + 1, "another line");
+    w.keys("end");
+    assert!(w.get(|s| s.history.days.scroll.offset().y < px(0.)));
+    w.click("leave");
+    w.at(View::Home, false, Page::Home);
 }
 
 #[gpui::test]

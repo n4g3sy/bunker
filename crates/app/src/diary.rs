@@ -31,6 +31,8 @@ pub struct Thing {
     pub art: Option<Art>,
     pub name: String,
     pub note: String,
+    /// The same in few letters.
+    pub short: String,
     pub time: String,
     pub progress: f32,
 }
@@ -81,6 +83,13 @@ fn release(library: &Library, event: &CalendarEvent, count: usize, zone: &TimeZo
         (_, Some((h, m))) => time(h.trim_start_matches('0'), m),
         _ => String::new(),
     };
+    let short = match (event.season_number, event.episode_number) {
+        (Some(season), Some(_)) if count > 1 => {
+            format!("S{season}, {count} {}", tr("épisodes", "episodes"))
+        }
+        (Some(season), Some(episode)) => format!("S{season} E{episode}"),
+        _ => note.clone(),
+    };
     Thing {
         id: format!("{}:{}", event.content_id, event.local_air_date),
         title,
@@ -89,6 +98,7 @@ fn release(library: &Library, event: &CalendarEvent, count: usize, zone: &TimeZo
         art: art.or_else(|| event.poster_url.clone().map(|url| Art::Silo(Remote(url)))),
         name: event.title.clone(),
         note,
+        short,
         time,
         progress: 0.,
     }
@@ -149,6 +159,7 @@ fn play(library: &Library, run: &[&Watched], zone: &TimeZone) -> Option<Thing> {
         episode: first.episode.as_ref().map(|e| (e.season, first.id.clone())),
         art: still.or_else(|| film.backdrop.clone()).or_else(|| film.poster.clone()),
         name: film.title.clone(),
+        short: String::new(),
         note,
         time: clock(last.at, zone),
         progress: last.progress,
@@ -172,6 +183,24 @@ pub fn clock(at: Timestamp, zone: &TimeZone) -> String {
 fn time(hour: &str, minute: &str) -> String {
     let hour = if hour.is_empty() { "0" } else { hour };
     if french() { format!("{hour} h {minute}") } else { format!("{hour}:{minute}") }
+}
+
+/// `Mer`.
+pub fn short_day(date: Date) -> &'static str {
+    match date.weekday() {
+        Weekday::Monday => tr("Lun", "Mon"),
+        Weekday::Tuesday => tr("Mar", "Tue"),
+        Weekday::Wednesday => tr("Mer", "Wed"),
+        Weekday::Thursday => tr("Jeu", "Thu"),
+        Weekday::Friday => tr("Ven", "Fri"),
+        Weekday::Saturday => tr("Sam", "Sat"),
+        Weekday::Sunday => tr("Dim", "Sun"),
+    }
+}
+
+/// `janvier`.
+pub fn month_name(date: Date) -> String {
+    day_and_month(date).split(' ').find(|part| !part.starts_with(|c: char| c.is_ascii_digit())).unwrap_or("").to_owned()
 }
 
 /// `Demain`, or `Mercredi`.
