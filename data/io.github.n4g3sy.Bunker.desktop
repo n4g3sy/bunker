@@ -1,15 +1,15 @@
 [Desktop Entry]
 Type=Application
 Name=Bunker
-GenericName=Films and series
-GenericName[fr]=Films et séries
-Comment=Films and series, from Silo and from this PC
-Comment[fr]=Films et séries, depuis Silo et depuis ce PC
+GenericName=Media player
+GenericName[fr]=Lecteur multimédia
+Comment=Watch your Silo library, live TV and sport
+Comment[fr]=Ta bibliothèque Silo, la télé en direct et le sport
 Exec=bunker %F
 Icon=io.github.n4g3sy.Bunker
 Terminal=false
 Categories=AudioVideo;Video;Player;
-Keywords=silo;movies;films;series;video;
+Keywords=silo;iptv;tv;movies;films;series;sport;video;
 MimeType=video/x-matroska;video/mp4;video/x-m4v;video/quicktime;video/webm;video/x-msvideo;video/mp2t;video/mpeg;
 StartupNotify=true
 StartupWMClass=io.github.n4g3sy.Bunker

@@ -46,6 +46,8 @@ pub struct Settings {
     pub skip_intros: bool,
     /// The desktop says when something the profile waited for is there.
     pub notify: bool,
+    /// GitHub is asked now and then whether a newer version is out.
+    pub updates: bool,
     /// Seconds before the next episode. None waits for the user.
     pub next: Option<u32>,
     /// The film runs behind the picture.
@@ -94,6 +96,7 @@ impl Default for Settings {
             resume: true,
             skip_intros: false,
             notify: true,
+            updates: true,
             next: Some(10),
             animate: true,
             trailers: None,

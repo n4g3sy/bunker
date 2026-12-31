@@ -949,7 +949,7 @@ impl Images {
             return Ok(bytes);
         }
         let client = self.web.as_ref().ok_or(artwork::Error::Missing)?;
-        let bytes = self.handle.block_on(feeds::fetch::picture(client, address)).map_err(|error| {
+        let bytes = self.handle.block_on(feeds::fetch::small(client, address)).map_err(|error| {
             log::debug!("logo: {error}");
             artwork::Error::Missing
         })?;
