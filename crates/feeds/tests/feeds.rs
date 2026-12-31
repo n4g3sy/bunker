@@ -13,7 +13,7 @@ use flate2::Compression;
 use flate2::write::GzEncoder;
 use jiff::Timestamp;
 use tv::guide::Window;
-use tv::playlist::Address;
+use tv::playlist::{Address, Channel};
 
 /// Status, headers and body.
 type Page = (u16, String, Vec<u8>);
@@ -266,4 +266,26 @@ fn logins_are_read_the_way_people_type_them() {
     assert_eq!((login.server.reveal(), login.password.reveal()), ("http://h.example", "b&c"));
     assert!(!format!("{login:?}").contains("b&c"));
     assert_eq!(Login::from_link(&Address::new("http://h.example/list.m3u")), None);
+}
+
+#[tokio::test]
+async fn the_channels_watched_last_come_first() {
+    let (dir, server) = (Dir::new("watched"), Server::start());
+    let store = Store::open(&dir.db()).unwrap();
+    server.page(
+        "/list.m3u",
+        200,
+        "",
+        "#EXTM3U\n#EXTINF:-1,One\nhttp://h/1\n#EXTINF:-1,Two\nhttp://h/2\n#EXTINF:-1,Three\nhttp://h/3\n",
+    );
+    let id = store.add("List", &Origin::Playlist(server.link("/list.m3u"))).unwrap();
+    refresh(&feeds::fetch::client().unwrap(), &dir.db(), id, day()).await.unwrap();
+    let names = |all: Vec<Channel>| all.into_iter().map(|c| c.name).collect::<Vec<_>>();
+    assert_eq!(names(store.first_channels(id, 2).unwrap()), ["One", "Two"]);
+    for (name, when) in [("Three", 1), ("Gone", 2), ("Two", 3), ("Three", 4)] {
+        store.watched(id, name, Timestamp::from_second(when).unwrap()).unwrap();
+    }
+    let last = store.last_watched(5).unwrap();
+    assert!(last.iter().all(|(source, _)| *source == id));
+    assert_eq!(names(last.into_iter().map(|(_, c)| c).collect()), ["Three", "Two"], "one that left is not shown");
 }

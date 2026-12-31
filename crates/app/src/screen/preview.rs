@@ -119,7 +119,7 @@ impl Preview {
 impl Screen {
     /// The title whose film can run behind the picture, where it is, and the second to start at.
     fn to_preview(&self, cx: &Context<Self>) -> Option<(String, Source, f64)> {
-        let seen = matches!(self.state.view, View::Home | View::Title) && !self.state.open;
+        let seen = self.state.view == View::Title && !self.state.open;
         let away = self.preview.away.is_some_and(|since| since.elapsed() > AWAY);
         // The film in the corner has the only mpv, and the eyes.
         if self.playing.is_some()

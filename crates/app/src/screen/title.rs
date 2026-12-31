@@ -16,7 +16,7 @@ use silo::types::MediaRequestCreate;
 use ui::theme::{Type, theme};
 use ui::{Button, Caption, Look, Paragraph, Segments, Tile, art};
 
-use super::shelves::{Line, Size};
+use super::shelves::Line;
 use super::{Screen, requests};
 use crate::data;
 use crate::i18n::{count, tr};
@@ -677,7 +677,7 @@ impl Screen {
         let mut parts: Vec<AnyElement> = vec![self.about(film, cx)];
         if self.tab() != Some(Tab::Cast) && !sheet.cast.is_empty() {
             let count = sheet.cast.len();
-            let head = self.line_head("cast", tr("Distribution", "Cast").to_owned(), count, layout::MEMBER_W, None, cx);
+            let head = self.line_head("cast", tr("Distribution", "Cast").to_owned(), count, layout::MEMBER_W, cx);
             let strip = self.strip("cast", count, layout::MEMBER_W, FACE_H, window, cx, |this, k, window, cx| {
                 let member = &this.page.sheet.cast[k];
                 let who = member.clone();
@@ -711,14 +711,14 @@ impl Screen {
         });
         if let Some(name) = maker.filter(|_| !of_maker.is_empty()) {
             let name = format!("{} {name}", tr("De", "By"));
-            let line = Line { id: "same-maker", name, titles: &of_maker, size: Size::Poster(144.), all: None };
+            let line = Line { id: "same-maker", name, titles: &of_maker, width: 144. };
             parts.push(self.line(line, window, cx));
         }
         let similar: Vec<usize> =
             sheet.similar.iter().filter_map(|id| self.library.on_silo(id)).filter(other).collect();
         if !similar.is_empty() {
             let name = tr("Dans le même esprit", "In the same spirit").to_owned();
-            let line = Line { id: "similar", name, titles: &similar, size: Size::Poster(144.), all: None };
+            let line = Line { id: "similar", name, titles: &similar, width: 144. };
             parts.push(self.line(line, window, cx));
         }
         let within: Vec<usize> = (0..self.home.collections.len())

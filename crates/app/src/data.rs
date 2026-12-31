@@ -1,12 +1,10 @@
 //! What the home page shows, computed from the library.
 
-use library::model::Sort;
 use library::sheet::{Facts, Job};
-use library::{Art, Kind, Library, Remote, Title, sync};
+use library::{Kind, Library, Title, sync};
 use silo::events::Notice;
-use silo::types::CalendarEvent;
 
-use crate::asked::{self, Request, Stage};
+use crate::asked::{self, Request};
 use crate::backend::Asked;
 use crate::i18n::{length, tr};
 
@@ -15,16 +13,11 @@ pub struct Home {
     /// Started and not finished, last watched first.
     pub resume: Vec<usize>,
     pub recent: Vec<usize>,
-    /// Films that fit in an evening.
-    pub short: Vec<usize>,
-    /// What the user wants to see and has not.
-    pub wanted: Vec<usize>,
     pub collections: Vec<Collection>,
     /// What is on its way or in trouble, then what just arrived.
     pub requests: Vec<Request>,
     /// Requests that the user took off the list.
     pub hidden: usize,
-    pub soon: Vec<Soon>,
 }
 
 pub struct Collection {
@@ -34,22 +27,12 @@ pub struct Collection {
     pub titles: Vec<usize>,
 }
 
-#[derive(Clone)]
-pub struct Soon {
-    pub title: Option<usize>,
-    pub art: Option<Art>,
-    pub name: String,
-    pub note: String,
-    pub date: String,
-}
-
 /// Longest film of the "short films" line, in minutes.
 const SHORT: f32 = 105.;
 
 impl Home {
-    pub fn new(library: &Library, shelves: &[sync::Collection], asked: &Asked, calendar: &[CalendarEvent]) -> Self {
+    pub fn new(library: &Library, shelves: &[sync::Collection], asked: &Asked) -> Self {
         let all = || library.titles.iter().enumerate().filter(|(_, t)| t.kind != Kind::Video);
-        let started = |t: &Title| t.progress > 0. && t.progress < 0.95;
         let pick = |test: &dyn Fn(&Title) -> bool, n: usize| {
             all().filter(|(_, t)| test(t)).map(|(i, _)| i).take(n).collect::<Vec<_>>()
         };
@@ -57,24 +40,15 @@ impl Home {
         Self {
             resume: library.resume.iter().copied().take(24).collect(),
             recent: pick(&|t| t.progress == 0., 24),
-            short: pick(&|t| !t.is_series() && !started(t) && t.minutes > 40. && t.minutes <= SHORT, 24),
-            wanted: pick(&|t| t.wanted && !t.seen, 24),
             collections: collections(library, shelves),
             requests,
             hidden,
-            soon: soon(library, calendar),
         }
     }
 
     /// The requests moved, and nothing else.
     pub fn hear_requests(&mut self, library: &Library, asked: &Asked) {
         (self.requests, self.hidden) = read_requests(library, asked);
-    }
-
-    /// The requests that did not arrive yet.
-    pub fn waiting(&self) -> &[Request] {
-        let here = self.requests.iter().position(|r| r.stage == Stage::Here);
-        &self.requests[..here.unwrap_or(self.requests.len())]
     }
 
     /// The titles of the row at the bottom: what is started, then what is new.
@@ -125,37 +99,6 @@ fn directors(library: &Library) -> Vec<Collection> {
     found.sort_by_key(|c| std::cmp::Reverse(c.titles.len()));
     found.truncate(6);
     found
-}
-
-/// What comes out, one line per title: a season that comes out in one day is one line.
-fn soon(library: &Library, calendar: &[CalendarEvent]) -> Vec<Soon> {
-    let mut found: Vec<(Soon, &str, &CalendarEvent, usize)> = Vec::new();
-    for event in calendar {
-        let id = event.series_id.as_deref().unwrap_or(&event.content_id);
-        if let Some((.., first, episodes)) = found.iter_mut().find(|f| f.1 == id) {
-            *episodes += (event.local_air_date == first.local_air_date) as usize;
-            continue;
-        }
-        let title = library.on_silo(id);
-        let art = event.poster_url.clone().map(|url| Art::Silo(Remote(url)));
-        let art = title.and_then(|t| library.titles[t].poster.clone()).or(art);
-        let line =
-            Soon { title, art, name: event.title.clone(), note: String::new(), date: date(&event.local_air_date) };
-        found.push((line, id, event, 1));
-    }
-    let lines = found.into_iter().map(|(mut line, _, event, episodes)| {
-        line.note = match (event.season_number, event.episode_number) {
-            (Some(season), _) if episodes > 1 => {
-                format!("{} {season}, {episodes} {}", tr("Saison", "Season"), tr("épisodes", "episodes"))
-            }
-            (Some(season), Some(episode)) => {
-                format!("{} {season}, {} {episode}", tr("Saison", "Season"), tr("épisode", "episode"))
-            }
-            _ => tr("Film", "Movie").to_owned(),
-        };
-        line
-    });
-    lines.take(12).collect()
 }
 
 fn date(iso: &str) -> String {
@@ -261,71 +204,6 @@ pub fn score(display: &str) -> String {
         return display.to_owned();
     }
     display.replace('.', ",").replace('%', "\u{a0}%")
-}
-
-/// A name for each run of titles of a sorted wall, and how many it holds. Nothing for a short wall.
-pub fn groups(library: &Library, list: &[usize], sort: Sort) -> Vec<(String, usize)> {
-    /// A wall this short is seen at a glance.
-    const SHORT_WALL: usize = 20;
-    /// Letters are put together until they fill a line or so.
-    const FULL: usize = 9;
-    if list.len() < SHORT_WALL {
-        return Vec::new();
-    }
-    let now = jiff::Zoned::now().date();
-    let name = |t: &Title| match sort {
-        Sort::Recent => added(&t.added, now),
-        Sort::Name => {
-            let first = t.folded.chars().next().filter(|c| c.is_alphabetic());
-            first.map_or("0".to_owned(), |c| c.to_uppercase().collect())
-        }
-        Sort::Year if t.year == 0 => tr("Sans date", "No date").to_owned(),
-        Sort::Year if crate::i18n::french() => format!("Années {}", t.year / 10 * 10),
-        Sort::Year => format!("{}s", t.year / 10 * 10),
-        Sort::Rating => match t.rating {
-            r if r <= 0. => tr("Sans note", "Not rated").to_owned(),
-            r if r < 5. => tr("Moins de 5", "Under 5").to_owned(),
-            r if r >= 9. => tr("9 et plus", "9 and more").to_owned(),
-            r => format!("{:.0} {} {:.0}", r.floor(), tr("à", "to"), r.floor() + 1.),
-        },
-    };
-    let mut groups: Vec<(String, usize)> = Vec::new();
-    for title in list.iter().map(|&k| &library.titles[k]) {
-        let name = name(title);
-        match groups.last_mut() {
-            Some((last, count)) if *last == name => *count += 1,
-            _ => groups.push((name, 1)),
-        }
-    }
-    if sort == Sort::Name {
-        let mut wide: Vec<(String, String, usize)> = Vec::new();
-        for (letter, count) in groups {
-            match wide.last_mut() {
-                Some((_, last, sum)) if *sum < FULL => (*last, *sum) = (letter, *sum + count),
-                _ => wide.push((letter.clone(), letter, count)),
-            }
-        }
-        let name = |(first, last, count): (String, String, usize)| match first == last {
-            true => (first, count),
-            false => (format!("{first} {} {last}", tr("à", "to")), count),
-        };
-        groups = wide.into_iter().map(name).collect();
-    }
-    if groups.len() < 2 { Vec::new() } else { groups }
-}
-
-/// How long ago a title came, in words that get wider.
-fn added(at: &str, now: jiff::civil::Date) -> String {
-    let Some(date) = at.get(..10).and_then(|d| d.parse::<jiff::civil::Date>().ok()) else {
-        return tr("Plus tôt", "Earlier").to_owned();
-    };
-    let days = date.until(now).map_or(0, |span| span.get_days());
-    match days {
-        ..7 => tr("Cette semaine", "This week").to_owned(),
-        7..31 => tr("Ce mois-ci", "This month").to_owned(),
-        _ if date.year() == now.year() => tr("Plus tôt cette année", "Earlier this year").to_owned(),
-        _ => date.year().to_string(),
-    }
 }
 
 /// Who made it and where from, by name.
@@ -496,20 +374,6 @@ fn language_names(code: &str) -> Option<(&'static str, &'static str)> {
         "br" | "bre" => ("breton", "Breton"),
         _ => return None,
     })
-}
-
-/// `Finit à 23 h 40`, for a film started now.
-pub fn ends(minutes: f32) -> String {
-    let (h, m) = local_time(minutes * 60.);
-    match tr("fr", "en") {
-        "fr" => format!("Finit à {h} h {m:02}"),
-        _ => format!("Ends at {h}:{m:02}"),
-    }
-}
-
-fn local_time(plus_seconds: f32) -> (i8, i8) {
-    let then = jiff::Zoned::now().saturating_add(jiff::SignedDuration::from_secs(plus_seconds as i64));
-    (then.hour(), then.minute())
 }
 
 /// What the desktop says of something that came: a title and a line. None for what the app has no words for.

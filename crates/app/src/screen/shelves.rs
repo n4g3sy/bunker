@@ -5,8 +5,6 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, Hsla, IntoElement, ScrollEvent, Window, div, px};
-use library::model::Only;
-use library::{Art, Title};
 use ui::anim::use_spring;
 use ui::spring::Tune;
 use ui::theme::{Type, theme};
@@ -16,7 +14,6 @@ use super::Screen;
 use crate::data;
 use crate::i18n::tr;
 use crate::layout::RIGHT;
-use crate::state::Page;
 
 /// Height of the heading of a line, with what separates it from the pictures.
 pub(super) const HEAD: f32 = 42.;
@@ -27,51 +24,22 @@ const GAP: f32 = 18.;
 /// What a picture that grows needs around the line.
 const BLEED: f32 = 10.;
 const GROWN: f32 = 1.035;
-
-/// The pictures of a line.
-#[derive(Clone, Copy)]
-pub(super) enum Size {
-    /// Posters of this width.
-    Poster(f32),
-    /// Scenes of this width.
-    Scene(f32),
-}
-
-impl Size {
-    /// Width and height.
-    fn picture(self) -> (f32, f32) {
-        match self {
-            Self::Poster(w) => (w, (w * 1.5).round()),
-            Self::Scene(w) => (w, (w * 0.5625).round()),
-        }
-    }
-
-    pub(super) fn height(self) -> f32 {
-        self.picture().1 + UNDER
-    }
-}
+const RADIUS: f32 = 11.;
 
 pub(super) struct Line<'a> {
     pub id: &'static str,
     pub name: String,
     pub titles: &'a [usize],
-    pub size: Size,
-    /// Where all of them are.
-    pub all: Option<All>,
-}
-
-pub(super) enum All {
-    Wall(Only),
-    History,
+    /// Width of a poster.
+    pub width: f32,
 }
 
 impl Screen {
     pub(super) fn line(&self, line: Line, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let Line { id, name, titles, size, all } = line;
-        let (w, _) = size.picture();
-        let head = self.line_head(id, name, titles.len(), w, all, cx);
-        let strip = self.strip(id, titles.len(), w, size.height(), window, cx, |this, k, window, cx| {
-            this.picture_of(id, titles[k], k, size, window, cx)
+        let Line { id, name, titles, width: w } = line;
+        let head = self.line_head(id, name, titles.len(), w, cx);
+        let strip = self.strip(id, titles.len(), w, tall(w) + UNDER, window, cx, |this, k, window, cx| {
+            this.picture_of(id, titles[k], k, w, window, cx)
         });
         div().child(head).child(strip).into_any_element()
     }
@@ -83,7 +51,6 @@ impl Screen {
         name: String,
         count: usize,
         width: f32,
-        all: Option<All>,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let fg = theme(cx).fg;
@@ -105,18 +72,6 @@ impl Screen {
             .items_center()
             .gap(px(4.))
             .child(div().section().text_color(fg).truncate().child(name))
-            .children(all.map(|all| {
-                let label = match all {
-                    All::Wall(_) => tr("Tout voir", "See all"),
-                    All::History => tr("Historique", "History"),
-                };
-                Button::new(gpui::SharedString::from(format!("{id}-all")), Look::Bare).small().label(label).on_click(
-                    cx.listener(move |this, _, window, cx| match &all {
-                        All::Wall(only) => this.open_wall(only.clone(), window, cx),
-                        All::History => this.open_dated(Page::History, window, cx),
-                    }),
-                )
-            }))
             .child(div().flex_1())
             .when(max > 0., |d| {
                 d.child(arrow("left", -page, at <= 0., tr("Avant", "Back"), cx)).child(arrow(
@@ -190,18 +145,16 @@ impl Screen {
         group: &'static str,
         title: usize,
         k: usize,
-        size: Size,
+        w: f32,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let Some(film) = self.library.titles.get(title) else { return div().into_any_element() };
         let t = theme(cx);
-        let (w, h) = size.picture();
-        let wide = matches!(size, Size::Scene(_));
-        let image = if wide { still(film) } else { film.poster.as_ref() };
+        let h = tall(w);
         // Decoded at the size of the title page: it is there when the poster leaves for it.
-        let decoded = if wide { (w, h) } else { super::posters::DECODED };
-        let image = image.and_then(|a| art::get(a, decoded.0, decoded.1, window, cx));
+        let decoded = super::posters::DECODED;
+        let image = film.poster.as_ref().and_then(|a| art::get(a, decoded.0, decoded.1, window, cx));
         let missing = image.is_none();
         let hovered = window.use_keyed_state((group, title * 2), cx, |_, _| false);
         let goal = if *hovered.read(cx) { GROWN } else { 1. };
@@ -212,11 +165,11 @@ impl Screen {
         let seen = window.use_keyed_state((group, title), cx, |_, _| Rc::new(Cell::new([0.; 4])));
         let seen = seen.read(cx).clone();
         let away = self.offline && !film.here;
-        let mut tile = Tile::new([0., 0., w, h], tile_radius(wide), image);
+        let mut tile = Tile::new([0., 0., w, h], RADIUS, image);
         tile.progress = film.progress;
         tile.bar = (10., 4.);
         tile.opacity = if away { 0.28 } else { 1. };
-        let note = if wide { scene_note(film) } else { data::under(film) };
+        let note = data::under(film);
         let caption = |text: String, size: f32, top: f32, color: gpui::Rgba| Caption {
             text: text.into(),
             size,
@@ -229,12 +182,10 @@ impl Screen {
         let place = seen.clone();
         let leave = seen.clone();
         let act = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
-            if !wide {
-                this.motion.lift_off(title, leave.get());
-            }
+            this.motion.lift_off(title, leave.get());
             this.open_title(title, window, cx);
         };
-        let spot = self.spot((group, title), tile_radius(wide), Some((k, w + GAP)), cx, act);
+        let spot = self.spot((group, title), RADIUS, Some((k, w + GAP)), cx, act);
         div()
             .id((group, title))
             .debug_selector(|| format!("{group}-{title}"))
@@ -254,9 +205,7 @@ impl Screen {
                 if this.dragged() {
                     return;
                 }
-                if !wide {
-                    this.motion.lift_off(title, place.get());
-                }
+                this.motion.lift_off(title, place.get());
                 this.open_title(title, window, cx);
             }))
             .on_mouse_down(
@@ -269,7 +218,7 @@ impl Screen {
             .child(tile.draw_within(grown, seen, &t))
             .child(div().absolute().top_0().left_0().w(px(w)).h(px(h)).child(spot))
             // Without artwork the title says what it is.
-            .when(missing && !wide, |d| {
+            .when(missing, |d| {
                 let name = div().absolute().top_0().left_0().w(px(w)).h(px(h)).p(px(12.));
                 d.child(name.medium(14.).text_color(t.muted).child(Paragraph::new(film.title.clone(), w - 24.)))
             })
@@ -277,24 +226,7 @@ impl Screen {
     }
 }
 
-fn tile_radius(wide: bool) -> f32 {
-    if wide { 13. } else { 11. }
-}
-
-fn scene_note(film: &Title) -> String {
-    match film.progress {
-        p if p > 0. && film.is_series() && film.next.is_none() => tr("Épisode en cours", "Episode in progress").into(),
-        p if p > 0. => data::left(film),
-        // Its next episode was not started.
-        _ if film.next.is_some() => data::left(film),
-        _ if film.is_series() => data::under(film),
-        _ => data::ends(film.minutes),
-    }
-}
-
-/// The scene where the film was left, or one from its middle.
-fn still(film: &Title) -> Option<&Art> {
-    let at = if film.progress > 0. { film.progress } else { 0.45 };
-    let near = |s: &&library::Scene| ((s.at - at).abs() * 1000.) as u32;
-    film.scenes.iter().min_by_key(near).map(|s| &s.image).or(film.backdrop.as_ref())
+/// Height of a poster of this width.
+fn tall(width: f32) -> f32 {
+    (width * 1.5).round()
 }

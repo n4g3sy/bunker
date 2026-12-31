@@ -229,7 +229,7 @@ fn a_film_goes_on_in_the_corner(cx: &mut TestAppContext) {
     assert!(f.w.get(|s| s.state.mini));
     // Something else is looked for, with the film still there.
     f.w.keys("escape");
-    f.w.click("rail-2");
+    f.w.click("go-movies");
     f.w.at(View::Home, true, Page::Films);
     f.w.keys("ctrl-space");
     assert!(f.see(|p| !p.on));
@@ -266,7 +266,7 @@ fn the_next_episode_comes_in_the_corner(cx: &mut TestAppContext) {
     let mut f = Film::start(cx);
     let what = |id: &str| What { id: id.into(), file: None, title: "Phare".into(), episode: None, minutes: 50. };
     f.w.keys("r escape");
-    f.w.click("rail-2");
+    f.w.click("go-movies");
     let key = f.see(|p| p.key.clone());
     f.act(|s, _, _| {
         s.pretends = Some(super::film::Pretence::Plays);
@@ -286,7 +286,7 @@ fn the_next_episode_comes_in_the_corner(cx: &mut TestAppContext) {
 fn the_corner_closes_where_one_is(cx: &mut TestAppContext) {
     let mut f = Film::start(cx);
     f.w.keys("r escape");
-    f.w.click("rail-3");
+    f.w.click("go-shows");
     f.w.click("corner-close");
     f.w.at(View::Home, true, Page::Series);
     assert!(f.w.get(|s| s.playing.is_none() && !s.state.mini));

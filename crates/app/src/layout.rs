@@ -29,16 +29,6 @@ pub const POSTER_H: f32 = 198.;
 /// Distance between two posters of the row, at their small size.
 pub const ROW_PITCH: f32 = POSTER_W * 0.95 + ROW_GAP;
 const ROW_GAP: f32 = 14.;
-/// Distance between two posters of the line of the home page.
-pub const WALL_PITCH: f32 = 146.;
-/// A wall: top of its first line, narrowest poster, what separates two of them, room for the captions under a line.
-const WALL_TOP: f32 = 236.;
-const WALL_MIN: f32 = 138.;
-const WALL_GAP: f32 = 20.;
-const WALL_UNDER: f32 = 74.;
-/// Height of the name of a group, and what comes before it when it is not the first.
-pub const GROUP_HEAD: f32 = 44.;
-const GROUP_GAP: f32 = 26.;
 /// Height the drawer keeps at rest.
 const PEEK: f32 = 232.;
 pub const OPEN_TOP: f32 = 148.;
@@ -91,16 +81,6 @@ impl Frame {
         (self.w - LEFT - RIGHT).max(POSTER_W)
     }
 
-    /// Posters of the line of the home page. The window grows, sizes stay.
-    pub fn columns(self) -> usize {
-        (((self.content() + ROW_GAP) / WALL_PITCH) as usize).max(1)
-    }
-
-    /// Column count and pitch for cards at least as wide as the reference.
-    pub fn cards(self, pitch: f32) -> usize {
-        (((self.content() + 16.) / pitch) as usize).max(1)
-    }
-
     pub fn drawer_top(self, page: Page) -> f32 {
         // In a small window the lines matter more than the picture.
         if page == Page::Settings { SETTINGS_TOP.min(self.h - 600.).max(OPEN_TOP) } else { OPEN_TOP }
@@ -139,7 +119,6 @@ pub struct Goals {
     // Opacities.
     pub black: f32,
     pub shade: f32,
-    pub wall_head: f32,
     pub scene_head: f32,
     pub back: f32,
     /// Buttons, ratings and overview on the picture, which the open page of a title leaves out.
@@ -164,7 +143,7 @@ pub fn layout(s: &State, f: Frame, aspect: f32) -> Goals {
     let play = s.view == View::Play;
     let end = s.view == View::End;
     let show = |on: bool| on as u8 as f32;
-    let gone = s.idle || end || over || (play && !s.scenes);
+    let gone = end || over || (play && !s.scenes);
     let drawer = if gone {
         f.h + 62.
     } else if title && s.open {
@@ -188,7 +167,7 @@ pub fn layout(s: &State, f: Frame, aspect: f32) -> Goals {
     } else if title {
         Box2 { x: -50., y: -40., w: f.w + 100., h: f.h - 34., r: 0. }
     } else {
-        let h = if s.idle || over { f.h } else { f.h - 90. };
+        let h = if over { f.h } else { f.h - 90. };
         // The search is over the whole picture, whatever page it is opened from.
         Box2 { x: 0., y: if s.open && !over { -70. } else { 0. }, w: f.w, h, r: 0. }
     };
@@ -205,22 +184,15 @@ pub fn layout(s: &State, f: Frame, aspect: f32) -> Goals {
             (true, false) => f.h - 480.,
             _ => f.h - 392.,
         },
-        info: show(!(s.open && !title || play || end || over || s.idle)),
+        info: show(!(s.open && !title || play || end || over)),
         actions_y: if title { 166. } else { 44. },
         overview: show(title && !s.open),
-        rail_x: if play || end || s.idle || s.view == View::Hello { -220. } else { 16. },
+        rail_x: if play || end || s.view == View::Hello { -220. } else { 16. },
         rail_w: if s.rail_open { 200. } else { 60. },
         rail_tab: 8. + 44. * s.page.tab() as f32,
-        clip: if !(home && s.open) {
-            -400.
-        } else if s.page.is_wall() {
-            76.
-        } else {
-            GRIP
-        },
+        clip: if !(home && s.open) { -400. } else { GRIP },
         black: show(play || end),
-        shade: show(!(play || end || s.idle)),
-        wall_head: show(home && s.open && s.page.is_wall()),
+        shade: show(!(play || end)),
         scene_head: show(title || (play && s.scenes)),
         around: show(!(title && s.open)),
         back: show(title || (home && s.open && s.page == Page::Person)),
@@ -230,7 +202,7 @@ pub fn layout(s: &State, f: Frame, aspect: f32) -> Goals {
         grip: show(!s.scenes),
         page: show(home && s.open),
         sample: show(home && s.open && s.page == Page::Settings && s.section == SUBTITLES),
-        room: show(s.room != Room::None && (home || title) && !s.idle),
+        room: show(s.room != Room::None && (home || title)),
         room_open: show(s.room == Room::Open),
     }
 }
@@ -267,16 +239,11 @@ pub fn row_poster(k: usize, focus: usize, f: Frame) -> Poster {
     Poster { x: LEFT + k as f32 * ROW_PITCH + before, y: f.h - 18. - POSTER_H * s, scale: s, opacity: 1., caption: 0. }
 }
 
-/// The poster number `k` of the open page. `hot` is the number of the one under the pointer, `recent_top` where the
-/// home page puts its line of posters.
-pub fn page_poster(page: Page, k: usize, hot: Option<usize>, recent_top: f32, f: Frame) -> Poster {
+/// The poster number `k` of the open page. `hot` is the number of the one under the pointer.
+pub fn page_poster(page: Page, k: usize, hot: Option<usize>, f: Frame) -> Poster {
     let up = hot == Some(k);
     let at = |x: f32, y: f32, scale: f32| Poster { x, y, scale, opacity: 1., caption: 1. };
     match page {
-        Page::Home => {
-            let e = if up { 1.05 } else { 1. };
-            at(LEFT + k as f32 * WALL_PITCH - (e - 1.) * 66., OPEN_TOP + recent_top - (e - 1.) * 150., e)
-        }
         Page::Collections | Page::Person => {
             let e = if up { 1.05 } else { 1. };
             let (left, top, columns) = shelf(page, f);
@@ -286,16 +253,13 @@ pub fn page_poster(page: Page, k: usize, hot: Option<usize>, recent_top: f32, f:
                 e * SHELF_SCALE,
             )
         }
-        // Walls have their own: see `Wall`.
+        // The others draw their pictures themselves.
         _ => at(LEFT, f.h, 1.),
     }
 }
 
 /// The numbers of the posters of the open page that can be seen at scroll `sy`.
 pub fn visible(page: Page, count: usize, sy: f32, f: Frame) -> std::ops::Range<usize> {
-    if page == Page::Home {
-        return 0..count.min(f.columns());
-    }
     let (columns, row, top) = (shelf(page, f).2, SHELF_ROW, OPEN_TOP);
     // One line more on each side: it is there before it comes in.
     let first = ((sy - row) / row).floor().max(0.) as usize;
@@ -320,131 +284,6 @@ pub fn row_max(count: usize, mini: bool, f: Frame) -> f32 {
     // The poster in focus and its neighbours are larger and push the end of the row.
     const PUSHED: f32 = (1.27 - 0.95 + 2. * (1.05 - 0.95)) * POSTER_W;
     (count as f32 * ROW_PITCH - ROW_GAP + PUSHED + taken(mini) - f.content()).max(0.)
-}
-
-/// Posters of a whole page, in groups that each start a line.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Wall {
-    columns: usize,
-    /// Width of a poster: a line goes from one edge of the page to the other.
-    width: f32,
-    count: usize,
-    /// First poster of each group, and the top of its first line.
-    groups: Vec<(usize, f32)>,
-    /// Under the last line.
-    bottom: f32,
-}
-
-impl Wall {
-    /// `starts` are the first posters of the groups. Without any, all the posters are one group without a name.
-    pub fn new(starts: &[usize], count: usize, f: Frame) -> Self {
-        let columns = (((f.content() + WALL_GAP) / (WALL_MIN + WALL_GAP)) as usize).max(1);
-        let width = (f.content() - WALL_GAP * (columns - 1) as f32) / columns as f32;
-        let mut wall = Self { columns, width, count, groups: Vec::new(), bottom: WALL_TOP };
-        let (starts, head) = if starts.is_empty() { (&[0][..], 0.) } else { (starts, GROUP_HEAD) };
-        for (i, &start) in starts.iter().enumerate() {
-            let end = starts.get(i + 1).copied().unwrap_or(count);
-            let top = wall.bottom + head + if i > 0 { GROUP_GAP } else { 0. };
-            wall.groups.push((start, top));
-            wall.bottom = top + end.saturating_sub(start).div_ceil(columns) as f32 * wall.row();
-        }
-        wall
-    }
-
-    fn row(&self) -> f32 {
-        self.width * POSTER_H / POSTER_W + WALL_UNDER
-    }
-
-    pub fn width(&self) -> f32 {
-        self.width
-    }
-
-    /// Top of the name of each group, in the drawer.
-    pub fn heads(&self) -> impl Iterator<Item = f32> {
-        self.groups.iter().map(|(_, top)| top - GROUP_HEAD - OPEN_TOP)
-    }
-
-    fn group(&self, k: usize) -> (usize, f32) {
-        let after = self.groups.partition_point(|(start, _)| *start <= k);
-        self.groups.get(after.saturating_sub(1)).copied().unwrap_or((0, WALL_TOP))
-    }
-
-    /// Top of the line of the poster number `k`.
-    fn line(&self, k: usize) -> f32 {
-        let (start, top) = self.group(k);
-        top + ((k - start) / self.columns) as f32 * self.row()
-    }
-
-    pub fn poster(&self, k: usize, hot: Option<usize>) -> Poster {
-        let up = if hot == Some(k) { 1.045 } else { 1. };
-        let column = (k - self.group(k).0) % self.columns;
-        let (w, h) = (self.width, self.width * POSTER_H / POSTER_W);
-        Poster {
-            x: LEFT + column as f32 * (w + WALL_GAP) - w * (up - 1.) / 2.,
-            y: self.line(k) - h * (up - 1.) / 2.,
-            scale: up * w / POSTER_W,
-            opacity: 1.,
-            caption: 1.,
-        }
-    }
-
-    /// The posters that can be seen at scroll `sy`, and a line more on each side: it is there before it comes in.
-    pub fn visible(&self, sy: f32, f: Frame) -> std::ops::Range<usize> {
-        let row = self.row();
-        let (high, low) = (sy - row, sy + f.h + row);
-        let mut seen = self.count..0;
-        for (i, &(start, top)) in self.groups.iter().enumerate() {
-            let end = self.groups.get(i + 1).map_or(self.count, |g| g.0);
-            let lines = (end - start).div_ceil(self.columns);
-            let first = ((high + OPEN_TOP - top) / row).floor().max(0.) as usize;
-            let last = (((low - top) / row).ceil().max(0.) as usize).min(lines);
-            if first < last {
-                seen.start = seen.start.min(start + first * self.columns);
-                seen.end = seen.end.max((start + last * self.columns).min(end));
-            }
-        }
-        if seen.is_empty() { 0..0 } else { seen }
-    }
-
-    /// The poster above or under the number `k`. None above the first line.
-    pub fn next_line(&self, k: usize, down: bool) -> Option<usize> {
-        let (start, _) = self.group(k);
-        let column = (k - start) % self.columns;
-        if down {
-            let (to, end) = (k + self.columns, self.end_of(start));
-            // From a line that is longer than the next one, its last poster.
-            let last_line = (end - 1 - start) / self.columns;
-            return Some(match to {
-                to if to < end => to,
-                _ if (k - start) / self.columns < last_line => end - 1,
-                _ if end < self.count => (end + column).min(self.end_of(end) - 1),
-                _ => k,
-            });
-        }
-        if k - start >= self.columns {
-            return Some(k - self.columns);
-        }
-        let above = self.group(start.checked_sub(1)?).0;
-        let last = above + (start - 1 - above) / self.columns * self.columns;
-        Some((last + column).min(start - 1))
-    }
-
-    fn end_of(&self, start: usize) -> usize {
-        self.groups.iter().map(|g| g.0).find(|&s| s > start).unwrap_or(self.count)
-    }
-
-    /// How far it scrolls.
-    pub fn max(&self, f: Frame) -> f32 {
-        (self.bottom - f.h).max(0.)
-    }
-
-    /// The scroll that shows the poster number `k`.
-    pub fn follow(&self, sy: f32, k: usize, f: Frame) -> f32 {
-        let top = self.line(k) - WALL_TOP;
-        let room = f.h - WALL_TOP - self.row();
-        let to = if top - GROUP_HEAD < sy { top - GROUP_HEAD } else { sy.max(top - room) };
-        to.clamp(0., self.max(f))
-    }
 }
 
 /// What stays above a page by date when it scrolls, and where its pictures start under it.
@@ -842,7 +681,6 @@ mod tests {
         assert_eq!(at(View::Home, true, Page::Films).drawer, 148.);
         assert_eq!(at(View::Home, true, Page::Settings).drawer, 300.);
         assert!(at(View::Play, false, Page::Home).drawer > 900.);
-        assert_eq!(F.columns(), 9);
         let title = at(View::Title, false, Page::Home);
         assert_eq!((title.info_x, title.info_y), (322., 420.));
         assert_eq!((title_poster(false, F).x, title_poster(false, F).y), (100., 334.));
@@ -861,49 +699,13 @@ mod tests {
 
     #[test]
     fn only_a_few_posters_exist_whatever_the_library() {
-        let starts: Vec<usize> = (0..200).map(|i| i * 100).collect();
-        for wall in [Wall::new(&[], 20_000, F), Wall::new(&starts, 20_000, F)] {
-            for sy in [0., 12_345., wall.max(F)] {
-                assert!((8..=48).contains(&wall.visible(sy, F).len()), "at {sy}: {:?}", wall.visible(sy, F));
-            }
-            assert_eq!(wall.visible(wall.max(F), F).end, 20_000);
-        }
-        assert!(Wall::new(&[], 0, F).visible(0., F).is_empty());
         assert!(visible_row(40, 0., F).len() < 14);
     }
 
     #[test]
-    fn a_wider_window_adds_columns_and_keeps_sizes() {
+    fn a_wider_window_keeps_sizes() {
         let wide = Frame { w: 1920., h: 1080. };
-        assert_eq!(wide.columns(), 12);
         assert_eq!(layout(&State::default(), wide, 2.4).drawer, 1080. - 232.);
-    }
-
-    #[test]
-    fn a_wall_goes_from_edge_to_edge() {
-        for w in [900., 1440., 1920., 2560.] {
-            let f = Frame { w, h: 900. };
-            let wall = Wall::new(&[], 100, f);
-            let last = wall.poster(wall.columns - 1, None);
-            assert!((last.x + wall.width - (w - RIGHT)).abs() < 0.01, "{last:?}");
-            assert!((WALL_MIN..WALL_MIN * 1.3).contains(&wall.width));
-        }
-    }
-
-    #[test]
-    fn the_arrows_reach_every_group() {
-        // Eight per line: a line and a half, two posters, then one line.
-        let wall = Wall::new(&[0, 12, 14], 22, F);
-        assert_eq!(wall.columns, 8);
-        assert_eq!(wall.next_line(1, true), Some(9));
-        assert_eq!(wall.next_line(6, true), Some(11), "the end of a shorter line");
-        assert_eq!(wall.next_line(9, true), Some(13));
-        assert_eq!(wall.next_line(13, true), Some(15));
-        assert_eq!(wall.next_line(20, true), Some(20));
-        assert_eq!(wall.next_line(20, false), Some(13));
-        assert_eq!(wall.next_line(12, false), Some(8));
-        assert_eq!(wall.next_line(3, false), None);
-        assert!(wall.poster(12, None).y > wall.poster(8, None).y && wall.poster(12, None).x == LEFT);
     }
 
     #[test]

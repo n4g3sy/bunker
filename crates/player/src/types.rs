@@ -161,6 +161,8 @@ pub struct LoadRequest {
     pub audio: Option<i64>,
     /// Without sound: the sound card is not even opened. Little is read ahead: it may be left at any time.
     pub silent: bool,
+    /// It has no end and nobody goes back in it: little is kept of what was shown.
+    pub live: bool,
     /// No subtitles until some are selected, whatever the file says.
     pub without_subtitles: bool,
     pub beside: Beside,

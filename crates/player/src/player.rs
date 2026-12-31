@@ -88,8 +88,12 @@ impl Player {
         if let Some(audio) = req.audio {
             opts.push(format!("aid={audio}"));
         }
+        if req.silent || req.live {
+            let ahead = if req.silent { 32 } else { 64 };
+            opts.extend([format!("demuxer-max-bytes={ahead}MiB"), "demuxer-max-back-bytes=1MiB".into()]);
+        }
         if req.silent {
-            opts.extend(["aid=no", "demuxer-max-bytes=32MiB", "demuxer-max-back-bytes=1MiB"].map(Into::into));
+            opts.push("aid=no".into());
         }
         if req.without_subtitles {
             opts.push("sid=no".into());

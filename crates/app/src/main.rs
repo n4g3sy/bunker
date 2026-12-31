@@ -7,10 +7,12 @@ mod desktop;
 mod diary;
 mod engine;
 mod files;
+mod heap;
 mod i18n;
 mod knob;
 mod layout;
 mod live;
+mod menu;
 mod meter;
 mod motion;
 mod pad;
@@ -35,6 +37,7 @@ pub const NAME: &str = "Bunker";
 pub const APP_ID: &str = "io.github.n4g3sy.Bunker";
 
 fn main() {
+    heap::stay_small();
     _ = meter::START.set(std::time::Instant::now());
     env_logger::init();
     // A relative name is one of the folder the app was started from.
