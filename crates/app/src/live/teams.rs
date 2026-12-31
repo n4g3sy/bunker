@@ -11,13 +11,15 @@ use gpui::{
 use jiff::Timestamp;
 use library::Art;
 use tv::words::words;
+use ui::anim::use_spring;
 use ui::input::Changed;
-use ui::theme::Type;
+use ui::spring::Tune;
+use ui::theme::{Type, mix};
 use ui::{TextField, icon, night};
 
 use super::fixtures::{badge, crest};
 use super::games::{KNOWN, known, short, sport_name};
-use super::look::{action, press, search};
+use super::look::{action, popping, press, search};
 use super::{EDGE, GAP, Live, MENU, sentence};
 
 const SIDE: f32 = 340.;
@@ -135,27 +137,37 @@ fn picture(league: &League) -> Option<Art> {
     league.logo_dark.clone().or_else(|| league.logo.clone()).map(Art::Web)
 }
 
-/// Something that is on or off.
-fn switch(on: bool) -> Div {
-    let knob = div().size(px(18.)).rounded_full().bg(if on { night::ink() } else { night::faint() });
-    div()
-        .w(px(40.))
-        .h(px(24.))
-        .p(px(3.))
-        .flex_none()
-        .flex()
-        .rounded_full()
-        .bg(if on { night::blue() } else { night::control() })
-        .when(on, |d| d.justify_end())
-        .child(knob)
+/// Something that is on or off. `of` is what it is about: the lines of a list are drawn again for others.
+#[derive(IntoElement)]
+struct Switch {
+    of: SharedString,
+    on: bool,
 }
 
-fn star(on: bool) -> gpui::Svg {
-    if on { icon("star", 18., night::warning()) } else { icon("unstar", 18., night::faint()) }
+impl RenderOnce for Switch {
+    fn render(self, window: &mut Window, cx: &mut gpui::App) -> impl IntoElement {
+        let at = use_spring(self.of, f32::from(self.on), Tune::PANEL, window, cx);
+        let full = at.clamp(0., 1.);
+        let knob = div().absolute().top(px(3.)).left(px(3. + 16. * at)).size(px(18.)).rounded_full();
+        div()
+            .relative()
+            .w(px(40.))
+            .h(px(24.))
+            .flex_none()
+            .rounded_full()
+            .bg(mix(night::control(), night::blue(), full))
+            .child(knob.bg(mix(night::faint(), night::ink(), full)))
+    }
 }
 
-fn toggle(id: impl Into<gpui::ElementId>, name: impl Into<SharedString>, on: bool) -> Stateful<Div> {
-    press(id, name).role(gpui::accesskit::Role::Switch).aria_toggled(on.into()).rounded_full().child(switch(on))
+fn star(of: &str, on: bool) -> impl IntoElement + use<> {
+    let glyph = if on { icon("star", 18., night::warning()) } else { icon("unstar", 18., night::faint()) };
+    popping(format!("pop-{of}"), on, glyph)
+}
+
+fn toggle(id: impl Into<gpui::ElementId>, of: &str, name: impl Into<SharedString>, on: bool) -> Stateful<Div> {
+    let switch = Switch { of: format!("switch-{of}").into(), on };
+    press(id, name).role(gpui::accesskit::Role::Switch).aria_toggled(on.into()).rounded_full().child(switch)
 }
 
 impl Teams {
@@ -431,7 +443,7 @@ impl Live {
                     .aria_toggled(on.into())
                     .child(badge(team, 32., window, cx))
                     .child(words(team.name.clone().into(), league.clone()))
-                    .child(div().w(px(40.)).flex().justify_center().child(star(on)))
+                    .child(div().w(px(40.)).flex().justify_center().child(star(&team.id, on)))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.follow(vec![what.clone()], (!on).then_some(true), cx);
                     }));
@@ -445,7 +457,7 @@ impl Live {
         let row = row(("league", at).into(), name.clone(), here)
             .child(crest(picture(league).as_ref(), &league.name, 32., window, cx))
             .child(words(name.clone(), sport_name(&league.sport).into()))
-            .child(toggle(("league-on", at), format!("Follow {name}"), on).on_click(cx.listener(
+            .child(toggle(("league-on", at), &league.id, format!("Follow {name}"), on).on_click(cx.listener(
                 move |this, _, _, cx| {
                     cx.stop_propagation();
                     this.follow(vec![what.clone()], Some(!on), cx);
@@ -484,7 +496,7 @@ impl Live {
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(team.name.clone()),
                 )
-                .child(div().absolute().top(px(9.)).right(px(9.)).child(star(on)))
+                .child(div().absolute().top(px(9.)).right(px(9.)).child(star(&team.id, on)))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.follow(vec![what.clone()], (!on).then_some(true), cx);
                 }))
@@ -588,9 +600,10 @@ impl Live {
                             .on_click(cx.listener(move |this, _, _, cx| this.follow(vec![gone.clone()], None, cx))),
                     )
                     .child(
-                        toggle(gpui::ElementId::Name(format!("on-{id}").into()), format!("Show {name}"), on).on_click(
-                            cx.listener(move |this, _, _, cx| this.follow(vec![what.clone()], Some(!on), cx)),
-                        ),
+                        toggle(gpui::ElementId::Name(format!("on-{id}").into()), id, format!("Show {name}"), on)
+                            .on_click(
+                                cx.listener(move |this, _, _, cx| this.follow(vec![what.clone()], Some(!on), cx)),
+                            ),
                     );
                 rows.push(row.into_any_element());
             }

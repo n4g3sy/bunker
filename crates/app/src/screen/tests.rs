@@ -476,6 +476,8 @@ fn seasons_are_chosen_and_asked_for(cx: &mut TestAppContext) {
     w.click("send-request");
     w.until("the request is on its way", |s| s.home.requests.iter().any(|r| r.name.ends_with("saison 3")));
     assert_eq!(sent(&w), 1);
+    // Its card says so for a moment, then leaves.
+    w.until("the card has gone", |s| !s.asks.described());
     // Asked for once.
     w.click("ask-0");
     w.click("leave-request");
@@ -485,6 +487,7 @@ fn seasons_are_chosen_and_asked_for(cx: &mut TestAppContext) {
     w.until("the film is described", |s| s.asks.described());
     w.click("send-request");
     w.until("the film is on its way", |s| s.home.requests.iter().any(|r| r.name == "Sentinelle du marais"));
+    w.until("its card has gone", |s| !s.asks.described());
     assert_eq!(sent(&w), 2);
     w.keys("escape");
     w.at(View::Home, true, Page::Requests);
@@ -808,3 +811,25 @@ fn tab_reaches_the_controls_and_the_arrows_give_the_keyboard_back(cx: &mut TestA
 
 /// The entries of the main menu.
 const RAIL_STOPS: usize = 8;
+
+#[gpui::test]
+fn a_poster_travels_to_its_page_and_back(cx: &mut TestAppContext) {
+    let mut w = Walk::start(cx);
+    w.click("go-movies");
+    w.until("the wall is drawn", |s| s.state.list.len() > 3);
+    w.screen.update_in(w.cx, |s, window, cx| s.set(|s| s.reduced = false, window, cx));
+    let first = w.get(|s| s.state.list[0]);
+    w.click(&format!("wall-{first}"));
+    assert!(w.get(|s| s.hops_to_page()), "it leaves the wall");
+    w.until("it is on the page", |s| s.hop.is_none());
+    let place = w.get(|s| s.page_poster());
+    w.click("back");
+    assert!(w.get(|s| s.hops_to(("wall", first))), "it goes back to where it was");
+    w.until("it is on the wall", |s| s.hop.is_none());
+    w.at(View::Home, true, Page::Films);
+    assert_eq!(place[2..], [210., 297.]);
+    // Nothing travels for those who asked for that, also through their desktop.
+    w.screen.update_in(w.cx, |s, window, cx| s.calm_down(true, window, cx));
+    w.click(&format!("wall-{first}"));
+    assert!(w.get(|s| s.titled() && s.hop.is_none()));
+}

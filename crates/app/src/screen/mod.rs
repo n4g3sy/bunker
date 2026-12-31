@@ -11,6 +11,7 @@ mod front;
 mod hello;
 mod history;
 mod home;
+mod hop;
 mod key;
 mod knobs;
 mod local;
@@ -85,10 +86,14 @@ pub struct Screen {
     key: key::Key,
     /// The server does not answer.
     offline: bool,
+    /// The desktop asks for less motion.
+    calm: bool,
     /// Everything there is was read, once at least.
     whole: bool,
     /// Something the user asked for did not work. Goes away by itself.
     trouble: Option<String>,
+    /// The last of them, which still shows while it goes.
+    said: String,
     /// The page of the current title, and the work that reads it.
     page: title::Open,
     reading: Task<()>,
@@ -106,6 +111,9 @@ pub struct Screen {
     lines: HashMap<&'static str, f32>,
     front: front::Front,
     trailer: Option<trailer::Trailer>,
+    /// How much of it shows, and when the last one was closed, while its place fades.
+    trailer_lit: f32,
+    trailer_gone: Option<Instant>,
     /// Trailers looked for before they are asked for.
     early: Vec<trailer::Early>,
     /// What the home page was made from, to make it again.
@@ -134,6 +142,12 @@ pub struct Screen {
     /// The page the film came back over from the corner, while it goes.
     under: Option<corner::Under>,
     flight: Option<film::Flight>,
+    /// The poster on its way to the page of its title or back, and the picture each title was opened from.
+    hop: Option<hop::Hop>,
+    homes: HashMap<usize, walk::Id>,
+    /// The picture that the mouse holds down, or has just let go, and how far it sank.
+    held: Option<(walk::Id, bool)>,
+    sunk: f32,
     next: Option<film::Next>,
     /// The last film and where it was left: the database learns it a little later.
     left: Option<(String, f64)>,
@@ -257,8 +271,10 @@ impl Screen {
             settings_page: settings::Page::default(),
             key: key::Key::new(cx),
             offline: false,
+            calm: false,
             whole: true,
             trouble: None,
+            said: String::new(),
             page: title::Open::default(),
             reading: Task::ready(()),
             state,
@@ -272,6 +288,8 @@ impl Screen {
             lines: HashMap::new(),
             front: front::Front::default(),
             trailer: None,
+            trailer_lit: 0.,
+            trailer_gone: None,
             early: Vec::new(),
             shelves_told: Vec::new(),
             asked: Asked::default(),
@@ -290,6 +308,10 @@ impl Screen {
             leaving: None,
             under: None,
             flight: None,
+            hop: None,
+            homes: HashMap::new(),
+            held: None,
+            sunk: 0.,
             next: None,
             left: None,
             viewer: 0,
@@ -426,6 +448,10 @@ impl Screen {
         }
         self.motion.renumber(to);
         self.picture.renumber(to);
+        self.held = None;
+        self.hop = self.hop.take().and_then(|hop| hop.renumber(to));
+        let homes = self.homes.drain().filter_map(|(title, (group, _))| Some((to(title)?, group)));
+        self.homes = homes.map(|(title, group)| (title, (group, title))).collect();
         self.under = None;
         self.follow_opened(cx);
         self.find_again(cx);
@@ -612,6 +638,7 @@ impl Screen {
         self.state.open_title(title);
         self.page.scroll.set_offset(gpui::point(px(0.), px(0.)));
         self.spots.leave();
+        self.page.entered = Some(Vec::new());
         self.page.aim = None;
         self.read_sheet(cx);
         window.focus(&self.focus, cx);
@@ -622,6 +649,9 @@ impl Screen {
         let before = self.state.current;
         let dated = self.state.view == View::Home && self.state.page.is_dated();
         if self.titled() {
+            self.hop_back(before, cx);
+            // It was seen a moment ago: it is there at once.
+            self.page.entered = None;
             let (spot, offset) = self.page.under.pop().unwrap_or_default();
             self.spots.put(spot);
             self.page.scroll.set_offset(offset);
@@ -706,6 +736,7 @@ impl Screen {
     /// Says what went wrong, for a few seconds.
     fn complain(&mut self, text: &str, cx: &mut Context<Self>) {
         self.trouble = Some(text.to_owned());
+        self.said.replace_range(.., text);
         cx.notify();
         let text = text.to_owned();
         cx.spawn(async move |this, cx| {
@@ -1178,6 +1209,8 @@ impl Screen {
             )
             .on_mouse_move(cx.listener(Self::mouse_move))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::mouse_up))
+            // Wherever it is let go.
+            .capture_any_mouse_up(cx.listener(|this, _, _, cx| this.let_go(cx)))
             .on_scroll(cx.listener(Self::wheel))
             .on_drop(cx.listener(|this, files: &gpui::ExternalPaths, window, cx| {
                 this.open_paths(files.paths(), window, cx);
@@ -1201,8 +1234,10 @@ impl Render for Screen {
         if let Some(live) = self.live.clone().filter(|_| self.live_on) {
             return live.into_any_element();
         }
-        self.spots.start_frame();
         let now = ui::anim::now(cx);
+        let hopping = self.step_hop(now);
+        self.spots.start_frame();
+        self.step_held(window, cx);
         let reduced = cx.reduce_motion();
         let size = window.viewport_size();
         let frame = Frame { w: size.width.into(), h: size.height.into() };
@@ -1223,10 +1258,9 @@ impl Render for Screen {
             }
         }
         let moving = self.motion.step(&self.state, now, reduced) | self.picture.step(reduced, window, cx);
-        let moving = moving | self.step_film(reduced, cx) | self.preview.fading();
+        let moving = moving | self.step_film(reduced, cx) | self.preview.fading() | hopping;
         let moving = moving | (!reduced && ui::anim::since(self.ours.1) < film::FADE);
-        let shown = [self.find.entered];
-        let still = self.title_in.done(600) && self.page_in.done(1300) && shown.iter().all(|e| e.done(1000));
+        let still = self.title_in.done(600) && self.page_in.done(1300);
         let entering = !reduced && !still;
         if moving || entering {
             window.request_animation_frame();
@@ -1236,10 +1270,12 @@ impl Render for Screen {
         }
         if self.fronted() || self.titled() {
             let page = self.front_page(window, cx);
+            let hop = self.hopping(window, cx);
             let root = self
                 .root(window, cx)
                 .child(page)
-                .children(self.trailer_panel(cx))
+                .children(hop)
+                .children(self.trailer_panel(window, cx))
                 .children(self.corner(cx))
                 .children(self.company_panel(window, cx))
                 .children(self.quick_menu(window, cx))

@@ -4,7 +4,7 @@
 use std::cell::Cell;
 use std::time::{Duration, Instant};
 
-use gpui::{App, ElementId, Global, Window};
+use gpui::{App, ElementId, Global, SharedString, Window};
 
 use crate::spring::{Spring, Tune};
 
@@ -106,13 +106,26 @@ struct Moving {
 
 /// A spring that lives as long as the element `id` is drawn. It starts at rest on its first goal.
 pub fn use_spring(id: impl Into<ElementId>, goal: f32, tune: Tune, window: &mut Window, cx: &mut App) -> f32 {
+    use_spring_from(id, goal, goal, tune, window, cx)
+}
+
+/// The same, for something that was not drawn before: it starts at `from`.
+pub fn use_spring_from(
+    id: impl Into<ElementId>,
+    from: f32,
+    goal: f32,
+    tune: Tune,
+    window: &mut Window,
+    cx: &mut App,
+) -> f32 {
     let reduced = cx.reduce_motion();
     // Pixels and ratios share this one: 0.01 is invisible for both at the sizes in use.
-    let state = window.use_keyed_state(id, cx, |_, _| Moving { spring: Spring::new(goal, tune, 0.01), last: None });
+    let state = window.use_keyed_state(id, cx, |_, _| Moving { spring: Spring::new(from, tune, 0.01), last: None });
     let now = now(cx);
     let (value, moving) = state.update(cx, |state, _| {
         let dt = state.last.map_or(0., |last| (now - last).as_secs_f32()).min(MAX_STEP);
         state.spring.goal = goal;
+        state.spring.tune = tune;
         let moving = state.spring.step(dt, reduced);
         state.last = moving.then_some(now);
         (state.spring.get(), moving)
@@ -121,6 +134,50 @@ pub fn use_spring(id: impl Into<ElementId>, goal: f32, tune: Tune, window: &mut 
         window.request_animation_frame();
     }
     value
+}
+
+/// A menu or a panel that opens: how much of it shows, and how many pixels it still is from its place. It closes at once.
+pub fn use_opening(id: &str, away: f32, window: &mut Window, cx: &mut App) -> (f32, f32) {
+    let part = |name: &str| SharedString::from(format!("{id}-{name}"));
+    let shown = use_spring_from(part("shown"), 0., 1., Tune::LEAVE, window, cx).clamp(0., 1.);
+    let place = use_spring_from(part("place"), away, 0., Tune::PANEL, window, cx);
+    (shown, place)
+}
+
+struct Turned {
+    on: bool,
+    at: Option<Instant>,
+}
+
+/// How long an icon takes to answer a press.
+const POP: Duration = Duration::from_millis(260);
+
+/// The size of an icon that has just been turned on: a little smaller, then a little larger, then as it was. It is the
+/// change that shows, not the state: 1 when it is first drawn, and when it is turned off.
+pub fn use_pop(id: impl Into<ElementId>, on: bool, window: &mut Window, cx: &mut App) -> f32 {
+    let reduced = cx.reduce_motion();
+    let state = window.use_keyed_state(id, cx, |_, _| Turned { on, at: None });
+    let now = now(cx);
+    let gone = state.update(cx, |state, _| {
+        if state.on != on {
+            (state.on, state.at) = (on, on.then_some(now));
+        }
+        let gone = state.at.map(|at| now.saturating_duration_since(at)).filter(|gone| *gone < POP && !reduced);
+        if gone.is_none() {
+            state.at = None;
+        }
+        gone
+    });
+    let Some(gone) = gone else { return 1. };
+    window.request_animation_frame();
+    popped(gone.as_secs_f32() / POP.as_secs_f32())
+}
+
+/// `t` from 0 to 1.
+fn popped(t: f32) -> f32 {
+    const PAST: f32 = 2.4;
+    let left = t.clamp(0., 1.) - 1.;
+    0.7 + 0.3 * (1. + (PAST + 1.) * left * left * left + PAST * left * left)
 }
 
 /// A frame never advances the motion by more than this, so that a stall does not become a jump.
@@ -141,6 +198,11 @@ impl Entrance {
     pub fn at(&self, index: usize, stagger_ms: u64, length_ms: u64) -> f32 {
         let gone = since(self.start).saturating_sub(Duration::from_millis(stagger_ms * index as u64));
         ease_out(gone.as_secs_f32() / (length_ms as f32 / 1000.))
+    }
+
+    /// The one of something that follows others by `ms`.
+    pub fn after(ms: u64) -> Self {
+        Self { start: Instant::now() + Duration::from_millis(ms) }
     }
 
     pub fn done(&self, after_ms: u64) -> bool {
@@ -167,7 +229,7 @@ pub fn ease_out(t: f32) -> f32 {
 mod tests {
     use std::time::{Duration, Instant};
 
-    use super::{Pace, ease_out};
+    use super::{Pace, ease_out, popped};
 
     #[test]
     fn an_uneven_clock_gives_an_even_pace() {
@@ -207,6 +269,14 @@ mod tests {
                 last = next;
             }
         }
+    }
+
+    #[test]
+    fn an_icon_pops_a_little_past_its_size() {
+        let sizes: Vec<f32> = (0..=20).map(|i| popped(i as f32 / 20.)).collect();
+        assert!((sizes[0] - 0.7).abs() < 0.001 && (sizes[20] - 1.).abs() < 0.001);
+        let largest = sizes.iter().copied().fold(0., f32::max);
+        assert!((1.02..1.08).contains(&largest), "{largest}");
     }
 
     #[test]

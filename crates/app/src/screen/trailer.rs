@@ -6,8 +6,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, MouseButton, Task, div, px, rgba};
+use gpui::{AnyElement, Context, MouseButton, Task, Window, div, px, rgba};
 use player::{LoadRequest, PlayerEvent};
+use ui::anim::{ease_out, since, use_opening};
 use ui::night;
 use ui::theme::Type;
 
@@ -23,6 +24,9 @@ const WAIT: u64 = 15;
 /// yt-dlp asks several pages, but not for ever.
 const PATIENCE: Duration = Duration::from_secs(40);
 const BAR: f32 = 70.;
+/// How long its first picture takes to come in, and its place to go.
+const COMES: Duration = Duration::from_millis(220);
+const LEAVES: Duration = Duration::from_millis(150);
 /// A page that is only passed by asks nothing.
 const STAY: Duration = Duration::from_secs(3);
 /// The addresses work for some hours. This is well under it.
@@ -128,6 +132,11 @@ fn why(said: &str) -> No {
     }
 }
 
+/// What darkens the page around a trailer, which is in its middle.
+fn backdrop() -> gpui::Div {
+    div().absolute().inset_0().bg(rgba(0x08090adb)).flex().items_center().justify_center()
+}
+
 impl Screen {
     /// Looks for the trailer of the open page, once.
     pub(super) fn prepare_trailer(&mut self, cx: &mut Context<Self>) {
@@ -208,6 +217,7 @@ impl Screen {
                 _ => this.trailer_outside(cx),
             });
         });
+        self.trailer_gone = None;
         self.trailer =
             Some(Trailer { address, engine: None, shown: None, paused: false, at: 0., length: 0., _work: vec![work] });
         self.changed(cx);
@@ -271,6 +281,7 @@ impl Screen {
 
     pub(super) fn close_trailer(&mut self, cx: &mut Context<Self>) {
         if self.trailer.take().is_some() {
+            self.trailer_gone = Some(Instant::now());
             crate::heap::give_back_soon(cx);
             self.changed(cx);
         }
@@ -283,9 +294,26 @@ impl Screen {
         cx.notify();
     }
 
-    pub(super) fn trailer_panel(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let trailer = self.trailer.as_ref()?;
+    pub(super) fn trailer_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let wide = self.trailer_width();
+        if self.trailer.is_none() {
+            let gone = since(self.trailer_gone?).as_secs_f32() / LEAVES.as_secs_f32();
+            if gone >= 1. {
+                self.trailer_gone = None;
+                return None;
+            }
+            window.request_animation_frame();
+            // The video is closed already: its place goes, black.
+            let place = div().w(px(wide)).h(px((wide * 9. / 16.).round() + BAR)).rounded(px(20.)).bg(gpui::black());
+            return Some(backdrop().opacity(self.trailer_lit * (1. - gone)).child(place).into_any_element());
+        }
+        let (shown, away) = use_opening("trailer", 12., window, cx);
+        self.trailer_lit = shown;
+        let trailer = self.trailer.as_ref()?;
+        let come = trailer.shown.map_or(0., |at| ease_out(since(at).as_secs_f32() / COMES.as_secs_f32()));
+        if trailer.shown.is_some() && come < 1. {
+            window.request_animation_frame();
+        }
         let picture = trailer.engine.as_ref().and_then(|e| e.film()).and_then(|f| f.picture());
         let picture = picture.filter(|_| trailer.shown.is_some());
         let coming = picture.is_none().then(|| {
@@ -331,6 +359,8 @@ impl Screen {
                     .on_click(cx.listener(|this, _, _, cx| this.close_trailer(cx))),
             );
         let panel = div()
+            .relative()
+            .top(px(away))
             .w(px(wide))
             .rounded(px(20.))
             .overflow_hidden()
@@ -342,18 +372,15 @@ impl Screen {
                     .relative()
                     .h(px((wide * 9. / 16.).round()))
                     .bg(gpui::black())
-                    .children(picture.map(|p| stage::film(p, stage::Fit::Contain, px(0.))))
+                    .children(picture.map(|p| {
+                        div().absolute().inset_0().opacity(come).child(stage::film(p, stage::Fit::Contain, px(0.)))
+                    }))
                     .children(coming),
             )
             .child(bar);
-        let around = div()
-            .absolute()
-            .inset_0()
-            .bg(rgba(0x08090adb))
+        let around = backdrop()
+            .opacity(shown)
             .occlude()
-            .flex()
-            .items_center()
-            .justify_center()
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _, _, cx| {

@@ -98,6 +98,16 @@ fn main() {
                     }
                 })
                 .detach();
+                cx.spawn_in(window, async move |screen: gpui::WeakEntity<screen::Screen>, cx| {
+                    let (tell, asks) = flume::unbounded();
+                    let _follows = cx.background_executor().spawn(desktop::follow_motion(tell));
+                    while let Ok(calm) = asks.recv_async().await {
+                        if screen.update_in(cx, |screen, window, cx| screen.calm_down(calm, window, cx)).is_err() {
+                            break;
+                        }
+                    }
+                })
+                .detach();
                 let mut screen = screen::Screen::new(library, backend, settings, window, cx);
                 screen.open_paths(&files, window, cx);
                 screen

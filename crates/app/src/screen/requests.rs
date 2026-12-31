@@ -5,13 +5,16 @@ use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, Context, Entity, Focusable, FontWeight, ScrollHandle, SharedString, Task, Window, div, point, px, rgba,
+    AnyElement, Context, Entity, Focusable, FontWeight, MouseButton, ScrollHandle, SharedString, Task, Window, div,
+    point, px, rgba,
 };
 use library::{Art, Db, Remote, sync};
 use silo::Client;
 use silo::types::{
     DiscoverSection, MediaRequestCreate, RequestMediaDetail, RequestMediaResult, RequestMediaSeason, RequestMediaState,
 };
+use ui::anim::use_pop;
+use ui::controls::sized;
 use ui::theme::{Theme, Type};
 use ui::{Button, Look, TextField, art, icon, night};
 
@@ -26,6 +29,8 @@ use crate::state::Page as Open;
 /// The server is asked once the user stops typing, or stops on a title.
 const TYPING: Duration = Duration::from_millis(300);
 const RESTING: Duration = Duration::from_millis(120);
+/// How long the card of a request says that it was sent.
+const SENT: Duration = Duration::from_millis(1100);
 
 /// The least width of a poster, the room between two, and what is written under it.
 const POSTER_W: f32 = 140.;
@@ -70,6 +75,8 @@ pub(super) struct Page {
     asking: Task<()>,
     picked: BTreeSet<u32>,
     sending: bool,
+    /// The last one that was sent, while its card still says so.
+    sent: Option<Key>,
     /// The posters, and the card next to them.
     pub scroll: ScrollHandle,
     aside: ScrollHandle,
@@ -96,6 +103,7 @@ impl Page {
             asking: Task::ready(()),
             picked: BTreeSet::new(),
             sending: false,
+            sent: None,
             scroll: ScrollHandle::new(),
             aside: ScrollHandle::new(),
         }
@@ -323,7 +331,7 @@ impl Screen {
 
     fn unchoose(&mut self, cx: &mut Context<Self>) {
         let page = &mut self.asks;
-        (page.chosen, page.detail, page.asking) = (None, None, Task::ready(()));
+        (page.chosen, page.detail, page.asking, page.sent) = (None, None, Task::ready(()), None);
         page.opened = None;
         page.picked.clear();
         page.aside.set_offset(point(px(0.), px(0.)));
@@ -522,7 +530,8 @@ impl Screen {
                             backend.show_again();
                         }
                         if this.asks.chosen.as_ref() == Some(&key) {
-                            this.unchoose(cx);
+                            this.asks.sent = Some(key.clone());
+                            this.close_sent(key, cx);
                         }
                     }
                     Some(Err(error)) => {
@@ -532,6 +541,19 @@ impl Screen {
                     None => {}
                 }
                 cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// The card says that the request is gone, then leaves, unless something else was done with it.
+    fn close_sent(&mut self, key: Key, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(SENT).await;
+            _ = this.update(cx, |this, cx| {
+                if this.asks.sent.as_ref() == Some(&key) {
+                    this.unchoose(cx);
+                }
             });
         })
         .detach();
@@ -719,16 +741,20 @@ impl Screen {
             name.text_color(night::faint()).child(one.title.clone())
         });
         let shine = div().absolute().inset_0().rounded(px(14.)).invisible().bg(rgba(0xffffff1a));
+        let (tall, sunk) = ((width * 1.5).round(), self.sunk((ASK, k), width));
         press((ASK, k), one.title.clone())
             .w(px(width))
             .rounded(px(14.))
             .group("ask")
+            .active(|s| s)
+            .on_mouse_down(MouseButton::Left, self.holds((ASK, k), cx))
             .when(self.asks.at().is_some() && !chosen, |d| d.opacity(0.5))
             .child(
                 div()
                     .relative()
-                    .w(px(width))
-                    .h(px((width * 1.5).round()))
+                    .m(px(sunk))
+                    .w(px(width - 2. * sunk))
+                    .h(px(tall - 2. * sunk))
                     .child(art::cover(image, 14., &Theme::dark()))
                     .children(name)
                     .child(shine.group_hover("ask", |s| s.visible()))
@@ -752,7 +778,7 @@ impl Screen {
     fn ask_column(&self, wide: f32, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         match (self.opened_request(), self.asks.at()) {
             (Some(request), _) => self.request_lines(request, cx),
-            (None, Some(k)) => self.ask_lines(&self.asks.list()[k], wide, cx),
+            (None, Some(k)) => self.ask_lines(&self.asks.list()[k], wide, window, cx),
             (None, None) => self.waiting_lines(window, cx),
         }
     }
@@ -938,7 +964,13 @@ impl Screen {
         lines
     }
 
-    fn ask_lines(&self, one: &RequestMediaResult, wide: f32, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn ask_lines(
+        &self,
+        one: &RequestMediaResult,
+        wide: f32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
         let page = &self.asks;
         let detail = page.detail.as_ref();
         let by = detail.map(|d| match &d.director {
@@ -983,12 +1015,16 @@ impl Screen {
             _ => tr("Demander", "Request").to_owned(),
         };
         let can = detail.is_some() && !page.sending && !self.offline && (!series || picked > 0);
+        let sent = page.sent.is_some() && page.sent == page.chosen;
+        // Every frame, so that it starts with the answer.
+        let size = use_pop("sent", sent, window, cx);
         let buttons = div()
             .mt(px(18.))
             .flex()
             .flex_wrap()
             .gap(px(8.))
-            .when(state.requestable, |d| {
+            .when(sent, |d| d.child(sent_mark(size)))
+            .when(state.requestable && !sent, |d| {
                 let send = Button::new("send-request", Look::Primary).label(label).disabled(!can);
                 let send = send.on_click(cx.listener(|this, _, _, cx| this.send_request(cx)));
                 let spot = can.then(|| self.spot(("send", 0), 12., None, cx, |this, _, cx| this.send_request(cx)));
@@ -998,11 +1034,11 @@ impl Screen {
                 let sheet = Button::new("request-sheet", Look::Tile).label(tr("Fiche", "Details"));
                 d.child(sheet.on_click(cx.listener(move |this, _, window, cx| this.open_title(title, window, cx))))
             })
-            .child(
+            .children((!sent).then(|| {
                 Button::new("leave-request", Look::Tile)
                     .label(tr("Annuler", "Cancel"))
-                    .on_click(cx.listener(|this, _, _, cx| this.unchoose(cx))),
-            );
+                    .on_click(cx.listener(|this, _, _, cx| this.unchoose(cx)))
+            }));
         lines.push(buttons.into_any_element());
         lines
     }
@@ -1071,4 +1107,21 @@ impl Screen {
             })
             .into_any_element()
     }
+}
+
+/// In place of the button that sent it. `size` is the one of the tick.
+fn sent_mark(size: f32) -> impl IntoElement {
+    div()
+        .id("request-sent")
+        .h(px(44.))
+        .px(px(18.))
+        .flex()
+        .items_center()
+        .gap(px(9.))
+        .rounded(px(12.))
+        .bg(night::good())
+        .medium(15.)
+        .text_color(night::bg())
+        .child(sized(icon("check", 18., night::bg()), size))
+        .child(tr("Demandé", "Requested"))
 }

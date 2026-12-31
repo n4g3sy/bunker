@@ -161,8 +161,15 @@ impl Screen {
     /// Makes the window look as the settings say.
     pub(super) fn dress(&self, window: &mut Window, cx: &mut Context<Self>) {
         cx.set_global(Theme::dark());
-        cx.set_reduce_motion(self.settings.reduced);
+        cx.set_reduce_motion(self.settings.reduced || self.calm);
         window.set_zoom(self.settings.zoom(), cx);
+    }
+
+    /// The desktop asks for less motion, or no longer does.
+    pub fn calm_down(&mut self, calm: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.calm = calm;
+        self.dress(window, cx);
+        cx.notify();
     }
 
     /// Changes the settings: what they decide follows, and they are written.
@@ -534,11 +541,15 @@ impl Screen {
             5 => {
                 let motion = [tr("Complètes", "Full"), tr("Réduites", "Reduced")];
                 let sizes = ["90 %", "100 %", "115 %"];
+                let asked = tr("Ton bureau demande des animations réduites", "Your desktop asks for reduced motion");
                 vec![
-                    line(
-                        tr("Animations", "Animations"),
-                        self.choice("motion", motion, s.reduced as usize, |s, k| s.reduced = k > 0, cx),
-                    ),
+                    Line {
+                        note: self.calm.then(|| asked.into()),
+                        ..line(
+                            tr("Animations", "Animations"),
+                            self.choice("motion", motion, s.reduced as usize, |s, k| s.reduced = k > 0, cx),
+                        )
+                    },
                     line(
                         tr("Taille de l’interface", "Interface size"),
                         self.choice("zoom", sizes, s.size, |s, k| s.size = k, cx),
