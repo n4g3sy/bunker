@@ -92,6 +92,13 @@ pub enum Favourite {
     Team(String),
 }
 
+/// What is followed, and whether each is switched on.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Followed {
+    pub leagues: Vec<(League, bool)>,
+    pub teams: Vec<(Team, bool)>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Which {
     All,
@@ -266,6 +273,17 @@ impl Matches {
             Ok((if row.get(1)? { Favourite::Team(id) } else { Favourite::League(id) }, row.get(2)?))
         })?;
         rows.collect::<rusqlite::Result<_>>().map_err(Error::from)
+    }
+
+    /// The same with their names and logos, switched on or not.
+    pub fn followed(&self) -> Result<Followed> {
+        let sql = format!("SELECT {LEAGUE}, f.active FROM followed f JOIN league l ON l.id = f.id ORDER BY l.name");
+        let mut all = self.0.prepare_cached(&sql)?;
+        let leagues = all.query_map([], |row| Ok((league(row, 0)?, row.get(7)?)))?.collect::<rusqlite::Result<_>>()?;
+        let sql = format!("SELECT {TEAM}, f.active FROM followed f JOIN team t ON t.id = f.id ORDER BY t.name");
+        let mut all = self.0.prepare_cached(&sql)?;
+        let teams = all.query_map([], |row| Ok((team(row, 0)?, row.get(8)?)))?.collect::<rusqlite::Result<_>>()?;
+        Ok(Followed { leagues, teams })
     }
 
     // ---- when to ask ---------------------------------------------------------------------
@@ -650,6 +668,9 @@ mod tests {
         store.follow(&league, false).unwrap();
         assert_eq!(found(&store), [Some(3)]);
         assert_eq!(store.favourites().unwrap(), [(league.clone(), false), (team, true)]);
+        let named = store.followed().unwrap();
+        assert_eq!((named.leagues[0].0.name.as_str(), named.leagues[0].1), ("BBL", false));
+        assert_eq!((named.teams[0].0.name.as_str(), named.teams[0].1), ("Away", true));
         store.unfollow(&league).unwrap();
         assert_eq!(store.favourites().unwrap().len(), 1);
     }

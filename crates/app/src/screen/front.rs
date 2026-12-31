@@ -122,6 +122,12 @@ impl Screen {
         }
         match to {
             To::Live => self.open_live(window, cx),
+            To::Sport => {
+                self.open_live(window, cx);
+                if let Some(live) = self.live.clone().filter(|_| self.live_on) {
+                    live.update(cx, |live, cx| live.open_sport(window, cx));
+                }
+            }
             To::Page(page) if page.is_dated() => self.open_dated(page, window, cx),
             To::Page(page) => self.go(page, window, cx),
         }

@@ -18,6 +18,7 @@ pub const NARROW: f32 = 72.;
 pub enum To {
     Page(Page),
     Live,
+    Sport,
 }
 
 /// What the last line says of the server.
@@ -29,12 +30,13 @@ pub struct Server {
 type Item = (&'static str, To, &'static str, (&'static str, &'static str));
 
 /// Selector, page, icon, and the name in French and in English.
-const PLACES: [Item; 5] = [
+const PLACES: [Item; 6] = [
     ("go-home", To::Page(Page::Home), "home", ("Accueil", "Home")),
     ("go-movies", To::Page(Page::Films), "film", ("Films", "Movies")),
     ("go-shows", To::Page(Page::Series), "tv", ("Séries", "Shows")),
     ("go-anime", To::Page(Page::Anime), "anime", ("Animés", "Anime")),
     ("go-live", To::Live, "live", ("Direct", "Live TV")),
+    ("go-sport", To::Sport, "cup", ("Sport", "Sport")),
 ];
 const OTHERS: [Item; 5] = [
     ("go-calendar", To::Page(Page::Calendar), "calendar", ("Calendrier", "Calendar")),

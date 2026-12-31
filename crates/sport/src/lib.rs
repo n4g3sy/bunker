@@ -223,6 +223,8 @@ struct Named {
 
 struct Shown {
     station: usize,
+    /// Its place in the programmes of the station.
+    place: usize,
     start: Timestamp,
     stop: Timestamp,
     title: Vec<Word>,
@@ -295,8 +297,8 @@ impl Index {
             .enumerate()
             // What no channel shows cannot be an answer.
             .filter(|(station, _)| !on[*station].is_empty())
-            .flat_map(|(station, list)| list.iter().map(move |p| (station, p)))
-            .map(|(station, p)| {
+            .flat_map(|(station, list)| list.iter().enumerate().map(move |(place, p)| (station, place, p)))
+            .map(|(station, place, p)| {
                 let title = words.learn(&at_sign(&match &p.subtitle {
                     Some(subtitle) => format!("{} | {subtitle}", p.title),
                     None => p.title.clone(),
@@ -305,6 +307,7 @@ impl Index {
                 let categories = words.learn(&p.categories.join(" | "));
                 Shown {
                     station,
+                    place,
                     start: p.start,
                     stop: p.stop,
                     squads: marks.squads(&title) | marks.squads(&categories),
@@ -383,6 +386,13 @@ impl Index {
         shows
     }
 
+    /// The programme that named the match, when one did: the place of its station in the stations given to
+    /// [`Index::new`], and its own place there.
+    pub fn programme(&self, hit: &Hit) -> Option<(usize, usize)> {
+        let shown = self.programmes.get(hit.programme?)?;
+        Some((shown.station, shown.place))
+    }
+
     /// What two channels have in common when they show the same thing.
     fn same(&self, hit: &Hit) -> Vec<Same<'_>> {
         let c = &self.channels[hit.listing];
@@ -451,6 +461,12 @@ struct Side {
     code: Option<Word>,
 }
 
+/// "Central Coast Mariners FC" as guides write it. A single word is left alone: it is often a city.
+fn without_club(name: &str) -> Option<&str> {
+    let short = [" FC", " AFC", " CF", " SC"].iter().find_map(|end| name.strip_suffix(end))?;
+    short.contains(' ').then_some(short)
+}
+
 /// How a text names a team.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Naming {
@@ -477,7 +493,8 @@ impl<'a> Matcher<'a> {
                 .chain(&team.aliases)
                 // Both teams of a derby are from the same place.
                 .filter(|n| !other.aliases.contains(n) && !team.nicknames.contains(n))
-                .filter_map(|n| words.known(n))
+                .flat_map(|n| [Some(n.as_str()), without_club(n)])
+                .filter_map(|n| words.known(n?))
                 .collect(),
             nicknames: all(&team.nicknames),
             code: team.code.as_ref().and_then(|c| words.known(c)).filter(|c| c.len() == 1).map(|c| c[0]),
@@ -524,6 +541,10 @@ impl<'a> Matcher<'a> {
             return Some((Confidence::Likely, Why::GuideNamesBoth));
         }
         let one = self.named(&p.title, &self.home).or(self.named(&p.title, &self.away)).is_some();
+        // "NBL: 36ers vs. JJumpers" shortens one team as nobody else does, and the description has both.
+        if league && one && !p.about_not_live && self.both(&p.about, false) {
+            return Some((Confidence::Likely, Why::GuideNamesBoth));
+        }
         // A title that names a pair names its match: one known team in it is then another match.
         (league && one && !self.versus(&p.title)).then_some((Confidence::Likely, Why::GuideNamesOneAndLeague))
     }

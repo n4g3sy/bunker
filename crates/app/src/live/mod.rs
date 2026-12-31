@@ -5,8 +5,11 @@
 
 mod add;
 pub mod airing;
+mod fixtures;
+mod games;
 mod list;
 pub mod look;
+mod teams;
 mod watch;
 
 use std::path::PathBuf;
@@ -92,6 +95,9 @@ pub struct Live {
     scroll: UniformListScrollHandle,
     /// The list of playlists is open.
     menu: bool,
+    /// The matches are shown instead of the channels.
+    sport_on: bool,
+    sport: fixtures::Fixtures,
     form: Option<add::Form>,
     /// What runs for a while.
     doing: Option<SharedString>,
@@ -203,6 +209,8 @@ impl Live {
                 }
             }
         });
+        // Beside the channels, but on its own: it holds nothing secret.
+        let matches = file.with_file_name("matches.db");
         let mut live = Self {
             focus: cx.focus_handle(),
             handle,
@@ -224,6 +232,8 @@ impl Live {
             columns: 1,
             scroll: UniformListScrollHandle::new(),
             menu: false,
+            sport_on: false,
+            sport: fixtures::Fixtures::new(matches),
             form: None,
             doing: None,
             trouble: None,
@@ -243,7 +253,7 @@ impl Live {
 
     /// The window shows this page.
     pub fn enter(&mut self, settings: Settings, window: &mut Window, cx: &mut Context<Self>) {
-        (self.open, self.settings) = (true, settings);
+        (self.open, self.settings, self.sport_on) = (true, settings, false);
         window.focus(&self.focus, cx);
         self.look(cx);
         cx.notify();
@@ -281,6 +291,7 @@ impl Live {
         if self.looked.elapsed() >= LOOK {
             self.look(cx);
         }
+        self.sport_beat(cx);
         self.follow_watch(cx);
     }
 
@@ -369,6 +380,7 @@ impl Live {
         }
         (self.playlists, self.playlist, self.list, self.on) = (playlists, playlist, Arc::new(list), Arc::new(on));
         (self.hot, self.looked) = (None, Instant::now());
+        self.search_again(cx);
         self.pick(cx);
     }
 
@@ -507,6 +519,7 @@ impl Live {
     fn typing(&self, window: &Window, cx: &gpui::App) -> bool {
         [&self.query, &self.filter].iter().any(|f| f.focus_handle(cx).is_focused(window))
             || self.form.as_ref().is_some_and(|form| form.typing(window, cx))
+            || self.teams_typing(window, cx)
     }
 
     fn walk(&mut self, key: &str, cx: &mut Context<Self>) {
@@ -556,6 +569,26 @@ impl Live {
             }
             return;
         }
+        if self.sport_on {
+            let done = match key {
+                "escape" if !ours && self.typing(window, cx) => {
+                    window.focus(&self.focus, cx);
+                    true
+                }
+                "escape" if self.sport_back(window, cx) => true,
+                "escape" => {
+                    cx.emit(Told::Go(Page::Home));
+                    true
+                }
+                _ if self.typing(window, cx) => false,
+                _ => self.sport_key(key, window, cx),
+            };
+            if done {
+                cx.stop_propagation();
+                cx.notify();
+            }
+            return;
+        }
         match key {
             "escape" if self.form.is_some() => {
                 self.form = None;
@@ -596,13 +629,15 @@ impl Live {
     fn main_menu(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let live = cx.entity().downgrade();
         menu::menu(
-            To::Live,
+            if self.sport_on { To::Sport } else { To::Live },
             false,
             None,
-            move |to, _, cx| {
-                if let To::Page(page) = to {
-                    _ = live.update(cx, |_, cx| cx.emit(Told::Go(page)));
-                }
+            move |to, window, cx| {
+                _ = live.update(cx, |this, cx| match to {
+                    To::Page(page) => cx.emit(Told::Go(page)),
+                    To::Live => this.close_sport(window, cx),
+                    To::Sport => this.open_sport(window, cx),
+                });
             },
             cx,
         )
@@ -974,6 +1009,9 @@ impl Render for Live {
             return root.child(page);
         }
         let root = root.child(self.main_menu(cx));
+        if self.sport_on {
+            return root.child(self.sport_page(window, cx)).child(Last);
+        }
         if let Some(form) = self.form_page(cx) {
             return root.child(div().flex_1().min_w_0().h_full().child(form));
         }
