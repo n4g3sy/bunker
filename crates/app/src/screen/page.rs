@@ -201,7 +201,7 @@ impl Screen {
         let score = |name: &str, value: String| {
             div()
                 .flex()
-                .items_center()
+                .items_baseline()
                 .gap(px(7.))
                 .h(px(32.))
                 .line_height(px(32.))
