@@ -629,6 +629,16 @@ fn every_setting_does_something(cx: &mut TestAppContext) {
     let wide = w.get(|s| s.motion.frame.w);
     assert!((wide - 1440. / 1.15).abs() < 1., "{wide}");
     w.click("section-6");
+    w.click("section-7");
+    w.toggles("Vérifier les mises à jour", |s| s.updates);
+    assert!(w.cx.debug_bounds("update-dot").is_none());
+    w.cx.update(|window, cx| {
+        cx.set_global(crate::update::Update::Out("9.0.0".into()));
+        window.refresh();
+    });
+    w.pass();
+    assert!(w.cx.debug_bounds("update-dot").is_some());
+    w.click("get-update");
     // Written, and read again as they are.
     let file = w.get(|s| s.backend.as_ref().unwrap().settings_file());
     w.until("the settings are written", move |s| {

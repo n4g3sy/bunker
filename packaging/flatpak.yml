@@ -92,6 +92,31 @@ modules:
         tag: v0.42.0
         commit: b0841e8c4d156b8403dc1876c4cbd9011eb583f3
 
+  # YouTube wants the scripts of its pages run, which yt-dlp leaves to Deno.
+  - name: deno
+    buildsystem: simple
+    build-commands:
+      - install -Dm755 deno -t /app/bin/
+    sources:
+      - type: archive
+        url: https://registry.npmjs.org/@deno/linux-x64-glibc/-/linux-x64-glibc-2.9.10.tgz
+        sha256: 1b794e106a4a1c6d2d3587112c72f8d8931fbd9db38935c077d53115ee561faf
+
+  - name: yt-dlp
+    buildsystem: simple
+    build-options:
+      # Pip brings what the list names, each with its checksum.
+      build-args:
+        - --share=network
+    build-commands:
+      # Quoted: the colons would make it something else than a command, which flatpak-builder skips in silence.
+      - 'pip3 install --prefix=/app --no-deps --require-hashes --only-binary=:all: -r trailers.txt'
+      - yt-dlp --version
+      - python3 -c 'import secretstorage, yt_dlp_ejs'
+    sources:
+      - type: file
+        path: trailers.txt
+
   - name: bunker
     buildsystem: simple
     build-options:
@@ -110,11 +135,7 @@ modules:
         CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER: cc
     build-commands:
       - cargo build --release --locked -p bunker
-      - install -Dm755 target/release/bunker -t /app/bin/
-      - install -Dm644 data/io.github.n4g3sy.Bunker.desktop -t /app/share/applications/
-      - install -Dm644 data/io.github.n4g3sy.Bunker.svg -t /app/share/icons/hicolor/scalable/apps/
-      - install -Dm644 data/io.github.n4g3sy.Bunker.metainfo.xml -t /app/share/metainfo/
-      - install -Dm644 crates/ui/fonts/OFL.txt THIRD_PARTY.md LICENSE -t /app/share/licenses/io.github.n4g3sy.Bunker/
+      - packaging/install.sh target/release/bunker /app
     sources:
       - type: dir
         path: ..

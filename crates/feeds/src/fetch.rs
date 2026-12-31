@@ -43,18 +43,18 @@ pub fn client() -> Result<Client> {
         .build()?)
 }
 
-/// Of the logo of a channel.
-const MOST_PICTURE: usize = 8 << 20;
+/// Of a file that is kept in memory.
+const MOST_SMALL: usize = 8 << 20;
 
-/// The bytes of the logo of a channel. It can be on any server: it is asked for without a login.
-pub async fn picture(client: &Client, address: &str) -> Result<Vec<u8>> {
+/// The bytes of a small file, such as the logo of a channel. It can be on any server: it is asked for without a login.
+pub async fn small(client: &Client, address: &str) -> Result<Vec<u8>> {
     let mut answer = client.get(web(&Address::new(address))?).timeout(Duration::from_secs(20)).send().await?;
     if !answer.status().is_success() {
         return Err(Error::Refused(answer.status().as_u16()));
     }
     let mut bytes = Vec::new();
     while let Some(piece) = answer.chunk().await? {
-        if bytes.len() + piece.len() > MOST_PICTURE {
+        if bytes.len() + piece.len() > MOST_SMALL {
             return Err(Error::TooBig);
         }
         bytes.extend_from_slice(&piece);

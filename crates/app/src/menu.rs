@@ -9,6 +9,7 @@ use ui::{icon, night};
 use crate::i18n::tr;
 use crate::live::look::press;
 use crate::state::Page;
+use crate::update::Update;
 
 /// Width with the words, and without.
 pub const WIDE: f32 = 228.;
@@ -82,10 +83,16 @@ pub fn menu(
             .hover(|s| s.bg(night::raised()))
             .when(wide, |d| d.w_full().px(px(14.)).gap(px(15.)))
             .when(!wide, |d| d.w(px(48.)).justify_center())
+            .relative()
             .child(icon(glyph, if wide { 21. } else { 22. }, color))
             .when(wide, |d| {
                 let weight = if on { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM };
                 d.child(div().body(15.5).font_weight(weight).text_color(color).child(tr(fr, en)))
+            })
+            // A newer version is out: the settings say which.
+            .when(id == "go-settings" && Update::is_out(cx), |d| {
+                let dot = div().debug_selector(|| "update-dot".into()).size(px(8.)).rounded_full().bg(night::blue());
+                d.child(if wide { dot.ml_auto() } else { dot.absolute().top(px(9.)).right(px(9.)) })
             })
             .when(!on, |d| d.on_click(move |_, window, cx| go(to, window, cx)))
     };

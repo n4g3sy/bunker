@@ -25,6 +25,7 @@ mod settings;
 mod state;
 mod timeline;
 mod together;
+mod update;
 
 use std::path::PathBuf;
 use std::sync::Arc;

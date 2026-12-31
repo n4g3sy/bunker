@@ -340,6 +340,10 @@ impl Screen {
         screen.dress(window, cx);
         screen.changed(cx);
         screen.resume_session(window, cx);
+        // The tests ask nothing of the network.
+        if !cfg!(test) {
+            screen.watch_updates(cx);
+        }
         screen
     }
 
