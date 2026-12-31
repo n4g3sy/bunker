@@ -346,11 +346,11 @@ fn stamp(tx: &Transaction, source: i64, version: &Version) -> Result<()> {
     known.ok_or(Error::Gone)
 }
 
-fn json(value: &impl serde::Serialize) -> Result<String> {
+pub(crate) fn json(value: &impl serde::Serialize) -> Result<String> {
     serde_json::to_string(value).map_err(|_| Error::Unexpected)
 }
 
-fn list<T: serde::de::DeserializeOwned>(row: &Row, i: usize) -> rusqlite::Result<Vec<T>> {
+pub(crate) fn list<T: serde::de::DeserializeOwned>(row: &Row, i: usize) -> rusqlite::Result<Vec<T>> {
     let Some(text) = row.get::<_, Option<String>>(i)? else { return Ok(Vec::new()) };
     serde_json::from_str(&text)
         .map_err(|e| rusqlite::Error::FromSqlConversionFailure(i, rusqlite::types::Type::Text, e.into()))
