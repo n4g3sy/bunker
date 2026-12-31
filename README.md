@@ -52,7 +52,7 @@ Bunker is in active development, and the first release isn't out yet.
 |:--|:--|
 | Silo library and playback | Working, in testing |
 | Live TV: playlists, channels, search and player | Working, in testing |
-| Full TV guide and favourite channels | In progress |
+| Full TV guide and favourite channels | Working, in testing |
 | Sport | In progress |
 | New interface | Live TV done, other pages in progress |
 | Trailers inside the app | Planned |
