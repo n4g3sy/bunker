@@ -39,10 +39,15 @@ fn on_tmdb(kind: &str, id: &str) -> Option<String> {
         .then(|| format!("https://www.themoviedb.org/{kind}/{id}"))
 }
 
+/// `tt0133093` is a title, `nm0000206` somebody.
 fn on_imdb(id: &str) -> Option<String> {
-    let digits = id.strip_prefix("tt")?;
+    let (kind, digits) = match id.split_at_checked(2)? {
+        ("tt", digits) => ("title", digits),
+        ("nm", digits) => ("name", digits),
+        _ => return None,
+    };
     let plain = !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit());
-    plain.then(|| format!("https://www.imdb.com/title/{id}/"))
+    plain.then(|| format!("https://www.imdb.com/{kind}/{id}/"))
 }
 
 fn heading(name: impl Into<SharedString>) -> gpui::Div {
@@ -521,7 +526,8 @@ impl Screen {
                 div().absolute().inset_0().flex().items_center().justify_center().child(letter)
             });
             let who = member.clone();
-            let act = move |this: &mut Self, _: &mut Window, cx: &mut Context<Self>| match on_tmdb("person", &who.tmdb)
+            let act = move |this: &mut Self, _: &mut Window, cx: &mut Context<Self>| match on_imdb(&who.imdb)
+                .or_else(|| on_tmdb("person", &who.tmdb))
             {
                 Some(address) => cx.open_url(&address),
                 None => this.open_person(who.id.clone(), who.name.clone(), who.photo.clone(), cx),
@@ -636,7 +642,8 @@ mod tests {
     fn only_plain_identifiers_go_in_an_address() {
         assert_eq!(on_tmdb("person", "287").as_deref(), Some("https://www.themoviedb.org/person/287"));
         assert_eq!(on_imdb("tt0133093").as_deref(), Some("https://www.imdb.com/title/tt0133093/"));
-        for wrong in ["", "28/../7", "a", "tt"] {
+        assert_eq!(on_imdb("nm0000206").as_deref(), Some("https://www.imdb.com/name/nm0000206/"));
+        for wrong in ["", "28/../7", "a", "tt", "nm1/x"] {
             assert_eq!((on_tmdb("person", wrong), on_imdb(wrong)), (None, None), "{wrong}");
         }
     }
