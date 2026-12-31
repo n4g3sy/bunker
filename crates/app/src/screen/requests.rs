@@ -305,6 +305,12 @@ impl Screen {
                             silo::Error::Refused { status: 403 | 404, .. } => {
                                 tr("Les demandes sont fermées", "Requests are closed")
                             }
+                            _ if error.kind() == "capability_disabled" => tr(
+                                "Les demandes sont désactivées sur ton serveur Silo. Un administrateur les active \
+                                 dans Admin > Requests > Settings, avec « Allow requests ».",
+                                "Requests are turned off on your Silo server. An admin can turn them on in \
+                                 Admin > Requests > Settings, with “Allow requests”.",
+                            ),
                             silo::Error::Offline => tr("Silo ne répond pas", "Silo does not answer"),
                             _ => tr("Les demandes ne se lisent pas", "Requests cannot be read"),
                         })
@@ -762,7 +768,7 @@ impl Screen {
             head.child(text.to_owned()).into_any_element()
         };
         let mut lines = Vec::new();
-        if requests.is_empty() && self.client().is_some() {
+        if requests.is_empty() && self.client().is_some() && self.asks.problem.is_none() {
             lines.push(head(tr("Aucune demande en cours", "No request in progress"), true));
         }
         for (i, r) in requests.iter().enumerate() {

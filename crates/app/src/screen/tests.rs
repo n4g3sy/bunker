@@ -207,7 +207,6 @@ fn the_menus_open_every_page(cx: &mut TestAppContext) {
         ("go-shows", Page::Series),
         ("go-collections", Page::Collections),
         ("go-requests", Page::Requests),
-        ("go-pc", Page::ThisPc),
         ("go-calendar", Page::Calendar),
         ("go-settings", Page::Settings),
     ] {
@@ -682,7 +681,8 @@ fn a_film_is_kept_and_plays_without_the_server(cx: &mut TestAppContext) {
     assert!(w.get(|s| s.playable(&s.library.titles[title])));
     assert_eq!(w.get(|s| s.what(title).unwrap().file), Some(file.clone()));
     w.screen.update(w.cx, |s, _| s.offline = false);
-    w.click("go-pc");
+    w.screen.update_in(w.cx, |s, window, cx| s.go(Page::ThisPc, window, cx));
+    w.pass();
     w.click("pc-tabs-1");
     w.click("copy-0");
     assert_eq!(w.get(|s| (s.state.view, s.state.current)), (View::Title, title));
@@ -710,7 +710,8 @@ fn the_files_of_this_pc_join_the_library(cx: &mut TestAppContext) {
     }
     w.screen.update_in(w.cx, |s, window, cx| s.open_paths(std::slice::from_ref(&folder), window, cx));
     w.until("the files are listed", |s| s.local.names().len() == 2 && !s.local.scanning);
-    w.click("go-pc");
+    w.screen.update_in(w.cx, |s, window, cx| s.go(Page::ThisPc, window, cx));
+    w.pass();
     // The film of the server is the one of this PC.
     let title = w.get(|s| s.library.find(&known.0).unwrap());
     assert_eq!(w.get(|s| s.library.titles[title].file.clone()), Some(film.clone()));

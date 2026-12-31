@@ -50,9 +50,12 @@ const WIDTH: f32 = 900.;
 const TRAILERS: [(&str, &str); 3] = [
     (
         "Bunker lit les bandes-annonces avec yt-dlp, que YouTube refuse parfois sans connexion. Choisissez le \
-         navigateur où vous êtes connecté : yt-dlp s’en sert seulement quand YouTube refuse.",
+         navigateur où vous êtes connecté : yt-dlp s’en sert seulement quand YouTube refuse. La bande-annonce est \
+         cherchée une fois par titre, après trois secondes sur sa page, même si vous ne la regardez pas.",
         "Bunker plays trailers through yt-dlp, which YouTube sometimes refuses without a sign-in. Choose the browser \
-         where you are signed in: yt-dlp uses it only when YouTube refuses.",
+         where you are signed in: yt-dlp uses it only when YouTube refuses. So that it starts \
+         sooner, each trailer is looked up once, after three seconds on the page of its title, even if you do not \
+         play it.",
     ),
     (
         "yt-dlp peut alors lire tous les cookies de ce navigateur, sur ce PC. Bunker ne les lit pas et ne les garde \

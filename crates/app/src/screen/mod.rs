@@ -106,6 +106,8 @@ pub struct Screen {
     lines: HashMap<&'static str, f32>,
     front: front::Front,
     trailer: Option<trailer::Trailer>,
+    /// Trailers looked for before they are asked for.
+    early: Vec<trailer::Early>,
     /// What the home page was made from, to make it again.
     shelves_told: Vec<library::sync::Collection>,
     asked: Asked,
@@ -270,6 +272,7 @@ impl Screen {
             lines: HashMap::new(),
             front: front::Front::default(),
             trailer: None,
+            early: Vec::new(),
             shelves_told: Vec::new(),
             asked: Asked::default(),
             calendar: calendar::Calendar::default(),
@@ -502,6 +505,7 @@ impl Screen {
             None => self.picture.show(usize::MAX, Some(Art::Welcome), 0.),
         }
         self.aim_preview(cx);
+        self.prepare_trailer(cx);
         let home = self.fronted() && self.state.page == Page::Home && !self.live_on;
         if let Some(airing) = self.front.airing.clone() {
             airing.update(cx, |airing, cx| airing.show(home, cx));
@@ -661,16 +665,8 @@ impl Screen {
         if !matches!(self.state.view, View::Home | View::Title) {
             return;
         }
-        const ORDER: [Page; 8] = [
-            Page::Home,
-            Page::Films,
-            Page::Series,
-            Page::Anime,
-            Page::Collections,
-            Page::Requests,
-            Page::ThisPc,
-            Page::Settings,
-        ];
+        const ORDER: [Page; 7] =
+            [Page::Home, Page::Films, Page::Series, Page::Anime, Page::Collections, Page::Requests, Page::Settings];
         let here = if self.state.open { self.state.page } else { Page::Home };
         let pages: Vec<Page> = ORDER.into_iter().filter(|page| Sections::has(*page, cx)).collect();
         let at = pages.iter().position(|page| *page == here).unwrap_or(0);
