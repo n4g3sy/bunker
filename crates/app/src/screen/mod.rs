@@ -684,7 +684,6 @@ impl Screen {
         let f = self.motion.frame;
         match self.state.page {
             Page::Person => layout::shelf_max(self.state.starring.len(), f),
-            Page::ThisPc => layout::drawer_max(Page::ThisPc, self.local_height(), f),
             _ => 0.,
         }
     }

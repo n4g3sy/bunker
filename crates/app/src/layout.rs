@@ -355,26 +355,11 @@ pub fn shelf_max(count: usize, f: Frame) -> f32 {
     (top + count.div_ceil(columns) as f32 * SHELF_ROW - (f.h - OPEN_TOP)).max(0.)
 }
 
-/// This PC: lines of files or of copies. What is under the head scrolls.
-pub const PC_HEAD: f32 = 78.;
-pub const PC_TOP: f32 = 91.;
-pub const PC_ROW: f32 = 68.;
-/// Share of the width that the names have, before those of the files.
-pub const PC_NAME: f32 = 0.323;
-pub const PC_FOLDER: f32 = 40.;
-/// A title proposed for a file.
-pub const PC_HIT: f32 = 40.;
-
 /// The search: where its panel is, its input, one line of it.
 pub const FIND_TOP: f32 = 120.;
 pub const FIND_W: f32 = 640.;
 pub const FIND_INPUT: f32 = 64.;
 pub const FIND_ROW: f32 = 56.;
-
-/// How far a page of this height scrolls in the open drawer.
-pub fn drawer_max(page: Page, height: f32, f: Frame) -> f32 {
-    (height - (f.h - f.drawer_top(page))).max(0.)
-}
 
 /// Past a limit, the finger moves more than the object.
 pub fn resist(value: f32, max: f32) -> f32 {

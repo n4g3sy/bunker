@@ -13,18 +13,22 @@ use library::model::Kind;
 use library::sheet::{Episode, Person, SeasonState};
 use library::{Art, Sheet, Title, sync};
 use silo::types::MediaRequestCreate;
-use ui::theme::{Type, theme};
-use ui::{Button, Caption, Look, Paragraph, Segments, Tile, art};
+use ui::theme::{Theme, Type, theme};
+use ui::{Button, Caption, Look, Paragraph, Segments, Tile, art, night};
 
+use super::front::{EDGE, LARGE, LARGE_GAP, LARGE_LINE, Shown};
 use super::shelves::Line;
 use super::{Screen, requests};
 use crate::data;
 use crate::i18n::{count, tr};
 use crate::layout::{self, CARD_H, CARD_W, FACE_H, FACE_W, LEFT};
+use crate::live::look::square;
 use crate::state::{Page, Strip, Tab, View};
 
 /// More seasons than this are named by their number alone.
 const NAMED_SEASONS: usize = 8;
+/// Height of what is over the titles of somebody.
+const PERSON_HEAD: f32 = 306.;
 
 /// The page of a title as far as it is known.
 #[derive(Default)]
@@ -297,6 +301,8 @@ impl Screen {
     pub(super) fn open_person(&mut self, id: String, name: String, photo: Option<Art>, cx: &mut Context<Self>) {
         self.page.person = Person { id: id.clone(), name, photo, titles: vec![] };
         self.state.open_person(id);
+        self.front.person.set_offset(gpui::point(px(0.), px(0.)));
+        self.spots.leave();
         self.read_person(cx);
         self.changed(cx);
     }
@@ -974,8 +980,7 @@ impl Screen {
         cards.collect()
     }
 
-    pub(super) fn person_page(&self, opacity: f32, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        let t = theme(cx);
+    pub(super) fn person_front(&self, room: f32, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let person = &self.page.person;
         let titles = &self.state.starring;
         let films = titles.iter().filter_map(|&k| self.library.titles.get(k)).all(|t| t.kind == Kind::Film);
@@ -983,23 +988,39 @@ impl Screen {
             if films { (("film", "movie"), ("films", "movies")) } else { (("titre", "title"), ("titres", "titles")) };
         let note = format!("{} {}", count(titles.len(), one, many), tr("dans ta bibliothèque", "in your library"));
         let photo = person.photo.as_ref().and_then(|a| art::get(a, 270., 405., window, cx));
+        let back = square("back", tr("Retour", "Back"), "left", 42., (night::card(), night::raised(), night::ink()));
+        let who = div()
+            .min_w_0()
+            .child(div().heading(36., "Geist T35").truncate().text_color(night::ink()).child(person.name.clone()))
+            .when(!titles.is_empty(), |d| d.child(div().mt(px(6.)).body(15.).text_color(night::muted()).child(note)));
+        let head = div()
+            .h(px(PERSON_HEAD))
+            .pt(px(8.))
+            .flex()
+            .gap(px(24.))
+            .child(back.on_click(cx.listener(|this, _, _, cx| this.back_up(cx))))
+            .child(div().flex_none().w(px(180.)).h(px(270.)).child(art::cover(photo, 16., &Theme::dark())))
+            .child(div().flex_1().min_w_0().h(px(270.)).flex().items_center().child(who));
+        let columns = (((room + LARGE_GAP) / (LARGE.0 + LARGE_GAP)) as usize).max(1);
+        let gap = if columns > 1 { (room - columns as f32 * LARGE.0) / (columns - 1) as f32 } else { 0. };
+        let shown = Shown::new(&self.front.person, window);
+        let lines = titles.chunks(columns).enumerate().map(|(k, line)| {
+            let posters: Vec<_> = match shown.near(PERSON_HEAD + k as f32 * LARGE_LINE, LARGE_LINE) {
+                true => line.iter().map(|&t| self.front_poster("starring", t, LARGE, window, cx)).collect(),
+                false => Vec::new(),
+            };
+            div().flex_none().h(px(LARGE_LINE)).flex().gap(px(gap)).children(posters)
+        });
+        let lines: Vec<_> = lines.collect();
         div()
-            .absolute()
-            .left(px(LEFT))
-            .top(px(-self.motion.scroll()))
-            .w(px(self.motion.frame.content()))
-            .opacity(opacity)
-            .child(div().absolute().left_0().top(px(44.)).w(px(270.)).h(px(405.)).child(art::cover(photo, 18., &t)))
-            .child(
-                div()
-                    .absolute()
-                    .left(px(310.))
-                    .right_0()
-                    .top(px(40.))
-                    .text_color(t.fg)
-                    .child(div().heading(36., "Geist T35").line_height(px(41.)).truncate().child(person.name.clone()))
-                    .when(!titles.is_empty(), |d| d.child(div().mt(px(6.)).body(15.5).text_color(t.muted).child(note))),
-            )
+            .id("person")
+            .track_scroll(&self.front.person)
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .px(px(EDGE))
+            .pb(px(40.))
+            .child(div().w(px(room)).flex().flex_col().child(head).children(lines))
             .into_any_element()
     }
 

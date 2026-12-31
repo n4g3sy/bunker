@@ -45,9 +45,9 @@ const SCENE_LINES: usize = 2;
 const SMALL: (f32, f32) = (149., 211.);
 const SMALL_GAP: f32 = 16.;
 /// Posters of a page, the least room between two, and the height of a line of them.
-const LARGE: (f32, f32) = (164., 232.);
-const LARGE_GAP: f32 = 24.;
-const LARGE_LINE: f32 = 304.;
+pub(super) const LARGE: (f32, f32) = (164., 232.);
+pub(super) const LARGE_GAP: f32 = 24.;
+pub(super) const LARGE_LINE: f32 = 304.;
 
 /// The posters of the pages of the movies and of the shows, for the arrows.
 pub(super) const WALL: &str = "wall";
@@ -64,6 +64,8 @@ pub(super) struct Front {
     pub home: ScrollHandle,
     /// All the collections.
     pub shelves: ScrollHandle,
+    /// The titles of somebody.
+    pub person: ScrollHandle,
     wall: UniformListScrollHandle,
     /// Posters in a line of the wall.
     columns: usize,
@@ -97,10 +99,7 @@ impl Screen {
             View::Find => self.found_from(),
             view => view,
         };
-        view == View::Home
-            && !matches!(self.state.page, Page::ThisPc | Page::Person)
-            && (self.playing.is_none() || self.state.mini)
-            && self.under.is_none()
+        view == View::Home && (self.playing.is_none() || self.state.mini) && self.under.is_none()
     }
 
     pub(super) fn make_airing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -210,6 +209,8 @@ impl Screen {
             Page::Settings => &self.settings_page.scroll,
             Page::Collections => &self.front.shelves,
             Page::Requests => &self.asks.scroll,
+            Page::ThisPc => &self.local.scroll,
+            Page::Person => &self.front.person,
             page if page.is_dated() => &self.days(page).scroll,
             _ => &self.front.home,
         }
@@ -276,6 +277,8 @@ impl Screen {
             _ if self.walled() => self.wall_page(room, cx),
             Page::Collections => self.collections_front(room, window, cx),
             Page::Requests => self.requests_front(room, window, cx),
+            Page::ThisPc => self.pc_front(room, window, cx),
+            Page::Person => self.person_front(room, window, cx),
             Page::Settings => self.settings(room, window, cx),
             Page::Calendar => self.calendar_page(room, window, cx),
             Page::History => {
