@@ -91,7 +91,7 @@ impl Login {
     }
 }
 
-async fn ask<T: DeserializeOwned>(client: &Client, url: Url) -> Result<T> {
+pub(crate) async fn ask<T: DeserializeOwned>(client: &Client, url: Url) -> Result<T> {
     let mut answer = client.get(url).send().await?;
     match answer.status() {
         StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => return Err(Error::Login),

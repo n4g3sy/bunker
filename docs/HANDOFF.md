@@ -12,8 +12,8 @@ A native Linux app, mostly Rust, that plays films and series from a [Silo](https
 |:--|:--|
 | The app of [Rushes](https://github.com/Xeriioo/rushes) | Imported with its history at `929e0d0` and renamed. Its icon stays until Bunker's is chosen. Its tests that need a graphics card or a Silo server have not been run |
 | `crates/tv` | Reads M3U playlists and XMLTV guides, and pairs channels with guides. Tells stations from headings and from event channels without an event |
-| `crates/feeds` | Playlists from a link or a file, Xtream logins, guides from a link or a file. Keeps the last good copy in SQLite. One real playlist (20,013 channels) and guide (656,843 programmes) load in 3.5 s with 29 MB of memory at most, and 98 % of the channels find their guide. Links and Xtream were tried against an invented server only |
-| `crates/sport` | Given a match and the channels, says which show it, how sure it is and why. What to fix is in `docs/match-data.md` |
+| `crates/feeds` | Playlists from a link or a file, Xtream logins, guides from a link or a file. Keeps the last good copy in SQLite. One real playlist (20,013 channels) and guide (656,843 programmes) load in 3.5 s with 29 MB of memory at most, and 98 % of the channels find their guide. Links and Xtream were tried against an invented server only. `feeds::espn` fetches matches, and does not keep them yet |
+| `crates/sport` | Given a match and the channels, says which show it, how sure it is and why, with channels that show the same thing put together. How well it does is in `docs/match-data.md` |
 | `docs/design` | First design: seven screens, a brand board and three logo options. **Not approved. The owner wants the UI redone** |
 | `brand/src/build.py` | Draft that draws logo option A, a README header and buttons. The logo is not chosen and its pictures were never reviewed |
 
@@ -30,7 +30,7 @@ Rushes (MIT, keep its licence and credits) is imported with its history, so its 
 | `silo`, `library`, `artwork`, `pc` | Rushes | Server client, local copy of the catalogue, pictures, local files |
 | `player`, `stage` | Rushes | mpv, and its frames inside the window without leaving the graphics card |
 | `tv`, `sport` | Here | Playlists, guides, matching. No network, no window |
-| `feeds` | Here | Downloads playlists and guides and keeps them in SQLite. Fixtures will come here too |
+| `feeds` | Here | Downloads playlists and guides and keeps them in SQLite. Fetches fixtures |
 | `ui`, `app` | New look on Rushes' parts | GPUI interface |
 
 Live channels come from two places behind one interface: the user's own M3U and XMLTV, played directly, and Silo's own TV API (`docs/tv-api.md` in its repository), if the server has it switched on.
@@ -56,7 +56,7 @@ Live channels come from two places behind one interface: the user's own M3U and 
 - **Rushes refuses** stream addresses other than `http`, `https` and files. Playlists with `rtp`, `udp` or `rtsp` need that list widened on purpose.
 - **Rushes needs** Wayland and Vulkan. Its author has not tried NVIDIA. HDR is shown as SDR.
 - **Addresses in playlists hold passwords.** `tv::playlist::Address` never prints itself. Keep it that way in logs, mpv's included.
-- **Fixtures have no proven source yet.** TheSportsDB and ESPN's unofficial scoreboard are the candidates. Their pages could not be opened from the cloud session, so free limits and cover of the NRL, AFL and Big Bash are unchecked.
+- **Fixtures come from ESPN's unofficial scoreboard.** What it covers and the risk are in `docs/match-data.md`.
 - **TVLok's guide was not seen** either: the network blocked it. The sports design comes from the owner's description and its store listing.
 - **Silo's name and logo are trademarks.** Its colours and three-bar motif may be used. The logo must be a different shape, and "Silo" may only describe what Bunker works with. See its `TRADEMARK.md`.
 

@@ -14,6 +14,7 @@ artwork = { path = "crates/artwork" }
 library = { path = "crates/library" }
 pc = { path = "crates/pc" }
 silo = { path = "crates/silo" }
+sport = { path = "crates/sport" }
 player = { path = "crates/player" }
 stage = { path = "crates/stage" }
 tv = { path = "crates/tv" }

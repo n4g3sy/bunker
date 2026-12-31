@@ -1765,6 +1765,7 @@ dependencies = [
  "rusqlite",
  "serde",
  "serde_json",
+ "sport",
  "thiserror 2.0.27",
  "tokio",
  "tv",
