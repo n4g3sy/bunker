@@ -132,10 +132,22 @@ fn the_arrows_walk_through_the_history(cx: &mut TestAppContext) {
     w.until("there is more than one line", |s| s.history.days.count() > 8);
     w.keys("down");
     assert_eq!(w.get(|s| s.spots.at()), Some(("day", 0)));
+    // How many things a day has depends on the time zone.
+    let k = w.get(|s| {
+        let mut first = 0;
+        let days = &s.history.days.list;
+        let fits = |day: &&crate::diary::Day| {
+            first += day.things.len();
+            day.things.len() > 1
+        };
+        days.iter().find(fits).map(|day| day.things.len()).map(|count| first - count)
+    });
+    let k = k.unwrap();
+    show(&mut w, Page::History, k);
     w.keys("right");
-    assert_eq!(w.get(|s| s.spots.at()), Some(("day", 1)));
+    assert_eq!(w.get(|s| s.spots.at()), Some(("day", k + 1)));
     w.keys("down");
-    assert!(w.get(|s| s.spots.at()).unwrap().1 > 1, "another line");
+    assert!(w.get(|s| s.spots.at()).unwrap().1 > k + 1, "another line");
     w.keys("end");
     assert!(w.get(|s| s.history.days.scroll.offset().y < px(0.)));
     w.click("leave");
