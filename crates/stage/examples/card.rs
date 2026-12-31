@@ -112,7 +112,7 @@ fn main() -> anyhow::Result<()> {
     let files: Vec<String> = std::env::args().skip(1).collect();
     anyhow::ensure!(!files.is_empty(), "usage: card <file>...");
     gpui_platform::application().run(move |cx| {
-        let options = WindowOptions { app_id: Some("io.github.xeriioo.Rushes.Card".into()), ..Default::default() };
+        let options = WindowOptions { app_id: Some("io.github.n4g3sy.Bunker.Card".into()), ..Default::default() };
         let opened = cx.open_window(options, |window, cx| cx.new(|cx| card(files, window, cx)));
         cx.spawn(async move |cx| {
             if let Err(error) = opened.await {

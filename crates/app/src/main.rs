@@ -1,4 +1,4 @@
-//! Rushes: films and series, from Silo and from this PC.
+//! Bunker: films and series, from Silo and from this PC.
 
 mod asked;
 mod backend;
@@ -30,8 +30,8 @@ use gpui::{App, WindowOptions, px, size};
 use library::{Art, Library};
 
 /// Working name. It may change: it is written nowhere else.
-pub const NAME: &str = "Rushes";
-pub const APP_ID: &str = "io.github.xeriioo.Rushes";
+pub const NAME: &str = "Bunker";
+pub const APP_ID: &str = "io.github.n4g3sy.Bunker";
 
 fn main() {
     _ = meter::START.set(std::time::Instant::now());
@@ -51,8 +51,8 @@ fn main() {
         }
     };
     let mut settings = backend.as_ref().map(|(b, _)| settings::Settings::load(&b.settings_file())).unwrap_or_default();
-    settings.light |= std::env::var("RUSHES_THEME").as_deref() == Ok("light");
-    settings.reduced |= std::env::var_os("RUSHES_REDUCE_MOTION").is_some();
+    settings.light |= std::env::var("BUNKER_THEME").as_deref() == Ok("light");
+    settings.reduced |= std::env::var_os("BUNKER_REDUCE_MOTION").is_some();
     gpui_platform::application().with_assets(ui::Assets).run(move |cx: &mut App| {
         if let Err(error) = ui::load_fonts(cx) {
             log::error!("the fonts cannot be loaded: {error}");
@@ -120,12 +120,12 @@ fn fetch(art: &Art) -> Result<Vec<u8>, artwork::Error> {
     }
 }
 
-/// `RUSHES_SAMPLE=<folder>` shows its content, `RUSHES_COUNT=20000` repeats it.
+/// `BUNKER_SAMPLE=<folder>` shows its content, `BUNKER_COUNT=20000` repeats it.
 fn sample() -> Option<Library> {
-    let root = std::env::var_os("RUSHES_SAMPLE").map(PathBuf::from)?;
-    let count = std::env::var("RUSHES_COUNT").ok().and_then(|n| n.parse().ok());
+    let root = std::env::var_os("BUNKER_SAMPLE").map(PathBuf::from)?;
+    let count = std::env::var("BUNKER_COUNT").ok().and_then(|n| n.parse().ok());
     let loaded = library::sample::load(&root).and_then(|library| match count {
-        Some(count) => library::sample::grow(library, count, &root, &std::env::temp_dir().join("rushes-copies")),
+        Some(count) => library::sample::grow(library, count, &root, &std::env::temp_dir().join("bunker-copies")),
         None => Ok(library),
     });
     loaded.map_err(|error| log::error!("no sample content: {error}")).ok()

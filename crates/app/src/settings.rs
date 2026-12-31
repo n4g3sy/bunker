@@ -336,7 +336,7 @@ mod tests {
 
     #[test]
     fn a_damaged_file_gives_the_first_settings() {
-        let dir = std::env::temp_dir().join(format!("rushes-settings-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("bunker-settings-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("settings.json");
         assert_eq!(Settings::load(&file), Settings::default());

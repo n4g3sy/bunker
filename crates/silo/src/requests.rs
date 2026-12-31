@@ -15,7 +15,7 @@ pub fn poster(path: &str) -> Option<String> {
 
 /// Where the posters of TMDB are.
 pub fn posters() -> String {
-    std::env::var("RUSHES_TMDB").unwrap_or_else(|_| "https://image.tmdb.org".into())
+    std::env::var("BUNKER_TMDB").unwrap_or_else(|_| "https://image.tmdb.org".into())
 }
 
 impl Client {

@@ -178,10 +178,10 @@ impl Paths {
     fn find() -> Self {
         let xdg = |name: &str, default: &str| {
             let home = || std::env::home_dir().unwrap_or_default().join(default);
-            std::env::var_os(name).map(PathBuf::from).filter(|p| p.is_absolute()).unwrap_or_else(home).join("rushes")
+            std::env::var_os(name).map(PathBuf::from).filter(|p| p.is_absolute()).unwrap_or_else(home).join("bunker")
         };
-        let mock = || std::env::var_os("RUSHES_MOCK").map(|_| std::env::temp_dir().join("rushes-mock"));
-        match std::env::var_os("RUSHES_DATA").map(PathBuf::from).or_else(mock) {
+        let mock = || std::env::var_os("BUNKER_MOCK").map(|_| std::env::temp_dir().join("bunker-mock"));
+        match std::env::var_os("BUNKER_DATA").map(PathBuf::from).or_else(mock) {
             Some(root) => Self::within(&root),
             None => Self {
                 data: xdg("XDG_DATA_HOME", ".local/share"),
@@ -226,7 +226,7 @@ impl Backend {
         std::fs::create_dir_all(&paths.data)?;
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
-            .thread_name("rushes-net")
+            .thread_name("bunker-net")
             .enable_all()
             .build()?;
         let account = std::fs::read(paths.data.join("account.json")).ok();

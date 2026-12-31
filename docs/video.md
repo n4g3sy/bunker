@@ -14,7 +14,7 @@ Known limits: 8-bit SDR output, and the window is redrawn for each frame of the 
 
 ## The patch to GPUI
 
-GPUI 0.3.0 has `Window::paint_surface` for macOS only. `vendor/` holds `gpui` and `gpui_renderer_wgpu` as published on crates.io, first untouched, then with what Rushes adds:
+GPUI 0.3.0 has `Window::paint_surface` for macOS only. `vendor/` holds `gpui` and `gpui_renderer_wgpu` as published on crates.io, first untouched, then with what Bunker adds:
 
 - dma-buf surfaces on Linux, imported through Vulkan with modifiers, Vulkan linear or EGL, with a cache, acquire fences and a check of the layout against the size of the buffer;
 - crop, corner radii and opacity for these surfaces;
@@ -43,11 +43,11 @@ An imported image starts in the `UNDEFINED` layout, without an acquire barrier f
 
 ## Versions of mpv and FFmpeg
 
-Debian 13 has mpv 0.40, Arch has 0.42 or later. Rushes uses only what 0.40 offers, or checks the version at run time.
+Debian 13 has mpv 0.40, Arch has 0.42 or later. Bunker uses only what 0.40 offers, or checks the version at run time.
 
 Another quality comes from Silo as HLS in fMP4. FFmpeg 7.1.6, the one of Debian 13, cannot seek in such a stream past its first segment, and no option of the demuxer gets around it. FFmpeg 9.1 seeks to the exact image.
 
-`RUSHES_MPV_LOG=<file>` writes the log of mpv, in a debug build. It holds signed addresses: delete it afterwards.
+`BUNKER_MPV_LOG=<file>` writes the log of mpv, in a debug build. It holds signed addresses: delete it afterwards.
 
 ## HDR
 

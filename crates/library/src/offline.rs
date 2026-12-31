@@ -534,7 +534,7 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn copies_come_go_and_come_back() {
-        let root = std::env::temp_dir().join(format!("rushes-kept-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("bunker-kept-{}", std::process::id()));
         let (media, dir) = (root.join("media"), root.join("kept"));
         std::fs::create_dir_all(&media).unwrap();
         let film: Vec<u8> = (0..900_000u32).flat_map(u32::to_le_bytes).collect();

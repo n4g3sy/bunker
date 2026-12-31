@@ -38,7 +38,7 @@ impl Engine {
         }
         // It holds the addresses of the streams, which open them: for a developer only.
         #[cfg(debug_assertions)]
-        if let Ok(file) = std::env::var("RUSHES_MPV_LOG") {
+        if let Ok(file) = std::env::var("BUNKER_MPV_LOG") {
             extra_options.push(option("log-file", &file));
         }
         let config = PlayerConfig { extra_options, ..PlayerConfig::default() };
@@ -69,9 +69,9 @@ impl Engine {
 /// The fonts of the subtitles as files: mpv does not take them from memory.
 fn fonts() -> std::io::Result<PathBuf> {
     let dir = match std::env::var_os("XDG_RUNTIME_DIR") {
-        Some(dir) => PathBuf::from(dir).join("rushes-fonts"),
+        Some(dir) => PathBuf::from(dir).join("bunker-fonts"),
         // Shared with other users: a folder of that name may be somebody else's.
-        None => std::env::temp_dir().join(format!("rushes-fonts-{}", std::process::id())),
+        None => std::env::temp_dir().join(format!("bunker-fonts-{}", std::process::id())),
     };
     std::fs::create_dir_all(&dir)?;
     for (name, bytes) in ui::assets::SUBTITLE_FONTS {

@@ -1319,9 +1319,9 @@ impl Screen {
 /// Until a film says otherwise.
 const ASPECT: f32 = 2.39;
 
-/// `RUSHES_IDLE=<seconds>`, for captures.
+/// `BUNKER_IDLE=<seconds>`, for captures.
 fn idle_after() -> Duration {
-    std::env::var("RUSHES_IDLE").ok().and_then(|v| v.parse().ok()).map_or(IDLE, Duration::from_secs)
+    std::env::var("BUNKER_IDLE").ok().and_then(|v| v.parse().ok()).map_or(IDLE, Duration::from_secs)
 }
 
 impl Focusable for Screen {

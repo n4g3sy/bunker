@@ -49,7 +49,7 @@ impl Drop for Session {
 
 pub fn run(args: &[String]) -> Result<()> {
     let target = std::env::var("CARGO_TARGET_DIR").map_or_else(|_| PathBuf::from("target"), PathBuf::from);
-    let mut bin = target.join("debug/rushes");
+    let mut bin = target.join("debug/bunker");
     let mut out = target.join("shots");
     let (mut size, mut scale, mut log) = ((1440u32, 900u32), 1f32, false);
     let mut rate = 60u32;
@@ -99,7 +99,7 @@ fn start(
     (size, scale, rate): ((u32, u32), f32, u32),
     env: &[(String, String)],
 ) -> Result<Session> {
-    let dir = std::env::temp_dir().join(format!("rushes-shot-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("bunker-shot-{}", std::process::id()));
     std::fs::create_dir_all(&dir)?;
     std::fs::set_permissions(&dir, std::os::unix::fs::PermissionsExt::from_mode(0o700))?;
     let (w, h) = ((size.0 as f32 * scale).round(), (size.1 as f32 * scale).round());

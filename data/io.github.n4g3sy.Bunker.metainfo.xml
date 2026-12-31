@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.n4g3sy.Bunker</id>
+  <name>Bunker</name>
+  <summary>Films and series, from Silo and from this PC</summary>
+  <summary xml:lang="fr">Films et séries, depuis Silo et depuis ce PC</summary>
+  <developer id="io.github.n4g3sy">
+    <name>n4g3sy</name>
+  </developer>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <description>
+    <p>Bunker plays the films and series of a Silo server and those of your own folders. It is a native Wayland application, with hardware decoding through mpv.</p>
+    <p xml:lang="fr">Bunker lit les films et les séries d’un serveur Silo et ceux de tes propres dossiers. C’est une application Wayland native, avec le décodage matériel de mpv.</p>
+  </description>
+  <launchable type="desktop-id">io.github.n4g3sy.Bunker.desktop</launchable>
+  <content_rating type="oars-1.1"/>
+</component>

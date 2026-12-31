@@ -103,7 +103,7 @@ fn http() -> Result<reqwest::Client> {
         if same && attempt.previous().len() < 5 { attempt.follow() } else { attempt.stop() }
     });
     reqwest::Client::builder()
-        .user_agent(concat!("Rushes/", env!("CARGO_PKG_VERSION")))
+        .user_agent(concat!("Bunker/", env!("CARGO_PKG_VERSION")))
         .connect_timeout(Duration::from_secs(6))
         .read_timeout(Duration::from_secs(20))
         .redirect(policy)

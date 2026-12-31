@@ -186,7 +186,7 @@ async fn tell_desktop(player: &Player, last: Option<&Now>, now: Option<&Now>) ->
     if last.is_none_or(|l| (&l.title, l.length) != (&now.title, now.length)) {
         let mut metadata = Metadata::builder().title(now.title.clone()).length(time(now.length));
         // Without an identifier, the desktop cannot ask for a position.
-        if let Ok(id) = TrackId::try_from("/io/github/xeriioo/Rushes/film") {
+        if let Ok(id) = TrackId::try_from("/io/github/n4g3sy/Bunker/film") {
             metadata = metadata.trackid(id);
         }
         player.set_metadata(metadata.build()).await?;

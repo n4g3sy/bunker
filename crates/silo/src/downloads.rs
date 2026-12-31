@@ -175,7 +175,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_copy_comes_in_two_parts_and_goes() {
-        let media = std::env::temp_dir().join(format!("rushes-copy-{}", std::process::id()));
+        let media = std::env::temp_dir().join(format!("bunker-copy-{}", std::process::id()));
         std::fs::create_dir_all(&media).unwrap();
         let film: Vec<u8> = (0..100_000u32).flat_map(u32::to_le_bytes).collect();
         for name in ["h264-4k24.mkv", "hevc10-4k24.mkv"] {

@@ -1,4 +1,4 @@
-//! A fake Silo server: the operations of `/api/v2` that Rushes uses, shaped like the real
+//! A fake Silo server: the operations of `/api/v2` that Bunker uses, shaped like the real
 //! contract, over invented titles. It runs on its own thread so that a test, or the app, can
 //! start it next to whatever executor it has.
 
@@ -49,7 +49,7 @@ impl Default for Options {
         let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
         Self {
             port: 0,
-            media_dir: home.join(".cache/rushes-media"),
+            media_dir: home.join(".cache/bunker-media"),
             extra_titles: 0,
             auto_approve_after: None,
             access_ttl: Duration::from_secs(3600),

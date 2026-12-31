@@ -26,5 +26,5 @@ for thousandths in (18, 25, 30, 35, 40):
         elif record.nameID == 6:
             record.string = f"Geist-T{thousandths}-SemiBold"
         elif record.nameID == 3:
-            record.string = f"Geist-T{thousandths}-SemiBold;Rushes"
+            record.string = f"Geist-T{thousandths}-SemiBold;Bunker"
     font.save(FONTS / f"Geist-T{thousandths}-SemiBold.ttf")

@@ -191,7 +191,7 @@ fn listen(tell: &flume::Sender<Press>) {
 /// Types for the controller, for as long as the screen is there.
 pub async fn run(screen: WeakEntity<Screen>, cx: &mut AsyncWindowContext) {
     let (tell, presses) = flume::unbounded();
-    if let Err(error) = std::thread::Builder::new().name("rushes-pad".into()).spawn(move || listen(&tell)) {
+    if let Err(error) = std::thread::Builder::new().name("bunker-pad".into()).spawn(move || listen(&tell)) {
         return log::warn!("no game controller: {error}");
     }
     while let Ok(press) = presses.recv_async().await {

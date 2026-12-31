@@ -95,7 +95,7 @@ impl Service {
         let (asks, receive) = channel();
         let cancel = Arc::new(AtomicBool::new(false));
         let (again, stop) = (asks.clone(), cancel.clone());
-        std::thread::Builder::new().name("rushes-pc".into()).spawn(move || {
+        std::thread::Builder::new().name("bunker-pc".into()).spawn(move || {
             match Index::open(index) {
                 Ok(index) => Files::new(index, again, stop, handle).run(&receive),
                 Err(error) => log::error!("the files of this PC cannot be listed: {error}"),

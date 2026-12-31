@@ -69,7 +69,7 @@ impl Hello {
             cx.new(|cx| TextField::new(tr(fr, en).to_owned(), cx).secret())
         };
         let address = field("silo.exemple.fr", "silo.example.org", cx);
-        if std::env::var_os("RUSHES_MOCK").is_some() {
+        if std::env::var_os("BUNKER_MOCK").is_some() {
             address.update(cx, |a, cx| a.set_text("http://127.0.0.1:4300", cx));
         }
         Self {

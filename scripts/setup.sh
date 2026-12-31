@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# System packages and toolchain for Rushes on Debian 13. Safe to run again.
+# System packages and toolchain for Bunker on Debian 13. Safe to run again.
 set -euo pipefail
 
 sudo apt-get update -qq

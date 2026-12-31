@@ -948,7 +948,7 @@ fn facts(p: &Playing) -> Vec<Line> {
     let rows = [
         (tr("Fichier", "File"), file),
         (tr("Reçue", "Received"), if p.converted() { received(p) } else { String::new() }),
-        // Rushes gives the screen a standard picture: wider ones are brought back to it.
+        // Bunker gives the screen a standard picture: wider ones are brought back to it.
         (tr("À l’écran", "On screen"), "SDR".to_owned()),
         (tr("Cadence", "Frame rate"), rate.unwrap_or_default()),
         (tr("Images perdues", "Lost frames"), lost.to_string()),

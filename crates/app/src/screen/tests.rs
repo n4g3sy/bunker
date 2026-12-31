@@ -50,7 +50,7 @@ impl<'a> Walk<'a> {
         let mock = Mock::start(options).unwrap();
         // The port is this test's alone.
         let port = mock.url().rsplit(':').next().unwrap().trim_matches('/').to_owned();
-        let root = std::env::temp_dir().join(format!("rushes-walk-{}-{port}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("bunker-walk-{}-{port}", std::process::id()));
         std::fs::create_dir_all(root.join("data")).unwrap();
         let wait = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
         let url = Url::parse(&mock.url()).unwrap();
@@ -617,7 +617,7 @@ fn the_account_can_be_left(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_film_is_kept_and_plays_without_the_server(cx: &mut TestAppContext) {
-    let media = std::env::temp_dir().join(format!("rushes-walk-media-{}", std::process::id()));
+    let media = std::env::temp_dir().join(format!("bunker-walk-media-{}", std::process::id()));
     std::fs::create_dir_all(&media).unwrap();
     for name in ["h264-4k24.mkv", "hevc10-4k24.mkv"] {
         std::fs::write(media.join(name), vec![7; 300_000]).unwrap();

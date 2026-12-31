@@ -1,5 +1,5 @@
 # `flatpak-builder --user --install --install-deps-from=flathub build packaging/flatpak.yml`
-id: io.github.xeriioo.Rushes
+id: io.github.n4g3sy.Bunker
 runtime: org.freedesktop.Platform
 runtime-version: '26.08'
 sdk: org.freedesktop.Sdk
@@ -7,7 +7,7 @@ sdk-extensions:
   - org.freedesktop.Sdk.Extension.rust-stable
   # libclang, for the bindings of libmpv.
   - org.freedesktop.Sdk.Extension.llvm22
-command: rushes
+command: bunker
 
 finish-args:
   - --share=ipc
@@ -92,7 +92,7 @@ modules:
         tag: v0.42.0
         commit: b0841e8c4d156b8403dc1876c4cbd9011eb583f3
 
-  - name: rushes
+  - name: bunker
     buildsystem: simple
     build-options:
       append-path: /usr/lib/sdk/rust-stable/bin:/usr/lib/sdk/llvm22/bin
@@ -101,7 +101,7 @@ modules:
       build-args:
         - --share=network
       env:
-        CARGO_HOME: /run/build/rushes/cargo
+        CARGO_HOME: /run/build/bunker/cargo
         # Each job links or compiles in several GB: the runner of GitHub dies with more.
         CARGO_BUILD_JOBS: "2"
         LIBCLANG_PATH: /usr/lib/sdk/llvm22/lib
@@ -109,12 +109,12 @@ modules:
         RUSTFLAGS: -Cforce-frame-pointers=no -Lnative=/app/lib
         CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER: cc
     build-commands:
-      - cargo build --release --locked -p rushes
-      - install -Dm755 target/release/rushes -t /app/bin/
-      - install -Dm644 data/io.github.xeriioo.Rushes.desktop -t /app/share/applications/
-      - install -Dm644 data/io.github.xeriioo.Rushes.svg -t /app/share/icons/hicolor/scalable/apps/
-      - install -Dm644 data/io.github.xeriioo.Rushes.metainfo.xml -t /app/share/metainfo/
-      - install -Dm644 crates/ui/fonts/OFL.txt THIRD_PARTY.md LICENSE -t /app/share/licenses/io.github.xeriioo.Rushes/
+      - cargo build --release --locked -p bunker
+      - install -Dm755 target/release/bunker -t /app/bin/
+      - install -Dm644 data/io.github.n4g3sy.Bunker.desktop -t /app/share/applications/
+      - install -Dm644 data/io.github.n4g3sy.Bunker.svg -t /app/share/icons/hicolor/scalable/apps/
+      - install -Dm644 data/io.github.n4g3sy.Bunker.metainfo.xml -t /app/share/metainfo/
+      - install -Dm644 crates/ui/fonts/OFL.txt THIRD_PARTY.md LICENSE -t /app/share/licenses/io.github.n4g3sy.Bunker/
     sources:
       - type: dir
         path: ..

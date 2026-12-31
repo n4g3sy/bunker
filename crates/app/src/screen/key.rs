@@ -202,6 +202,6 @@ impl Screen {
 
 fn made(key: &str) -> Result<Tmdb, tmdb::Error> {
     // Another address only for tests.
-    let host = std::env::var("RUSHES_TMDB_API").unwrap_or_else(|_| tmdb::HOST.into());
+    let host = std::env::var("BUNKER_TMDB_API").unwrap_or_else(|_| tmdb::HOST.into());
     Tmdb::new(&host, key, files::language())
 }

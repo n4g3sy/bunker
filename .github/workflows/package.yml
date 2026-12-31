@@ -42,12 +42,12 @@ jobs:
             makepkg --noconfirm'
       - name: It installs, and finds its libraries
         run: |
-          pacman -U --noconfirm packaging/arch/rushes-*.pkg.tar.zst
-          ! ldd /usr/bin/rushes | grep 'not found'
+          pacman -U --noconfirm packaging/arch/bunker-*.pkg.tar.zst
+          ! ldd /usr/bin/bunker | grep 'not found'
       - uses: actions/upload-artifact@v7
         with:
-          name: rushes-arch
-          path: packaging/arch/rushes-*.pkg.tar.zst
+          name: bunker-arch
+          path: packaging/arch/bunker-*.pkg.tar.zst
           retention-days: 14
   flatpak:
     if: inputs.flatpak
@@ -70,5 +70,5 @@ jobs:
       - uses: flatpak/flatpak-github-actions/flatpak-builder@v6
         with:
           manifest-path: packaging/flatpak.yml
-          bundle: rushes.flatpak
-          artifact-name: rushes-flatpak
+          bundle: bunker.flatpak
+          artifact-name: bunker-flatpak

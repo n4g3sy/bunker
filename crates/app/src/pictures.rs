@@ -46,7 +46,7 @@ mod tests {
 
     #[test]
     fn nothing_is_written_over() {
-        let dir = std::env::temp_dir().join(format!("rushes-pictures-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("bunker-pictures-{}", std::process::id()));
         let first = free(&dir, "AC/DC 1.02").unwrap();
         assert_eq!(first, dir.join("AC DC 1.02.png"));
         std::fs::write(&first, []).unwrap();

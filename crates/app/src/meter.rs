@@ -1,4 +1,4 @@
-//! `RUSHES_METER=1`: prints how long frames take on the CPU, from the first element built to the last one painted,
+//! `BUNKER_METER=1`: prints how long frames take on the CPU, from the first element built to the last one painted,
 //! and how long the user waits for the few things that should feel immediate.
 
 use std::sync::Mutex;
@@ -21,7 +21,7 @@ static FRAMES: Mutex<Vec<Parts>> = Mutex::new(Vec::new());
 
 fn on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("RUSHES_METER").is_some())
+    *ON.get_or_init(|| std::env::var_os("BUNKER_METER").is_some())
 }
 
 /// How long something took, or how long the user waited for it.

@@ -817,6 +817,34 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "87a0cf66fd1eb2fb7b822cb78370d82303750809bc6ba855f3f58e517d3238db"
 
 [[package]]
+name = "bunker"
+version = "0.1.0"
+dependencies = [
+ "artwork",
+ "ashpd 0.14.3",
+ "async-io",
+ "env_logger",
+ "flume",
+ "futures-lite",
+ "gilrs",
+ "gpui",
+ "gpui_platform",
+ "jiff 0.2.46",
+ "library",
+ "log",
+ "mock-silo",
+ "mpris-server",
+ "pc",
+ "player",
+ "serde",
+ "serde_json",
+ "silo",
+ "stage",
+ "tokio",
+ "ui",
+]
+
+[[package]]
 name = "bytemuck"
 version = "1.25.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5401,34 +5429,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "353b74f9810d5b085b6c42c9d86a5f0fdb795553235cdd48753b32e3809d18a7"
 dependencies = [
  "thiserror 2.0.27",
-]
-
-[[package]]
-name = "rushes"
-version = "0.1.0"
-dependencies = [
- "artwork",
- "ashpd 0.14.3",
- "async-io",
- "env_logger",
- "flume",
- "futures-lite",
- "gilrs",
- "gpui",
- "gpui_platform",
- "jiff 0.2.46",
- "library",
- "log",
- "mock-silo",
- "mpris-server",
- "pc",
- "player",
- "serde",
- "serde_json",
- "silo",
- "stage",
- "tokio",
- "ui",
 ]
 
 [[package]]

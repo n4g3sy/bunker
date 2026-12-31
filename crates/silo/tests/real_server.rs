@@ -62,7 +62,7 @@ struct Server {
 
 static SERVER: OnceCell<Server> = OnceCell::const_new();
 
-const USER: &str = "rushes-ci";
+const USER: &str = "bunker-ci";
 
 fn environment(name: &str) -> String {
     std::env::var(name).unwrap_or_else(|_| panic!("{name} is not set: see .github/workflows/silo.yml"))
@@ -153,7 +153,7 @@ async fn prepare() -> Server {
     if setup["needs_setup"] == true {
         let body = json!({
             "username": USER,
-            "email": "rushes-ci@example.test",
+            "email": "bunker-ci@example.test",
             "password": password,
             "create_default_profile": true,
             "default_profile_name": "Camille",
@@ -320,7 +320,7 @@ fn second_shown(input: &str, at: f64) -> u32 {
 
 /// The second written on the first frame mpv shows when it opens `url` at `at`, which is how the app opens a stream.
 fn second_played(url: &str, at: f64, options: &[&str]) -> u32 {
-    let out = std::env::temp_dir().join(format!("rushes-frame-{}", uuid().unwrap()));
+    let out = std::env::temp_dir().join(format!("bunker-frame-{}", uuid().unwrap()));
     let mut command = Command::new("mpv");
     command.args(["--no-config", "--really-quiet", "--ao=null", "--hwdec=no", "--network-timeout=60"]);
     command.args(options);
@@ -736,7 +736,7 @@ async fn without_client_persistence_a_silent_session_leaves_its_start_position()
 async fn signing_in_from_the_browser_and_staying_signed_in() {
     let server = server().await;
     let client = Client::new(server.base.clone(), None, None, || {}).unwrap();
-    let waiting = client.start_sign_in("Rushes CI").await.unwrap();
+    let waiting = client.start_sign_in("Bunker CI").await.unwrap();
     assert_eq!(waiting.shown.len(), 9, "{}", waiting.shown);
     assert!(waiting.page.starts_with("http"), "{}", waiting.page.split('?').next().unwrap_or_default());
     assert!(matches!(client.poll_sign_in(&waiting).await.unwrap(), Poll::Pending(_)));
@@ -747,7 +747,7 @@ async fn signing_in_from_the_browser_and_staying_signed_in() {
     assert_eq!(client.poll_sign_in(&waiting).await.unwrap(), Poll::SignedIn);
     client.profiles().await.unwrap();
 
-    let dropped = client.start_sign_in("Rushes CI").await.unwrap();
+    let dropped = client.start_sign_in("Bunker CI").await.unwrap();
     client.cancel_sign_in(&dropped).await.unwrap();
     tokio::time::sleep(dropped.interval).await;
     let answer = client.poll_sign_in(&dropped).await.unwrap();

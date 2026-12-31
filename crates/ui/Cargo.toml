@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
-description = "Tokens, springs, controls and icons of Rushes"
+description = "Tokens, springs, controls and icons of Bunker"
 
 [dependencies]
 artwork.workspace = true

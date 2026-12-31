@@ -829,7 +829,7 @@ impl Server {
 
 impl Scratch {
     fn keep(&mut self, text: &[u8], end: &str) -> std::io::Result<PathBuf> {
-        let name = format!("rushes-{}-{}.{end}", std::process::id(), self.0.len());
+        let name = format!("bunker-{}-{}.{end}", std::process::id(), self.0.len());
         let dir = std::env::var_os("XDG_RUNTIME_DIR").map_or_else(std::env::temp_dir, PathBuf::from);
         let path = dir.join(name);
         std::fs::write(&path, text)?;

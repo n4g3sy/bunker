@@ -12,7 +12,7 @@ fi
 cargo fmt --all --check
 [ ${#crates[@]} -eq 0 ] && { echo "no crate changed"; exit 0; }
 args=(); for c in "${crates[@]}"; do
-  # A directory and its package may differ: the app is the `rushes` package.
+  # A directory and its package may differ: the app is the `bunker` package.
   manifest=crates/$c/Cargo.toml
   [ -f "$manifest" ] || manifest=$c/Cargo.toml
   args+=(-p "$(sed -n 's/^name = "\(.*\)"/\1/p;T;q' "$manifest")")
