@@ -2,6 +2,8 @@
 
 use std::fmt;
 
+use crate::words::words;
+
 /// The address of a stream. It often holds the user name and password of the account, so it
 /// never prints itself: call [`Address::reveal`] where it is really needed.
 #[derive(Clone, PartialEq, Eq, Hash)]
@@ -45,6 +47,39 @@ pub struct Channel {
     pub catchup: Option<Catchup>,
     /// Sent with every request for the stream. They can hold secrets.
     pub headers: Vec<(String, Address)>,
+}
+
+/// What an entry of a playlist is for. Providers fill their lists with more than stations.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Role {
+    Station,
+    /// `##### SPORTS #####`: a title between channels, with nothing to play.
+    Heading,
+    /// An event channel without an event: "No Game Today".
+    Idle,
+}
+
+const IDLE: &[&[&str]] = &[
+    &["no", "event", "streaming"],
+    &["no", "event", "scheduled"],
+    &["no", "events", "scheduled"],
+    &["no", "event", "today"],
+    &["no", "events", "today"],
+    &["no", "match", "today"],
+    &["no", "game", "today"],
+];
+
+impl Channel {
+    pub fn role(&self) -> Role {
+        let name = self.name.trim();
+        if name.starts_with("##") && name.ends_with("##") {
+            return Role::Heading;
+        }
+        let words = words(name);
+        let idle = IDLE.iter().any(|idle| words.windows(3).any(|w| w == *idle))
+            || words.ends_with(&["no".into(), "event".into()]);
+        if idle { Role::Idle } else { Role::Station }
+    }
 }
 
 /// Watching what has already been on.

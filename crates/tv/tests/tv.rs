@@ -1,7 +1,7 @@
 use jiff::Timestamp;
 use tv::guide::{GuideError, Window, read, time};
 use tv::pair::{Finder, Pairing};
-use tv::playlist::parse;
+use tv::playlist::{Role, parse};
 
 const LIST: &str = "\u{feff}#EXTM3U url-tvg=\"https://g.example/a.xml.gz,https://g.example/b.xml\" x-tvg-url=\"https://g.example/a.xml.gz\"\r\n\
 #EXTINF:-1 tvg-id=\"cricket.au\" tvg-chno=\"501\" group-title=\"Sport, live;Australia\" catchup=\"default\" catchup-days=\"7\" catchup-source=\"https://h.example/{utc}\",AU: Cricket HD\r\n\
@@ -96,4 +96,30 @@ fn channels_find_their_guide() {
     assert_eq!(find(1), Pairing::Unsure(vec!["hoops.1".into(), "hoops.2".into()]));
     assert_eq!(find(2), Pairing::SameName("foot".into()));
     assert_eq!(finder.find(&list.channels[0], Some("mine")), Pairing::Chosen("mine".into()));
+}
+
+#[test]
+fn a_page_or_half_a_guide_is_not_a_guide() {
+    assert!(matches!(
+        read(&b"<!DOCTYPE html><html><body>Sign in</body></html>"[..], day()),
+        Err(GuideError::NotAGuide)
+    ));
+    assert!(matches!(read(&b""[..], day()), Err(GuideError::NotAGuide)));
+    let half = &GUIDE[..GUIDE.find("<programme").unwrap()];
+    assert!(matches!(read(half.as_bytes(), day()), Err(GuideError::CutShort)));
+}
+
+#[test]
+fn headings_and_empty_event_channels_are_told_apart() {
+    for (name, role) in [
+        ("##### SPORTS ᴿᴬᵂ #####", Role::Heading),
+        ("#4 Houston vs. #1 Kansas", Role::Station),
+        ("- NO EVENT STREAMING - | 8K EXCLUSIVE | UK: MAX PPV 7", Role::Idle),
+        ("NHL 4: No Game Today", Role::Idle),
+        ("LIVE EVENT 12 - NO EVENT", Role::Idle),
+        ("No Game No Life", Role::Station),
+    ] {
+        let list = parse(&format!("#EXTINF:-1,{name}\nhttps://h.example/1.ts"));
+        assert_eq!(list.channels[0].role(), role, "{name}");
+    }
 }

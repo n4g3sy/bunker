@@ -1,0 +1,346 @@
+//! The local copy of playlists and guides. The screens read nothing else, so they open at once and
+//! work while a refresh runs or when the provider is down.
+
+use std::collections::HashMap;
+use std::io::BufRead;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use jiff::{SignedDuration, Timestamp};
+use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
+use tv::guide::{Entry, Guide, Programme, Station, Window, read_each};
+use tv::playlist::{Address, Catchup, Channel, Playlist};
+
+use crate::fetch::Version;
+use crate::xtream::Login;
+use crate::{Error, Origin, Place, Result};
+
+/// Each step brings the schema from its index to the next version. Never edit one that was released.
+const STEPS: [&str; 1] = [include_str!("schema.sql")];
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Source {
+    pub id: i64,
+    pub name: String,
+    pub origin: Origin,
+    pub version: Version,
+    /// When the copy was made. None: never.
+    pub refreshed: Option<Timestamp>,
+}
+
+/// What a guide left in the database.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Kept {
+    pub stations: usize,
+    pub programmes: usize,
+    /// Programmes whose times could not be read.
+    pub skipped: usize,
+}
+
+/// One connection. Open another on the same file to read while this one writes.
+pub struct Store(Connection);
+
+impl Store {
+    pub fn open(path: &Path) -> Result<Self> {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        // Before SQLite makes it, and its journals, readable by everyone.
+        let file = std::fs::OpenOptions::new().append(true).create(true).mode(0o600).open(path)?;
+        file.set_permissions(PermissionsExt::from_mode(0o600))?;
+        drop(file);
+        Self::prepare(Connection::open(path)?)
+    }
+
+    pub fn in_memory() -> Result<Self> {
+        Self::prepare(Connection::open_in_memory()?)
+    }
+
+    fn prepare(mut sql: Connection) -> Result<Self> {
+        sql.busy_timeout(Duration::from_secs(30))?;
+        sql.execute_batch(
+            "PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;
+             PRAGMA journal_size_limit = 0;",
+        )?;
+        let tx = sql.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let version: u32 = tx.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+        if version as usize > STEPS.len() {
+            return Err(Error::TooNew);
+        }
+        for step in &STEPS[version as usize..] {
+            tx.execute_batch(step)?;
+        }
+        tx.pragma_update(None, "user_version", STEPS.len() as u32)?;
+        tx.commit()?;
+        Ok(Self(sql))
+    }
+
+    // ---- sources -------------------------------------------------------------------------
+
+    pub fn add(&self, name: &str, origin: &Origin) -> Result<i64> {
+        let (kind, place, login) = match origin {
+            Origin::Playlist(place) => (0, Some(place), None),
+            Origin::Xtream(login) => (1, None, Some(login)),
+            Origin::Guide(place) => (2, Some(place), None),
+        };
+        let (place, file) = match (place, login) {
+            (Some(Place::File(path)), _) => (path.to_str().ok_or(Error::BadAddress)?, true),
+            (Some(Place::Web(address)), _) => (address.reveal(), false),
+            (None, login) => (login.map_or("", |l| l.server.reveal()), false),
+        };
+        self.0.execute(
+            "INSERT INTO source (kind, name, place, file, user, password) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![kind, name, place, file, login.map(|l| l.user.reveal()), login.map(|l| l.password.reveal())],
+        )?;
+        Ok(self.0.last_insert_rowid())
+    }
+
+    pub fn sources(&self) -> Result<Vec<Source>> {
+        let mut all = self.0.prepare_cached(SOURCES)?;
+        all.query_map([], source)?.collect::<rusqlite::Result<Vec<_>>>().map_err(Error::from)
+    }
+
+    pub fn source(&self, id: i64) -> Result<Source> {
+        self.sources()?.into_iter().find(|s| s.id == id).ok_or(Error::Gone)
+    }
+
+    /// Forgets a source with its channels or its programmes.
+    pub fn remove(&self, id: i64) -> Result<()> {
+        self.0.execute("DELETE FROM source WHERE id = ?1", [id])?;
+        Ok(())
+    }
+
+    // ---- playlists -----------------------------------------------------------------------
+
+    /// Puts the channels in the place of the ones this source had. An empty playlist changes nothing.
+    pub fn put_channels(&mut self, source: i64, list: &Playlist, version: &Version) -> Result<usize> {
+        if list.channels.is_empty() {
+            return Err(Error::NoChannels);
+        }
+        let tx = self.0.transaction()?;
+        stamp(&tx, source, version)?;
+        tx.execute("DELETE FROM channel WHERE source = ?1", [source])?;
+        {
+            let mut put =
+                tx.prepare("INSERT INTO channel VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)")?;
+            for (place, c) in list.channels.iter().enumerate() {
+                let headers: Vec<_> = c.headers.iter().map(|(name, value)| (name, value.reveal())).collect();
+                put.execute(params![
+                    source,
+                    place as i64,
+                    c.name,
+                    c.address.reveal(),
+                    c.guide_id,
+                    c.guide_name,
+                    c.number,
+                    c.logo,
+                    json(&c.groups)?,
+                    c.shift_minutes,
+                    c.catchup.as_ref().map(|k| &k.kind),
+                    c.catchup.as_ref().and_then(|k| k.source.as_ref()).map(Address::reveal),
+                    c.catchup.as_ref().and_then(|k| k.days),
+                    json(&headers)?,
+                ])?;
+            }
+        }
+        tx.commit()?;
+        Ok(list.channels.len())
+    }
+
+    /// The channels of a source, in the order of its playlist.
+    pub fn channels(&self, source: i64) -> Result<Vec<Channel>> {
+        let mut all = self.0.prepare_cached(
+            "SELECT name, address, guide_id, guide_name, number, logo, groups, shift,
+                    catchup, catchup_source, catchup_days, headers
+             FROM channel WHERE source = ?1 ORDER BY place",
+        )?;
+        let channels = all.query_map([source], |row| {
+            let headers: Vec<(String, String)> = list(row, 11)?;
+            let source: Option<String> = row.get(9)?;
+            let days = row.get(10)?;
+            Ok(Channel {
+                name: row.get(0)?,
+                address: Address::new(row.get::<_, String>(1)?),
+                guide_id: row.get(2)?,
+                guide_name: row.get(3)?,
+                number: row.get(4)?,
+                logo: row.get(5)?,
+                groups: list(row, 6)?,
+                shift_minutes: row.get(7)?,
+                catchup: row.get::<_, Option<String>>(8)?.map(|kind| Catchup {
+                    kind,
+                    source: source.map(Address::new),
+                    days,
+                }),
+                headers: headers.into_iter().map(|(name, value)| (name, Address::new(value))).collect(),
+            })
+        })?;
+        channels.collect::<rusqlite::Result<Vec<_>>>().map_err(Error::from)
+    }
+
+    // ---- guides --------------------------------------------------------------------------
+
+    /// Reads a guide into the place of the one this source had, keeping the programmes of
+    /// `window`. The old one stays until the new one is whole, and for good if it turns out broken
+    /// or empty.
+    pub fn put_guide(&mut self, source: i64, input: impl BufRead, window: Window, version: &Version) -> Result<Kept> {
+        let tx = self.0.transaction()?;
+        stamp(&tx, source, version)?;
+        tx.execute("DELETE FROM station WHERE source = ?1", [source])?;
+        let skipped = {
+            let mut find = tx.prepare(
+                "INSERT INTO station (source, name) VALUES (?1, ?2)
+                 ON CONFLICT DO UPDATE SET name = excluded.name RETURNING id",
+            )?;
+            let mut describe = tx.prepare(
+                "UPDATE station SET icon = coalesce(icon, ?3),
+                        names = CASE names WHEN '[]' THEN ?2 ELSE names END WHERE id = ?1",
+            )?;
+            // Two programmes that start together: the first one counts.
+            let mut put = tx.prepare("INSERT OR IGNORE INTO programme VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)")?;
+            let mut known: HashMap<String, i64> = HashMap::new();
+            let mut id = |name: &str| -> Result<i64> {
+                if let Some(id) = known.get(name) {
+                    return Ok(*id);
+                }
+                let id = find.query_row(params![source, name], |row| row.get(0))?;
+                known.insert(name.to_owned(), id);
+                Ok(id)
+            };
+            // One that starts just after the window can be the end of the one before it.
+            let last = window.to + SignedDuration::from_hours(24);
+            read_each(input, |entry| -> Result<()> {
+                match entry {
+                    Entry::Station(name, station) => {
+                        describe.execute(params![id(&name)?, json(&station.names)?, station.icon])?;
+                    }
+                    Entry::Programme(p) => {
+                        if p.start >= last || p.stop.is_some_and(|stop| stop <= window.from) {
+                            return Ok(());
+                        }
+                        let categories = (!p.categories.is_empty()).then(|| json(&p.categories)).transpose()?;
+                        put.execute(params![
+                            id(&p.station)?,
+                            p.start.as_second(),
+                            p.stop.map(Timestamp::as_second),
+                            p.title,
+                            p.subtitle,
+                            p.about,
+                            categories,
+                            p.icon,
+                        ])?;
+                    }
+                }
+                Ok(())
+            })?
+        };
+        // One without an end stops when the next starts, and one that runs over the next is cut there.
+        tx.execute(
+            "UPDATE programme AS p SET stop = n.next
+             FROM (SELECT station, start, lead(start) OVER (PARTITION BY station ORDER BY start) AS next
+                   FROM programme WHERE station IN (SELECT id FROM station WHERE source = ?1)) AS n
+             WHERE p.station = n.station AND p.start = n.start AND (p.stop IS NULL OR p.stop > n.next)",
+            [source],
+        )?;
+        tx.execute(
+            "DELETE FROM programme WHERE station IN (SELECT id FROM station WHERE source = ?1)
+               AND (stop IS NULL OR stop <= start OR stop <= ?2 OR start >= ?3)",
+            params![source, window.from.as_second(), window.to.as_second()],
+        )?;
+        let count = |what: &str| tx.query_row(what, [source], |row| row.get::<_, i64>(0)).map(|n| n as usize);
+        let kept = Kept {
+            stations: count("SELECT count(*) FROM station WHERE source = ?1")?,
+            programmes: count(
+                "SELECT count(*) FROM programme WHERE station IN (SELECT id FROM station WHERE source = ?1)",
+            )?,
+            skipped,
+        };
+        if kept.programmes == 0 {
+            return Err(Error::NoProgrammes);
+        }
+        tx.commit()?;
+        Ok(kept)
+    }
+
+    /// The stations of a guide, without programmes: enough to pair channels with them.
+    pub fn stations(&self, source: i64) -> Result<Guide> {
+        let mut all = self.0.prepare_cached("SELECT name, names, icon FROM station WHERE source = ?1")?;
+        let stations = all.query_map([source], |row| {
+            Ok((row.get(0)?, Station { names: list(row, 1)?, icon: row.get(2)?, programmes: Vec::new() }))
+        })?;
+        Ok(Guide { stations: stations.collect::<rusqlite::Result<_>>()?, skipped: 0 })
+    }
+
+    /// What a station shows during `window`, in order.
+    pub fn programmes(&self, source: i64, station: &str, window: Window) -> Result<Vec<Programme>> {
+        let mut some = self.0.prepare_cached(
+            "SELECT start, stop, title, subtitle, about, categories, icon FROM programme
+             WHERE station = (SELECT id FROM station WHERE source = ?1 AND name = ?2) AND start < ?4 AND stop > ?3
+             ORDER BY start",
+        )?;
+        let rows =
+            some.query_map(params![source, station, window.from.as_second(), window.to.as_second()], programme)?;
+        rows.collect::<rusqlite::Result<Vec<_>>>().map_err(Error::from)
+    }
+}
+
+const SOURCES: &str = "SELECT id, kind, name, place, file, user, password, etag, modified, refreshed
+                       FROM source ORDER BY id";
+
+fn source(row: &Row) -> rusqlite::Result<Source> {
+    let secret = |i| row.get::<_, Option<String>>(i).map(|s| Address::new(s.unwrap_or_default()));
+    let place = || -> rusqlite::Result<Place> {
+        let place: String = row.get(3)?;
+        Ok(if row.get(4)? { Place::File(PathBuf::from(place)) } else { Place::Web(Address::new(place)) })
+    };
+    let from = match row.get::<_, u8>(1)? {
+        0 => Origin::Playlist(place()?),
+        1 => Origin::Xtream(Login { server: secret(3)?, user: secret(5)?, password: secret(6)? }),
+        _ => Origin::Guide(place()?),
+    };
+    Ok(Source {
+        id: row.get(0)?,
+        name: row.get(2)?,
+        origin: from,
+        version: Version { etag: row.get(7)?, modified: row.get(8)? },
+        refreshed: row.get::<_, Option<i64>>(9)?.and_then(|s| Timestamp::from_second(s).ok()),
+    })
+}
+
+fn programme(row: &Row) -> rusqlite::Result<Programme> {
+    let time = |i| {
+        Timestamp::from_second(row.get(i)?)
+            .map_err(|e| rusqlite::Error::FromSqlConversionFailure(i, rusqlite::types::Type::Integer, e.into()))
+    };
+    Ok(Programme {
+        start: time(0)?,
+        stop: time(1)?,
+        title: row.get(2)?,
+        subtitle: row.get(3)?,
+        about: row.get(4)?,
+        categories: list(row, 5)?,
+        icon: row.get(6)?,
+    })
+}
+
+fn stamp(tx: &Transaction, source: i64, version: &Version) -> Result<()> {
+    let known = tx
+        .query_row(
+            "UPDATE source SET etag = ?2, modified = ?3, refreshed = ?4 WHERE id = ?1 RETURNING id",
+            params![source, version.etag, version.modified, Timestamp::now().as_second()],
+            |_| Ok(()),
+        )
+        .optional()?;
+    known.ok_or(Error::Gone)
+}
+
+fn json(value: &impl serde::Serialize) -> Result<String> {
+    serde_json::to_string(value).map_err(|_| Error::Unexpected)
+}
+
+fn list<T: serde::de::DeserializeOwned>(row: &Row, i: usize) -> rusqlite::Result<Vec<T>> {
+    let Some(text) = row.get::<_, Option<String>>(i)? else { return Ok(Vec::new()) };
+    serde_json::from_str(&text)
+        .map_err(|e| rusqlite::Error::FromSqlConversionFailure(i, rusqlite::types::Type::Text, e.into()))
+}

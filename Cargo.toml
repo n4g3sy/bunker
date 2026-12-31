@@ -14,7 +14,6 @@ artwork = { path = "crates/artwork" }
 library = { path = "crates/library" }
 pc = { path = "crates/pc" }
 silo = { path = "crates/silo" }
-sport = { path = "crates/sport" }
 player = { path = "crates/player" }
 stage = { path = "crates/stage" }
 tv = { path = "crates/tv" }
@@ -26,6 +25,7 @@ gpui_platform = { version = "=0.3.0", default-features = false, features = ["way
 anyhow = "1"
 ashpd = { version = "0.14.3", default-features = false, features = ["inhibit", "network_monitor", "async-io"] }
 env_logger = "0.11"
+flate2 = "1"
 flume = "0.12"
 gilrs = "0.11"
 async-io = "2"

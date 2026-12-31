@@ -10,26 +10,27 @@ A native Linux app, mostly Rust, that plays films and series from a [Silo](https
 
 | Part | State |
 |:--|:--|
-| `crates/tv` | Reads M3U playlists and XMLTV guides, and pairs channels with guides. Tested on invented samples only, never on a real playlist |
-| `crates/sport` | Given a match and the channels, says which show it, how sure it is and why. Same limit |
+| The app of [Rushes](https://github.com/Xeriioo/rushes) | Imported with its history at `929e0d0` and renamed. Its icon stays until Bunker's is chosen. Its tests that need a graphics card or a Silo server have not been run |
+| `crates/tv` | Reads M3U playlists and XMLTV guides, and pairs channels with guides. Tells stations from headings and from event channels without an event |
+| `crates/feeds` | Playlists from a link or a file, Xtream logins, guides from a link or a file. Keeps the last good copy in SQLite. One real playlist (20,013 channels) and guide (656,843 programmes) load in 3.5 s with 29 MB of memory at most, and 98 % of the channels find their guide. Links and Xtream were tried against an invented server only |
+| `crates/sport` | Given a match and the channels, says which show it, how sure it is and why. What to fix is in `docs/match-data.md` |
 | `docs/design` | First design: seven screens, a brand board and three logo options. **Not approved. The owner wants the UI redone** |
 | `brand/src/build.py` | Draft that draws logo option A, a README header and buttons. The logo is not chosen and its pictures were never reviewed |
-| [Rushes](https://github.com/Xeriioo/rushes) as the base | Commit `929e0d0` builds in debug on Ubuntu with mpv 0.37 headers. It was not run: no graphics card there |
 
-Not started: the README, the final logo files, the app window, anything that opens a connection.
+Not started: the README, the final logo files, Bunker's own interface.
 
 Check the code with `cargo fmt --all --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test`.
 
 ## Proposed structure
 
-Import Rushes (MIT, keep its licence and credits) with its history, so its fixes can still be merged. Keep its lower crates close to upstream and put Bunker's interface in crates of its own.
+Rushes (MIT, keep its licence and credits) is imported with its history, so its fixes can still be merged: `git fetch https://github.com/Xeriioo/rushes main && git merge FETCH_HEAD`. Merge pull requests that carry its commits with a merge commit, never a squash. Keep its lower crates close to upstream and put Bunker's interface in crates of its own.
 
 | Crate | From | Job |
 |:--|:--|:--|
 | `silo`, `library`, `artwork`, `pc` | Rushes | Server client, local copy of the catalogue, pictures, local files |
 | `player`, `stage` | Rushes | mpv, and its frames inside the window without leaving the graphics card |
 | `tv`, `sport` | Here | Playlists, guides, matching. No network, no window |
-| `feeds` | New | Downloads playlists, guides and fixtures. Caches them in SQLite |
+| `feeds` | Here | Downloads playlists and guides and keeps them in SQLite. Fixtures will come here too |
 | `ui`, `app` | New look on Rushes' parts | GPUI interface |
 
 Live channels come from two places behind one interface: the user's own M3U and XMLTV, played directly, and Silo's own TV API (`docs/tv-api.md` in its repository), if the server has it switched on.
@@ -45,6 +46,11 @@ Live channels come from two places behind one interface: the user's own M3U and 
 7. Arch package and README.
 
 ## Found on the way
+
+- **mpv 0.38 or later** is needed to play anything: the player asks for what older ones refuse. Ubuntu 24.04 has 0.37, where the playback tests fail.
+- **Try your own files** with `cargo run --release -p feeds --example import -- list.m3u guide.xml.gz 2026-12-21T09:00:00Z`. It prints numbers only, and the last argument is the time to pretend it is.
+- **The database of `feeds` holds logins**, because addresses of streams do. Only its owner can read the file. Playlists can also carry the login in a line of their own.
+- **Accounts limit how many streams play at once.** `xtream::Account::streams` says how many, when the provider does.
 
 - **Trailers.** Silo gives a site and a key (`videos[].site`, `site_key`), usually YouTube. Rushes opens them in a browser. To play them inside the app, resolve the address with `yt-dlp` in a separate process. Keep it switched off inside mpv, as Rushes does.
 - **Rushes refuses** stream addresses other than `http`, `https` and files. Playlists with `rtp`, `udp` or `rtsp` need that list widened on purpose.

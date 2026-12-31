@@ -1,14 +1,35 @@
 //! Names of channels and programmes, cut into words that can be compared.
 
 /// What providers add to a name that says nothing about which channel it is.
-const NOISE: &[&str] =
-    &["hd", "fhd", "uhd", "sd", "4k", "8k", "hevc", "h264", "h265", "hdr", "raw", "50fps", "60fps", "backup", "vip"];
+const NOISE: &[&str] = &[
+    "hd", "fhd", "uhd", "sd", "4k", "8k", "hevc", "h264", "h265", "hdr", "raw", "25fps", "30fps", "50fps", "60fps",
+    "720p", "1080p", "2160p", "3840p", "backup", "bk", "vip",
+];
+
+/// Providers write their tags in raised letters: `Sky Arts ᴿᴬᵂ`. Each row is read as the one below it.
+const RAISED: [&str; 2] = [
+    "ᴬᴮᴰᴱᴳᴴᴵᴶᴷᴸᴹᴺᴼᴾᴿᵀᵁⱽᵂᵃᵇᶜᵈᵉᶠᵍʰⁱᶦʲᵏˡᵐⁿᵒᵖʳˢᵗᵘᵛʷˣʸᶻ⁰¹²³⁴⁵⁶⁷⁸⁹",
+    "abdeghijklmnoprtuvwabcdefghiijklmnoprstuvwxyz0123456789",
+];
+
+fn lowered(c: char) -> Option<char> {
+    let at = RAISED[0].chars().position(|r| r == c)?;
+    RAISED[1].chars().nth(at)
+}
 
 /// Lowercase words, without punctuation or accents of the common Latin letters.
 pub fn words(text: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut word = String::new();
+    let mut raised = false;
     for c in text.chars().flat_map(char::to_lowercase) {
+        let low = if c.is_ascii() { None } else { lowered(c) };
+        // "Skyᴴᴰ" is two words.
+        if low.is_some() != raised && !word.is_empty() && (low.is_some() || c.is_alphanumeric()) {
+            out.push(std::mem::take(&mut word));
+        }
+        raised = low.is_some();
+        let c = low.unwrap_or(c);
         match plain(c) {
             Some(s) => word.push_str(s),
             None if c.is_alphanumeric() || c == '+' => word.push(c),
@@ -44,8 +65,11 @@ fn plain(c: char) -> Option<&'static str> {
 /// The name of a channel without its country prefix, its quality or its "backup" mark.
 /// Empty when nothing else was in the name.
 pub fn channel_key(name: &str) -> String {
-    let name = strip_country(name);
-    words(name).into_iter().filter(|w| !NOISE.contains(&w.as_str())).collect::<Vec<_>>().join(" ")
+    words(strip_letter(strip_country(name)))
+        .into_iter()
+        .filter(|w| !NOISE.contains(&w.as_str()))
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// `AU: Nine`, `UK | Sky` and `[US] ESPN` lose their prefix. `Sky: Arts` keeps it.
@@ -60,6 +84,21 @@ fn strip_country(name: &str) -> &str {
     }
     match name.split_once([':', '|']) {
         Some((code, rest)) if is_code(code.trim()) && !rest.trim().is_empty() => rest.trim(),
+        _ => name,
+    }
+}
+
+/// Providers tell the copies of a channel apart with a letter: `Sky Arts (B)`.
+fn strip_letter(name: &str) -> &str {
+    let cut = name.rfind('(').filter(|&at| at > 0);
+    match cut.map(|at| (&name[..at], name[at + 1..].split_once(')'))) {
+        Some((before, Some((letter, after))))
+            if letter.len() == 1
+                && letter.chars().all(|c| c.is_ascii_uppercase())
+                && words(after).iter().all(|w| NOISE.contains(&w.as_str())) =>
+        {
+            before
+        }
         _ => name,
     }
 }
@@ -83,6 +122,10 @@ mod tests {
             ("Sky: Arts", "sky arts"),
             ("Télé Québec", "tele quebec"),
             ("Channel 7+1", "channel 7+1"),
+            ("Sky Arts ᴿᴬᵂ ⁶⁰ᶠᵖˢ", "sky arts"),
+            ("Sky Artsᴴᴰ", "sky arts"),
+            ("UK: Sky Arts (B) ⱽᴵᴾ", "sky arts"),
+            ("Local (North)", "local north"),
         ] {
             assert_eq!(channel_key(name), key, "{name}");
         }

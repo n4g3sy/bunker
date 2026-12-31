@@ -1755,6 +1755,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "feeds"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "jiff 0.2.46",
+ "log",
+ "reqwest",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.27",
+ "tokio",
+ "tv",
+ "url",
+]
+
+[[package]]
 name = "filedescriptor"
 version = "0.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"

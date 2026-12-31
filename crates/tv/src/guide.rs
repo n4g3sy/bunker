@@ -14,6 +14,10 @@ use quick_xml::events::{BytesStart, Event};
 pub enum GuideError {
     #[error("the guide is not valid XML, near byte {at}")]
     Xml { at: u64 },
+    #[error("this is not a programme guide")]
+    NotAGuide,
+    #[error("the guide stops before its end")]
+    CutShort,
 }
 
 #[derive(Debug, Default)]
@@ -49,44 +53,74 @@ pub struct Window {
     pub to: Timestamp,
 }
 
-#[derive(Default)]
-struct Draft {
-    station: String,
-    start: Option<Timestamp>,
-    stop: Option<Timestamp>,
-    title: String,
-    subtitle: Option<String>,
-    about: Option<String>,
-    categories: Vec<String>,
-    icon: Option<String>,
+/// A programme as the guide writes it: the end may be missing or wrong.
+#[derive(Debug, Default, PartialEq)]
+pub struct Listed {
+    pub station: String,
+    pub start: Timestamp,
+    pub stop: Option<Timestamp>,
+    pub title: String,
+    pub subtitle: Option<String>,
+    pub about: Option<String>,
+    pub categories: Vec<String>,
+    pub icon: Option<String>,
 }
 
-/// Reads a guide that is already decompressed.
-pub fn read(input: impl BufRead, window: Window) -> Result<Guide, GuideError> {
+/// What a guide is made of, in the order of the file.
+#[derive(Debug, PartialEq)]
+pub enum Entry {
+    Station(String, Station),
+    Programme(Listed),
+}
+
+/// Reads a guide that is already decompressed, and hands over each entry as it comes: a big guide
+/// never has to fit in memory. Answers how many programmes had no readable time or station.
+pub fn read_each<E: From<GuideError>>(
+    input: impl BufRead,
+    mut each: impl FnMut(Entry) -> Result<(), E>,
+) -> Result<usize, E> {
     let mut xml = Reader::from_reader(input);
-    let mut guide = Guide::default();
-    let mut open: BTreeMap<String, Vec<(Draft, Timestamp)>> = BTreeMap::new();
+    let mut skipped = 0;
     let mut buf = Vec::new();
     let mut text = String::new();
-    let mut station: Option<String> = None;
-    let mut draft: Option<Draft> = None;
+    let mut station: Option<(String, Station)> = None;
+    // The programme, and whether its start could be read.
+    let mut draft: Option<(Listed, bool)> = None;
+    let (mut opened, mut closed) = (false, false);
     loop {
         buf.clear();
         let event = xml.read_event_into(&mut buf).map_err(|_| GuideError::Xml { at: xml.error_position() })?;
         match event {
-            Event::Eof => break,
+            Event::Eof if !opened => return Err(GuideError::NotAGuide.into()),
+            Event::Eof if !closed => return Err(GuideError::CutShort.into()),
+            Event::Eof => return Ok(skipped),
             Event::Start(e) => {
+                if !opened && e.name().as_ref() != b"tv" {
+                    return Err(GuideError::NotAGuide.into());
+                }
+                opened = true;
                 text.clear();
                 match e.name().as_ref() {
-                    b"channel" => station = attr(&e, "id"),
-                    b"programme" => draft = Some(begin(&e)),
-                    b"icon" => icon(&e, &mut guide, station.as_deref(), draft.as_mut()),
+                    b"channel" => station = attr(&e, "id").map(|id| (id, Station::default())),
+                    b"programme" => {
+                        let start = attr(&e, "start").as_deref().and_then(time);
+                        let listed = Listed {
+                            station: attr(&e, "channel").unwrap_or_default(),
+                            start: start.unwrap_or_default(),
+                            stop: attr(&e, "stop").as_deref().and_then(time),
+                            ..Listed::default()
+                        };
+                        draft = Some((listed, start.is_some()));
+                    }
+                    b"icon" => icon(&e, station.as_mut(), draft.as_mut()),
                     _ => {}
                 }
             }
-            Event::Empty(e) if e.name().as_ref() == b"icon" => {
-                icon(&e, &mut guide, station.as_deref(), draft.as_mut());
-            }
+            Event::Empty(e) => match e.name().as_ref() {
+                b"tv" => (opened, closed) = (true, true),
+                b"icon" => icon(&e, station.as_mut(), draft.as_mut()),
+                _ => {}
+            },
             Event::Text(t) => text.push_str(&String::from_utf8_lossy(&t)),
             Event::CData(t) => text.push_str(&String::from_utf8_lossy(&t)),
             Event::GeneralRef(r) => {
@@ -99,21 +133,25 @@ pub fn read(input: impl BufRead, window: Window) -> Result<Guide, GuideError> {
             Event::End(e) => {
                 let value = text.split_whitespace().collect::<Vec<_>>().join(" ");
                 match e.name().as_ref() {
-                    b"channel" => station = None,
+                    b"tv" => closed = true,
+                    b"channel" => {
+                        if let Some((id, station)) = station.take() {
+                            each(Entry::Station(id, station))?;
+                        }
+                    }
                     b"display-name" => {
-                        if let Some(id) = station.as_ref().filter(|_| !value.is_empty()) {
-                            guide.stations.entry(id.clone()).or_default().names.push(value);
+                        if let Some((_, s)) =
+                            station.as_mut().filter(|(_, s)| !value.is_empty() && !s.names.contains(&value))
+                        {
+                            s.names.push(value);
                         }
                     }
                     b"programme" => match draft.take() {
-                        Some(d) if !d.station.is_empty() => match d.start {
-                            Some(start) => open.entry(d.station.clone()).or_default().push((d, start)),
-                            None => guide.skipped += 1,
-                        },
-                        _ => guide.skipped += 1,
+                        Some((d, true)) if !d.station.is_empty() => each(Entry::Programme(d))?,
+                        _ => skipped += 1,
                     },
                     name => {
-                        if let Some(d) = draft.as_mut().filter(|_| !value.is_empty()) {
+                        if let Some((d, _)) = draft.as_mut().filter(|_| !value.is_empty()) {
                             match name {
                                 // The first language is the one the guide puts first.
                                 b"title" if d.title.is_empty() => d.title = value,
@@ -130,30 +168,45 @@ pub fn read(input: impl BufRead, window: Window) -> Result<Guide, GuideError> {
             _ => {}
         }
     }
-    for (id, drafts) in open {
-        let programmes = settle(drafts, window);
-        guide.stations.entry(id).or_default().programmes = programmes;
+}
+
+/// Reads a whole guide into memory. For a big one, see [`read_each`].
+pub fn read(input: impl BufRead, window: Window) -> Result<Guide, GuideError> {
+    let mut guide = Guide::default();
+    let mut open: BTreeMap<String, Vec<Listed>> = BTreeMap::new();
+    guide.skipped = read_each(input, |entry| {
+        match entry {
+            Entry::Station(id, new) => guide.stations.entry(id).or_default().join(new),
+            Entry::Programme(p) => open.entry(p.station.clone()).or_default().push(p),
+        }
+        Ok::<_, GuideError>(())
+    })?;
+    for (id, listed) in open {
+        guide.stations.entry(id).or_default().programmes = settle(listed, window);
     }
     Ok(guide)
 }
 
-fn begin(e: &BytesStart<'_>) -> Draft {
-    Draft {
-        station: attr(e, "channel").unwrap_or_default(),
-        start: attr(e, "start").as_deref().and_then(time),
-        stop: attr(e, "stop").as_deref().and_then(time),
-        ..Draft::default()
+impl Station {
+    /// Some guides describe a station twice.
+    fn join(&mut self, other: Station) {
+        for name in other.names {
+            if !self.names.contains(&name) {
+                self.names.push(name);
+            }
+        }
+        self.icon = self.icon.take().or(other.icon);
     }
 }
 
-fn icon(e: &BytesStart<'_>, guide: &mut Guide, station: Option<&str>, draft: Option<&mut Draft>) {
+fn icon(e: &BytesStart<'_>, station: Option<&mut (String, Station)>, draft: Option<&mut (Listed, bool)>) {
     let Some(src) = attr(e, "src").filter(|s| !s.is_empty()) else {
         return;
     };
-    if let Some(d) = draft {
+    if let Some((d, _)) = draft {
         d.icon.get_or_insert(src);
-    } else if let Some(id) = station {
-        guide.stations.entry(id.to_owned()).or_default().icon.get_or_insert(src);
+    } else if let Some((_, s)) = station {
+        s.icon.get_or_insert(src);
     }
 }
 
@@ -165,20 +218,20 @@ fn attr(e: &BytesStart<'_>, name: &str) -> Option<String> {
 
 /// Puts programmes in order. One without an end stops when the next starts, and one that runs
 /// over the next is cut there: the guide on screen has one line per channel.
-fn settle(mut drafts: Vec<(Draft, Timestamp)>, window: Window) -> Vec<Programme> {
-    drafts.sort_by_key(|(_, start)| *start);
-    drafts.dedup_by_key(|(_, start)| *start);
-    let starts: Vec<_> = drafts.iter().map(|(_, start)| *start).skip(1).map(Some).chain([None]).collect();
+fn settle(mut listed: Vec<Listed>, window: Window) -> Vec<Programme> {
+    listed.sort_by_key(|p| p.start);
+    listed.dedup_by_key(|p| p.start);
+    let starts: Vec<_> = listed.iter().map(|p| p.start).skip(1).map(Some).chain([None]).collect();
     let mut out = Vec::new();
-    for ((d, start), next) in drafts.into_iter().zip(starts) {
-        let Some(stop) = d.stop.into_iter().chain(next).min() else {
+    for (p, next) in listed.into_iter().zip(starts) {
+        let Some(stop) = p.stop.into_iter().chain(next).min() else {
             continue;
         };
-        if stop <= start || stop <= window.from || start >= window.to {
+        if stop <= p.start || stop <= window.from || p.start >= window.to {
             continue;
         }
-        let (subtitle, about, categories, icon) = (d.subtitle, d.about, d.categories, d.icon);
-        out.push(Programme { start, stop, title: d.title, subtitle, about, categories, icon });
+        let Listed { start, title, subtitle, about, categories, icon, .. } = p;
+        out.push(Programme { start, stop, title, subtitle, about, categories, icon });
     }
     out
 }
