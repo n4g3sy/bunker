@@ -120,7 +120,7 @@ impl<'a> Evening<'a> {
     #[track_caller]
     fn page(&mut self) {
         self.page_of(FILM);
-        self.until("its trailer is known", |s| s.page.ready && s.page.sheet.trailer.is_some());
+        self.until("its trailer is known", |s| s.page.sheet.trailer.is_some());
     }
 
     fn page_of(&mut self, id: &str) -> usize {
