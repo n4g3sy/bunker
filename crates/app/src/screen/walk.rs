@@ -56,6 +56,10 @@ impl Spots {
         self.at
     }
 
+    pub fn put(&mut self, at: Option<Id>) {
+        self.at = at;
+    }
+
     /// Where a thing was in the last frame.
     pub fn place(&self, id: Id) -> Option<Bounds<Pixels>> {
         self.seen.borrow().iter().find(|s| s.id == id).map(|s| s.bounds)
@@ -114,7 +118,7 @@ impl Screen {
         act: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
     ) -> gpui::AnyElement {
         let (seen, on, color) = (self.spots.seen.clone(), self.spots.is_at(id), theme(cx).fg);
-        let color = if self.fronted() { night::ring() } else { color };
+        let color = if self.fronted() || self.titled() { night::ring() } else { color };
         let act: Act = Rc::new(act);
         canvas(
             move |bounds, _, _| seen.borrow_mut().push(Spot { id, bounds, line, act }),
@@ -215,19 +219,19 @@ impl Screen {
             (_, None) => all.first(),
             (_, Some(spot)) => nearest(spot.bounds, places(), key).map(|k| &all[k]),
         };
-        let (page, at) = (self.front.home.bounds(), self.front.home.offset());
-        let max = self.front.home.max_offset().y;
+        let (page, at) = (self.scroller().bounds(), self.scroller().offset());
+        let max = self.scroller().max_offset().y;
         let Some(spot) = to else {
             // Nothing above the first line but the top of the page.
             if key == "up" {
-                self.front.home.set_offset(gpui::point(px(0.), px(0.)));
+                self.scroller().set_offset(gpui::point(px(0.), px(0.)));
             }
             return;
         };
         let over = (spot.bounds.top() - page.top() - px(HEADING)).min(px(0.));
         let under = (spot.bounds.bottom() - page.bottom() + px(BELOW)).max(px(0.));
         let shift = if over < px(0.) { over } else { under };
-        self.front.home.set_offset(gpui::point(px(0.), (at.y - shift).clamp(-max, px(0.))));
+        self.scroller().set_offset(gpui::point(px(0.), (at.y - shift).clamp(-max, px(0.))));
         let id = spot.id;
         self.stand_on(Some(id));
     }

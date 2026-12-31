@@ -1,7 +1,7 @@
 //! What is open, focused and typed. The only thing that decides what is on screen: `layout()` reads it, nothing else.
 
 use library::model::{Only, Sort};
-use library::{Kind, Library};
+use library::{Library, Section};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum View {
@@ -21,6 +21,7 @@ pub enum Page {
     Home,
     Films,
     Series,
+    Anime,
     Collections,
     Requests,
     ThisPc,
@@ -34,7 +35,17 @@ pub enum Page {
 
 impl Page {
     pub fn is_wall(self) -> bool {
-        matches!(self, Self::Films | Self::Series)
+        self.section().is_some()
+    }
+
+    /// The section of the library it shows.
+    pub fn section(self) -> Option<Section> {
+        match self {
+            Self::Films => Some(Section::Films),
+            Self::Series => Some(Section::Series),
+            Self::Anime => Some(Section::Anime),
+            _ => None,
+        }
     }
 
     /// Its pictures are arranged by day.
@@ -47,7 +58,7 @@ impl Page {
         match self {
             Self::Home | Self::Person | Self::Calendar | Self::History => 1,
             Self::Films => 2,
-            Self::Series => 3,
+            Self::Series | Self::Anime => 3,
             Self::Collections => 4,
             Self::Requests => 5,
             Self::ThisPc => 6,
@@ -297,9 +308,9 @@ impl State {
     /// Recomputes the posters of the open page.
     pub fn refresh(&mut self, library: &Library) {
         let list = match self.page {
-            _ if self.page.is_wall() => {
-                let kind = if self.page == Page::Films { Kind::Film } else { Kind::Series };
-                library.wall(kind, "", self.only.as_ref().unwrap_or(&Only::default()), self.sort)
+            Page::Films | Page::Series | Page::Anime => {
+                let section = self.page.section().unwrap_or_default();
+                library.wall(section, "", self.only.as_ref().unwrap_or(&Only::default()), self.sort)
             }
             Page::Person => self.starring.clone(),
             Page::Collections => self.shelf.clone(),

@@ -24,6 +24,9 @@ pub struct Sheet {
     pub tagline: String,
     /// The address of its trailer, on another site.
     pub trailer: Option<String>,
+    /// Its identifiers on the sites that know it. Empty when the server has none.
+    pub tmdb: String,
+    pub imdb: String,
     pub credits: Vec<(Job, String)>,
     /// Titles of the library that resemble it, by their identifiers on the server.
     pub similar: Vec<String>,
@@ -46,6 +49,8 @@ pub struct Member {
     pub name: String,
     pub role: String,
     pub photo: Option<Art>,
+    /// Its identifier on TMDB. Empty when the server has none.
+    pub tmdb: String,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -158,7 +163,13 @@ impl Db {
                  WHERE c.source = ?1 AND c.title = ?2 ORDER BY c.place LIMIT 40",
             )?;
             let members = cast.query_map([SILO, id], |row| {
-                Ok(Member { id: row.get(0)?, name: row.get(1)?, role: row.get(2)?, photo: art(row, 3)? })
+                Ok(Member {
+                    id: row.get(0)?,
+                    name: row.get(1)?,
+                    role: row.get(2)?,
+                    photo: art(row, 3)?,
+                    tmdb: String::new(),
+                })
             })?;
             sheet.cast = members.collect::<rusqlite::Result<_>>()?;
             let mut episodes = sql.prepare_cached(EPISODES)?;
@@ -304,6 +315,12 @@ fn about(sheet: &mut Sheet, detail: ItemDetail) {
             sheet.credits.push((job, who.join(", ")));
         }
     }
+    for member in &mut sheet.cast {
+        let known = detail.cast.iter().find(|c| c.person_id.as_ref() == Some(&member.id));
+        member.tmdb = known.and_then(|c| c.tmdb_id.clone()).unwrap_or_default();
+    }
+    sheet.tmdb = detail.card.tmdb_id.clone().unwrap_or_default();
+    sheet.imdb = detail.card.imdb_id.clone().unwrap_or_default();
     sheet.trailer = trailer(&detail.videos);
     sheet.ratings = detail.ratings.into_iter().map(|r| (r.name, r.display)).collect();
     sheet.tagline = detail.tagline.unwrap_or_default();
@@ -319,11 +336,13 @@ fn about(sheet: &mut Sheet, detail: ItemDetail) {
 fn trailer(videos: &[ItemVideoInfo]) -> Option<String> {
     let known = |v: &&ItemVideoInfo| {
         let plain = v.site_key.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'));
-        plain && !v.site_key.is_empty() && matches!(v.site.as_str(), "YouTube" | "Vimeo") && v.kind == "Trailer"
+        // Servers do not agree on the capitals.
+        let site = ["youtube", "vimeo"].iter().any(|s| v.site.eq_ignore_ascii_case(s));
+        plain && !v.site_key.is_empty() && site && v.kind.eq_ignore_ascii_case("trailer")
     };
     let best = videos.iter().filter(known).min_by_key(|v| !v.is_official)?;
-    Some(match best.site.as_str() {
-        "Vimeo" => format!("https://vimeo.com/{}", best.site_key),
+    Some(match best.site.to_ascii_lowercase().as_str() {
+        "vimeo" => format!("https://vimeo.com/{}", best.site_key),
         _ => format!("https://www.youtube.com/watch?v={}", best.site_key),
     })
 }

@@ -595,11 +595,17 @@ impl Live {
 
     fn main_menu(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let live = cx.entity().downgrade();
-        menu::menu(To::Live, false, None, move |to, _, cx| {
-            if let To::Page(page) = to {
-                _ = live.update(cx, |_, cx| cx.emit(Told::Go(page)));
-            }
-        })
+        menu::menu(
+            To::Live,
+            false,
+            None,
+            move |to, _, cx| {
+                if let To::Page(page) = to {
+                    _ = live.update(cx, |_, cx| cx.emit(Told::Go(page)));
+                }
+            },
+            cx,
+        )
     }
 
     fn groups_column(&self, cx: &mut Context<Self>) -> impl IntoElement {

@@ -5,39 +5,45 @@ use std::time::Instant;
 
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, SharedString, Task, Window, div, px};
+use library::{Folder, Goes, Kind};
 use player::{AudioDevice, Player, PlayerConfig};
 use serde_json::Value;
 use silo::settings::{AUDIO_LANGUAGE, SUBTITLE_MODE};
 use silo::types::EffectiveSettingValue;
-use ui::anim::{Entrance, use_spring};
-use ui::spring::Tune;
 use ui::theme::{MONO, Type, theme};
-use ui::{Button, Look, Segments, Theme, Toggle};
+use ui::{Button, Look, Segments, Theme, Toggle, night};
 
 use super::Screen;
+use super::front::EDGE;
 use super::hello::{Step, host};
 use super::knobs::On;
 use crate::data::{capital, language};
-use crate::i18n::tr;
+use crate::i18n::{count, tr};
 use crate::knob::{Knob, PICTURE, STYLE};
-use crate::layout::{LEFT, SETTINGS_LEFT, SETTINGS_ROW, SETTINGS_TAB, SETTINGS_W};
-use crate::settings::{NEXT, Settings, Show, Sight};
+use crate::live::look::press;
+use crate::menu::To;
+use crate::settings::{NEXT, Settings, Show};
 
 const SECTIONS: [(&str, &str); 7] = [
     ("Lecture", "Playback"),
     ("Image", "Picture"),
     ("Son", "Sound"),
     ("Sous-titres", "Subtitles"),
-    ("Compte", "Account"),
+    ("Sources", "Sources"),
     ("Apparence", "Appearance"),
     ("Raccourcis", "Shortcuts"),
 ];
+/// The order they are shown in.
+const ORDER: [usize; 7] = [SOURCES, 0, 1, 2, 3, 5, 6];
 pub(super) const SOUND: usize = 2;
 pub(crate) const SUBTITLES: usize = 3;
+pub(super) const SOURCES: usize = 4;
 /// Between the output of the sound and its language.
 const HEARING: [Knob; 4] = [Knob::Raw, Knob::Night, Knob::Voices, Knob::AudioDelay];
 /// Longest choice shown on one line.
 const CHOICE_W: f32 = 520.;
+/// Widest the cards are.
+const WIDTH: f32 = 900.;
 
 /// What the settings page needs besides the settings themselves.
 pub(super) struct Page {
@@ -49,7 +55,7 @@ pub(super) struct Page {
     pub habits: HashMap<&'static str, Value>,
     /// When the last of them ended.
     sent: Option<Instant>,
-    pub entered: Entrance,
+    pub scroll: gpui::ScrollHandle,
 }
 
 impl Default for Page {
@@ -59,7 +65,7 @@ impl Default for Page {
             outputs: Vec::new(),
             habits: HashMap::new(),
             sent: None,
-            entered: Entrance::now(),
+            scroll: gpui::ScrollHandle::new(),
         }
     }
 }
@@ -78,6 +84,31 @@ pub(super) struct Line {
 }
 
 type Change = fn(&mut Settings, usize);
+
+fn title(name: &'static str) -> gpui::Div {
+    div().heading(18., "Geist T18").text_color(night::ink()).child(name)
+}
+
+fn card(lines: Vec<Line>) -> gpui::Div {
+    let lines = lines.into_iter().enumerate().map(|(i, line)| {
+        div()
+            .min_h(px(62.))
+            .py(px(10.))
+            .flex()
+            .items_center()
+            .gap(px(20.))
+            .when(i > 0, |d| d.border_t_1().border_color(night::line()))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(div().medium(15.).text_color(night::ink()).truncate().child(line.name))
+                    .children(line.note.map(|n| div().body(13.5).text_color(night::muted()).truncate().child(n))),
+            )
+            .children(line.control)
+    });
+    div().px(px(18.)).py(px(4.)).rounded(px(16.)).bg(night::card()).children(lines.collect::<Vec<_>>())
+}
 
 /// Takes a habit as the server writes it. What is not known here changes nothing.
 fn apply_habit(settings: &mut Settings, key: &str, value: &Value) {
@@ -102,7 +133,7 @@ fn habit(settings: &Settings, key: &str) -> Value {
 impl Screen {
     /// Makes the window look as the settings say.
     pub(super) fn dress(&self, window: &mut Window, cx: &mut Context<Self>) {
-        cx.set_global(if self.settings.light { Theme::light() } else { Theme::dark() });
+        cx.set_global(Theme::dark());
         cx.set_reduce_motion(self.settings.reduced);
         window.set_zoom(self.settings.zoom(), cx);
     }
@@ -131,8 +162,7 @@ impl Screen {
 
     pub(super) fn open_section(&mut self, section: usize, cx: &mut Context<Self>) {
         self.state.section = section.min(SECTIONS.len() - 1);
-        self.state.sy = 0.;
-        self.settings_page.entered = Entrance::now();
+        self.settings_page.scroll.set_offset(gpui::point(px(0.), px(0.)));
         if self.state.section == SOUND {
             self.read_outputs(cx);
         }
@@ -226,90 +256,151 @@ impl Screen {
 
     // ---- drawing -------------------------------------------------------------------------
 
-    /// Height of the open section, in the page.
-    pub(super) fn settings_height(&self) -> f32 {
-        let lines = match self.state.section {
-            0 => 5,
-            1 => PICTURE.len(),
-            SUBTITLES => 1 + STYLE.iter().filter(|k| k.useful(&self.settings)).count(),
-            SOUND => HEARING.len() + 1 + if self.outputs_fit() { 1 } else { self.settings_page.outputs.len() + 2 },
-            4 => 2,
-            5 => 3,
-            _ => EVERYWHERE.len() + self.film_keys().len(),
-        };
-        let nav = 30. + SETTINGS_TAB * SECTIONS.len() as f32;
-        nav.max(24. + SETTINGS_ROW * lines as f32) + 24.
+    pub(super) fn next_section(&mut self, forward: bool, cx: &mut Context<Self>) {
+        let at = ORDER.iter().position(|s| *s == self.state.section).unwrap_or(0);
+        let to = if forward { at + 1 } else { at.saturating_sub(1) };
+        self.open_section(ORDER[to.min(ORDER.len() - 1)], cx);
     }
 
-    pub(super) fn settings(&self, opacity: f32, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let t = theme(cx);
+    pub(super) fn scroll_settings(&self, down: bool) {
+        let handle = &self.settings_page.scroll;
+        let to = -f32::from(handle.offset().y) + if down { 160. } else { -160. };
+        handle.set_offset(gpui::point(px(0.), px(-to.clamp(0., handle.max_offset().y.into()))));
+    }
+
+    pub(super) fn settings(&self, room: f32, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let here = self.state.section;
-        let at = use_spring("settings-at", here as f32 * SETTINGS_TAB, Tune::NAV, window, cx);
-        // The sections stay while their lines scroll, unless the window is too low for all of them.
-        let (frame, scroll) = (self.motion.frame, self.motion.scroll());
-        let room = frame.h - frame.drawer_top(crate::state::Page::Settings);
-        let over = (54. + SETTINGS_TAB * SECTIONS.len() as f32 - room).max(0.);
-        let nav = div()
-            .absolute()
-            .left_0()
-            .top(px(30. + (scroll - over).max(0.)))
-            .w(px(200.))
-            .child(div().absolute().top(px(at)).w_full().h(px(SETTINGS_TAB)).rounded(px(11.)).bg(t.tile))
-            .children(SECTIONS.iter().enumerate().map(|(i, &(fr, en))| {
-                div()
-                    .id(("section", i))
-                    .debug_selector(|| format!("section-{i}"))
-                    .role(gpui::accesskit::Role::Tab)
-                    .aria_label(tr(fr, en).to_owned())
-                    .tab_index(0)
-                    .relative()
-                    .h(px(SETTINGS_TAB))
-                    .px(px(14.))
-                    .flex()
-                    .items_center()
-                    .rounded(px(11.))
-                    .medium(14.5)
-                    .text_color(if i == here { t.fg } else { t.muted })
-                    .cursor_pointer()
-                    .hover(|s| s.text_color(t.fg))
-                    .focus_visible(|s| s.border_1().border_color(t.muted))
-                    .child(tr(fr, en).to_owned())
-                    .on_click(cx.listener(move |this, _, _, cx| this.open_section(i, cx)))
-            }));
-        let lines = self.lines(cx);
-        let (last, reduced) = (lines.len().saturating_sub(1), cx.reduce_motion());
-        let width = (self.motion.frame.content() - SETTINGS_LEFT).min(SETTINGS_W);
-        let lines = lines.into_iter().enumerate().map(|(i, line)| {
-            let e = if reduced { 1. } else { self.settings_page.entered.at(i, 30, 440) };
-            div()
-                .absolute()
-                .top(px(SETTINGS_ROW * i as f32 + 12. * (1. - e)))
-                .w_full()
-                .h(px(SETTINGS_ROW))
-                .opacity(e)
+        let tabs = ORDER.map(|i| {
+            let ((fr, en), on) = (SECTIONS[i], i == here);
+            press(("section", i), tr(fr, en))
+                .debug_selector(move || format!("section-{i}"))
+                .h(px(38.))
+                .px(px(14.))
                 .flex()
                 .items_center()
-                .gap(px(20.))
-                .when(i < last, |d| d.border_b_1().border_color(t.line))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .child(div().body(15.).text_color(t.fg).truncate().child(line.name))
-                        .children(line.note.map(|note| div().body(13.5).text_color(t.muted).truncate().child(note))),
-                )
-                .children(line.control)
+                .rounded(px(11.))
+                .when(on, |d| d.bg(night::control()))
+                .when(!on, |d| d.hover(|s| s.bg(night::card())))
+                .medium(14.)
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(if on { night::ink() } else { night::muted() })
+                .child(tr(fr, en))
+                .on_click(cx.listener(move |this, _, _, cx| this.open_section(i, cx)))
         });
+        let width = room.min(WIDTH);
+        let mut page = div().w(px(width)).flex().flex_col().gap(px(10.));
+        if here == SOURCES {
+            page = page.child(title(tr("Serveur", "Media server"))).child(card(self.lines(cx)));
+            let folders = self.folder_lines(cx);
+            if !folders.is_empty() {
+                let note = tr(
+                    "Une section du menu n’apparaît que si une bibliothèque de Silo la remplit.",
+                    "A section shows in the menu only when a library on your Silo server fills it.",
+                );
+                page = page
+                    .child(title(tr("Bibliothèques", "Libraries")).pt(px(16.)))
+                    .child(card(folders))
+                    .child(div().px(px(4.)).body(13.5).text_color(night::muted()).child(note));
+            }
+            let open = Button::new("open-live", Look::Tile)
+                .small()
+                .label(tr("Ouvrir", "Open"))
+                .on_click(cx.listener(|this, _, window, cx| this.go_to(To::Live, window, cx)));
+            let lists = Line {
+                name: tr("Listes de chaînes et guides", "Playlists and TV guides").into(),
+                note: Some(tr("Se règlent dans la page Direct", "Managed on the Live TV page").into()),
+                control: Some(open.into_any_element()),
+            };
+            page = page.child(title(tr("Direct", "Live TV")).pt(px(16.))).child(card(vec![lists]));
+        } else {
+            if here == SUBTITLES {
+                page = page.child(self.subtitles_shown(width, window, cx));
+            }
+            page = page.child(card(self.lines(cx)));
+        }
         div()
-            .absolute()
-            .left(px(LEFT))
-            .top(px(-scroll))
-            .opacity(opacity)
-            .child(nav)
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
             .child(
-                div().absolute().left(px(SETTINGS_LEFT)).top(px(24.)).w(px(width)).children(lines.collect::<Vec<_>>()),
+                div()
+                    .flex_none()
+                    .px(px(EDGE))
+                    .pt(px(8.))
+                    .child(div().heading(28., "Geist T30").text_color(night::ink()).child(tr("Réglages", "Settings")))
+                    .child(div().mt(px(10.)).mb(px(18.)).ml(px(-14.)).flex().gap(px(2.)).children(tabs)),
+            )
+            .child(
+                div()
+                    .id("settings")
+                    .track_scroll(&self.settings_page.scroll)
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .px(px(EDGE))
+                    .pb(px(40.))
+                    .child(page),
             )
             .into_any_element()
+    }
+
+    /// Where the titles of each library of the server go.
+    fn folder_lines(&self, cx: &mut Context<Self>) -> Vec<Line> {
+        let line = |folder: &Folder| {
+            let (films, series) = (folder.holds(Kind::Film), folder.holds(Kind::Series));
+            let own = match (films, series) {
+                (true, false) => tr("Films", "Movies"),
+                (false, true) => tr("Séries", "Shows"),
+                _ => tr("Films et séries", "Movies and shows"),
+            };
+            let goes = folder.goes(&self.settings.libraries);
+            let at = Goes::ALL.iter().position(|g| *g == goes).unwrap_or(0);
+            let names = [own, tr("Animés", "Anime"), tr("Masquée", "Hidden")];
+            let (id, screen) = (folder.id.clone(), cx.entity().downgrade());
+            let control = Segments::new(format!("library-{}", folder.id), names, at, move |k, window, cx| {
+                let (id, goes) = (id.clone(), Goes::ALL[k.min(2)]);
+                _ = screen.update(cx, |this, cx| {
+                    this.set(|s| _ = s.libraries.insert(id, goes), window, cx);
+                    this.arrange(cx);
+                });
+            });
+            let rivals = |kind| self.library.folders.iter().filter(|f| f.holds(kind)).count() > 1;
+            let listed = films && rivals(Kind::Film) || series && rivals(Kind::Series);
+            let note = match listed {
+                true => count(folder.titles.len(), ("titre", "title"), ("titres", "titles")),
+                false => {
+                    let kept = |t: &&library::Title| t.silo.is_some() && folder.holds(t.kind);
+                    let all = self.library.titles.iter().filter(kept).count();
+                    count(all, ("titre", "title"), ("titres", "titles"))
+                }
+            };
+            Line {
+                name: folder.name.clone().into(),
+                note: Some(note.into()),
+                control: Some(control.into_any_element()),
+            }
+        };
+        self.library.folders.iter().map(line).collect()
+    }
+
+    /// A line of dialogue as the settings of the subtitles make it, as large as over a film in this window.
+    fn subtitles_shown(&self, width: f32, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        const HEIGHT: f32 = 170.;
+        let whole = self.motion.frame.w;
+        let film = self.library.titles.get(self.state.current).and_then(|t| t.backdrop.as_ref());
+        let image = film.and_then(|a| ui::art::get(a, 1280., 720., window, cx));
+        let size = self.settings.style.px(self.motion.frame.h);
+        let bottom = (HEIGHT + size) / 2. + 4.;
+        let letters = self.letters("sample", Self::sample_text(), bottom, 1., window, cx);
+        div()
+            .relative()
+            .w(px(width))
+            .h(px(HEIGHT))
+            .rounded(px(16.))
+            .overflow_hidden()
+            .child(ui::art::cover(image, 16., &Theme::dark()))
+            .child(div().absolute().top_0().left(px((width - whole) / 2.)).w(px(whole)).h(px(HEIGHT)).child(letters))
     }
 
     fn lines(&self, cx: &mut Context<Self>) -> Vec<Line> {
@@ -373,16 +464,11 @@ impl Screen {
                 lines.extend(STYLE.into_iter().filter(|k| k.useful(s)).map(|knob| self.knob_line(knob, cx)));
                 lines
             }
-            4 => self.account_lines(cx),
+            SOURCES => self.account_lines(cx),
             5 => {
-                let themes = [tr("Sombre", "Dark"), tr("Clair", "Light")];
                 let motion = [tr("Complètes", "Full"), tr("Réduites", "Reduced")];
                 let sizes = ["90 %", "100 %", "115 %"];
                 vec![
-                    line(
-                        tr("Thème", "Theme"),
-                        self.choice("theme", themes, s.light as usize, |s, k| s.light = k > 0, cx),
-                    ),
                     line(
                         tr("Animations", "Animations"),
                         self.choice("motion", motion, s.reduced as usize, |s, k| s.reduced = k > 0, cx),
@@ -520,20 +606,6 @@ impl Screen {
             _ = screen.update(cx, |this, cx| this.set(|s| change(s, k), window, cx));
         });
         choice.into_any_element()
-    }
-
-    /// A line of dialogue on the picture, as the settings of the subtitles make it. What is left of the picture above the
-    /// drawer stands for the film: the line is as far from its bottom as it will be.
-    pub(super) fn sample(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let opacity = self.motion.sample.alpha();
-        if opacity < 0.02 {
-            return None;
-        }
-        let (h, style) = (self.motion.frame.h, self.settings.style);
-        let low = style.bottom(Sight { window: h, picture: h, covered: 0. });
-        // The tallest letters still have to be on screen.
-        let bottom = (self.motion.drawer_top() - low).max(style.px(h) * 2.);
-        Some(self.letters("sample", Self::sample_text(), bottom, opacity, window, cx))
     }
 }
 

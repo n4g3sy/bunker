@@ -23,18 +23,19 @@ pub struct Theme {
 impl Global for Theme {}
 
 impl Theme {
+    /// The colours of [`crate::night`].
     pub fn dark() -> Self {
         Self {
             dark: true,
-            bg: rgb(0x111111),
-            panel: rgb(0x191919),
-            raised: rgb(0x212121),
-            tile: rgb(0x2c2c2c),
-            line: rgb(0x2c2c2c),
-            fg: rgb(0xececec),
-            muted: rgb(0x9b9b9b),
-            primary: rgb(0xececec),
-            on_primary: rgb(0x141414),
+            bg: rgb(0x111214),
+            panel: rgb(0x191a1d),
+            raised: rgb(0x232427),
+            tile: rgb(0x303136),
+            line: rgb(0x2a2b2f),
+            fg: rgb(0xf4f5f6),
+            muted: rgb(0xb0b1b7),
+            primary: rgb(0xf4f5f6),
+            on_primary: rgb(0x111214),
         }
     }
 

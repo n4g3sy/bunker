@@ -40,11 +40,6 @@ pub const TITLE_TOP: f32 = 200.;
 pub const CARDS_TOP: f32 = 70.;
 pub const LOW_TOP: f32 = 246.;
 const SETTINGS_TOP: f32 = 300.;
-/// Settings: height of a section in the list, left edge of the lines, their width and their height.
-pub const SETTINGS_TAB: f32 = 40.;
-pub const SETTINGS_LEFT: f32 = 290.;
-pub const SETTINGS_W: f32 = 800.;
-pub const SETTINGS_ROW: f32 = 60.;
 /// Collections and people: larger posters, four per row.
 pub const SHELF_W: f32 = 190.;
 const SHELF_SCALE: f32 = SHELF_W / POSTER_W;

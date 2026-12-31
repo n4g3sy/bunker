@@ -87,6 +87,10 @@ impl Preview {
         Some((picture, (ui::anim::since(shown).as_secs_f32() / film::FADE.as_secs_f32()).min(1.)))
     }
 
+    pub fn is_of(&self, title: &str) -> bool {
+        self.of.as_deref() == Some(title)
+    }
+
     pub fn fading(&self) -> bool {
         self.shown.is_some_and(|since| since.elapsed() < film::FADE)
     }
@@ -123,6 +127,7 @@ impl Screen {
         let away = self.preview.away.is_some_and(|since| since.elapsed() > AWAY);
         // The film in the corner has the only mpv, and the eyes.
         if self.playing.is_some()
+            || self.trailer.is_some()
             || self.live_on
             || !seen
             || away
@@ -144,6 +149,11 @@ impl Screen {
         }
         let from = if minutes > 0. { f64::from(share * minutes) * 60. } else { PAST_LOGOS };
         Some((title.id.clone(), source, from))
+    }
+
+    /// Leaves the sound card, the network and the graphics card to something else.
+    pub(super) fn drop_preview(&mut self) {
+        self.preview.take_engine();
     }
 
     /// Follows the title in the picture.

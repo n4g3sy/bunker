@@ -14,6 +14,7 @@ mod home;
 mod key;
 mod knobs;
 mod local;
+mod page;
 mod parts;
 mod player_menu;
 mod posters;
@@ -26,6 +27,7 @@ mod shelves;
 mod tests;
 mod title;
 mod together;
+mod trailer;
 mod walk;
 
 use std::collections::HashMap;
@@ -42,7 +44,7 @@ use ui::anim::Entrance;
 use ui::input::Changed;
 use ui::theme;
 
-use crate::backend::{Backend, Content, News, Told};
+use crate::backend::{Asked, Backend, Content, News, Told};
 use crate::data;
 use crate::data::Home;
 use crate::desktop::{self, Desktop};
@@ -51,6 +53,7 @@ use crate::files::Ask;
 use crate::i18n::tr;
 use crate::layout::{self, Frame, resist};
 use crate::live::{self, Live};
+use crate::menu::Sections;
 use crate::meter;
 use crate::motion::Motion;
 use crate::pad;
@@ -104,6 +107,10 @@ pub struct Screen {
     /// How far each line of pictures was scrolled.
     lines: HashMap<&'static str, f32>,
     front: front::Front,
+    trailer: Option<trailer::Trailer>,
+    /// What the home page was made from, to make it again.
+    shelves_told: Vec<library::sync::Collection>,
+    asked: Asked,
     calendar: calendar::Calendar,
     history: history::History,
     focus: FocusHandle,
@@ -194,7 +201,8 @@ impl Screen {
                 }
             }
         });
-        let mut state = State { row: home.row(), fill: settings.fill, ..Default::default() };
+        let row = home.row();
+        let mut state = State { row, fill: settings.fill, section: settings::SOURCES, ..Default::default() };
         state.focus(0);
         let size = window.viewport_size();
         let frame = Frame { w: size.width.into(), h: size.height.into() };
@@ -263,6 +271,9 @@ impl Screen {
             keeps: false,
             lines: HashMap::new(),
             front: front::Front::default(),
+            trailer: None,
+            shelves_told: Vec::new(),
+            asked: Asked::default(),
             calendar: calendar::Calendar::default(),
             history: history::History::default(),
             focus,
@@ -350,6 +361,7 @@ impl Screen {
             News::Habits(asked, habits) => self.hear_habits(asked, &habits, cx),
             News::Requests(asked) => {
                 self.home.hear_requests(&self.library, &asked);
+                self.asked = asked;
                 self.follow_opened(cx);
                 self.changed(cx);
             }
@@ -393,10 +405,14 @@ impl Screen {
         let alone = self.backend.as_ref().is_some_and(|b| b.account.as_ref().is_some_and(|a| a.server.is_none()));
         self.whole = content.whole || alone;
         self.keeps = content.keeps;
-        let before = std::mem::replace(&mut self.library, content.library);
+        let mut library = content.library;
+        library.arrange(&self.settings.libraries);
+        cx.set_global(Sections(library.shown.clone()));
+        let before = std::mem::replace(&mut self.library, library);
+        (self.shelves_told, self.asked) = (content.collections, content.requests);
 
         let chosen = self.home.collections.get(self.state.collection).map(|c| c.key.clone());
-        self.home = Home::new(&self.library, &content.collections, &content.requests);
+        self.home = Home::new(&self.library, &self.shelves_told, &self.asked);
         let chosen = chosen.and_then(|key| self.home.collections.iter().position(|c| c.key == key));
         self.state.collection = chosen.unwrap_or(0);
         let to = |old: usize| self.library.find(&before.titles.get(old)?.id);
@@ -425,6 +441,16 @@ impl Screen {
             let (k, count) = (self.state.focus, self.state.row.len());
             self.state.sx = layout::row_follow(self.state.sx, k, count, self.state.mini, self.motion.frame);
         }
+        self.changed(cx);
+    }
+
+    /// The user chose where the libraries go.
+    pub(super) fn arrange(&mut self, cx: &mut Context<Self>) {
+        self.library.arrange(&self.settings.libraries);
+        cx.set_global(Sections(self.library.shown.clone()));
+        self.home = Home::new(&self.library, &self.shelves_told, &self.asked);
+        self.state.renumber(Some, self.home.row());
+        self.state.collection = 0;
         self.changed(cx);
     }
 
@@ -591,7 +617,13 @@ impl Screen {
             self.side = 0.;
             self.title_in = Entrance::now();
         }
+        if !self.titled() && self.state.page != Page::Person {
+            self.page.under.clear();
+        }
+        self.page.under.push((self.spots.at(), self.page.scroll.offset()));
         self.state.open_title(title);
+        self.page.scroll.set_offset(gpui::point(px(0.), px(0.)));
+        self.spots.leave();
         self.page.aim = None;
         self.read_sheet(cx);
         window.focus(&self.focus, cx);
@@ -601,6 +633,11 @@ impl Screen {
     fn back_up(&mut self, cx: &mut Context<Self>) {
         let before = self.state.current;
         let dated = self.state.view == View::Home && self.state.page.is_dated();
+        if self.titled() {
+            let (spot, offset) = self.page.under.pop().unwrap_or_default();
+            self.spots.put(spot);
+            self.page.scroll.set_offset(offset);
+        }
         self.state.back();
         if dated {
             self.motion.sy.jump(self.state.sy);
@@ -640,10 +677,22 @@ impl Screen {
         if !matches!(self.state.view, View::Home | View::Title) {
             return;
         }
-        let tab = if self.state.open { self.state.page.tab() } else { Page::Home.tab() };
-        let to = if forward { tab + 1 } else { tab.saturating_sub(1) };
-        if (Page::Home.tab()..=Page::Settings.tab()).contains(&to) {
-            self.go(Page::from_tab(to), window, cx);
+        const ORDER: [Page; 8] = [
+            Page::Home,
+            Page::Films,
+            Page::Series,
+            Page::Anime,
+            Page::Collections,
+            Page::Requests,
+            Page::ThisPc,
+            Page::Settings,
+        ];
+        let here = if self.state.open { self.state.page } else { Page::Home };
+        let pages: Vec<Page> = ORDER.into_iter().filter(|page| Sections::has(*page, cx)).collect();
+        let at = pages.iter().position(|page| *page == here).unwrap_or(0);
+        let to = if forward { Some(at + 1) } else { at.checked_sub(1) };
+        if let Some(page) = to.and_then(|to| pages.get(to)) {
+            self.go(*page, window, cx);
         }
     }
 
@@ -651,11 +700,10 @@ impl Screen {
         let f = self.motion.frame;
         match self.state.page {
             // These scroll by themselves: see `front.rs`.
-            Page::Home | Page::Films | Page::Series => 0.,
+            Page::Home | Page::Films | Page::Series | Page::Anime | Page::Settings => 0.,
             Page::Person => layout::shelf_max(Page::Person, self.state.starring.len(), f),
             Page::Collections => layout::shelf_max(Page::Collections, self.state.shelf.len(), f),
             Page::Requests => self.asks.arranged(f).max(f),
-            Page::Settings => layout::drawer_max(Page::Settings, self.settings_height(), f),
             Page::ThisPc => layout::drawer_max(Page::ThisPc, self.local_height(), f),
             Page::Calendar | Page::History => self.days(self.state.page).max(f),
         }
@@ -686,13 +734,12 @@ impl Screen {
     fn pointed(&self) -> bool {
         let (x, y) = (self.pointer.x.into(), self.pointer.y.into());
         match self.state.view {
-            View::Title => self.motion.card_at(x, y).is_some(),
             View::Play => {
                 let line = self.playing.as_ref().is_some_and(|p| p.line.busy());
                 line || self.state.scenes && self.motion.card_at(x, y).is_some()
             }
             _ if self.fronted() => false,
-            View::End | View::Find | View::Hello => false,
+            View::Title | View::End | View::Find | View::Hello => false,
             _ => self.motion.poster_at(x, y).is_some(),
         }
     }
@@ -725,6 +772,9 @@ impl Screen {
         self.hover = None;
         self.fold_company(cx);
         if self.press_line(event.position, cx) {
+            return;
+        }
+        if self.titled() {
             return;
         }
         self.drag = Some(Drag {
@@ -854,7 +904,6 @@ impl Screen {
         let (x, y) = (self.pointer.x.into(), self.pointer.y.into());
         let card = self.motion.card_at(x, y);
         match (self.state.view, card) {
-            (View::Title, Some(k)) => return self.open_card(k, window, cx),
             (View::Play, Some(k)) if self.state.scenes => return self.open_card(k, window, cx),
             (View::Play, _) => return self.click_film(y, count, window, cx),
             (View::Title | View::End, _) => return,
@@ -987,7 +1036,7 @@ impl Screen {
     }
 
     fn hover_at(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
-        if self.state.view == View::Title || self.state.scenes {
+        if self.state.scenes {
             let under = self.motion.card_at(at.x.into(), at.y.into());
             if under != self.state.hot_card {
                 self.state.hot_card = under;
@@ -1016,7 +1065,7 @@ impl Screen {
             return self.wheel_on_film(dx, dy, cx);
         }
         if self.state.view == View::Title {
-            return self.wheel_on_title(dx, dy, cx);
+            return;
         }
         let rested = self.last_wheel.elapsed();
         if let Some(max) = self.aside_max().filter(|_| self.state.open) {
@@ -1041,25 +1090,6 @@ impl Screen {
             self.state.sy = (self.state.sy + dy).clamp(0., self.page_max());
             (self.state.hot, self.state.at) = (None, None);
             self.changed(cx);
-        }
-    }
-
-    /// Sideways for the cards. Down opens the page of the title and goes through it, up closes it from its top.
-    fn wheel_on_title(&mut self, dx: f32, dy: f32, cx: &mut Context<Self>) {
-        if dx.abs() > dy.abs() {
-            return self.scroll_cards(dx, cx);
-        }
-        let rested = self.last_wheel.elapsed() > WHEEL_PAUSE / 2;
-        self.last_wheel = Instant::now();
-        match self.state.open {
-            false if dy > 0. && rested => self.unfold(true, cx),
-            false => {}
-            true if dy < 0. && self.state.ly <= 0. => {
-                if rested {
-                    self.unfold(false, cx);
-                }
-            }
-            true => self.scroll_low(dy, cx),
         }
     }
 
@@ -1118,20 +1148,9 @@ impl Screen {
                     return;
                 }
             }
-            (View::Title, "escape") if open => self.unfold(false, cx),
-            (View::Title, "up") if open && self.state.ly <= 0. => self.unfold(false, cx),
-            (View::Title, "up") if open => self.scroll_low(-200., cx),
-            (View::Title, "down") if open => self.scroll_low(200., cx),
-            (View::Title, "down") => self.unfold(true, cx),
-            (View::Title, "escape" | "up") => self.back_up(cx),
-            (View::Title, "right" | "left") => self.walk_cards(stroke.key == "right", cx),
             // A button that has the keyboard answers by itself.
             (_, "enter" | "space") if !typing && !self.focus.is_focused(window) => return,
-            (View::Title, "enter") => match self.state.hot_card {
-                Some(k) => self.open_card(k, window, cx),
-                None => self.watch(window, cx),
-            },
-            (View::Title, "space") => self.watch(window, cx),
+            (View::Title, key) if self.page_key(key, window, cx) => {}
             (View::Play | View::End, _) => {
                 if !self.film_key(&stroke.key, window, cx) {
                     return;
@@ -1168,10 +1187,6 @@ impl Screen {
             }
             (View::Home, key @ ("right" | "left" | "down" | "up" | "enter"))
                 if self.walks() && self.walk_page(key, window, cx) => {}
-            (View::Home, "down") if self.state.page == Page::Settings => self.open_section(self.state.section + 1, cx),
-            (View::Home, "up") if open && self.state.page == Page::Settings => {
-                self.open_section(self.state.section.saturating_sub(1), cx);
-            }
             (View::Home, "down") => self.scroll_by(200., cx),
             (View::Home, "up") if open && self.state.sy > 0. => self.scroll_by(-200., cx),
             (View::Home, "up") if open => self.close(window, cx),
@@ -1269,7 +1284,7 @@ impl Render for Screen {
         let moving = self.motion.step(&self.state, now, reduced) | self.picture.step(reduced, window, cx);
         let moving = moving | self.step_film(reduced, cx) | self.preview.fading();
         let moving = moving | (!reduced && ui::anim::since(self.ours.1) < film::FADE);
-        let shown = [self.asks.entered, self.find.entered, self.settings_page.entered];
+        let shown = [self.asks.entered, self.find.entered];
         let still = self.title_in.done(600)
             && self.page_in.done(1300)
             && shown.iter().all(|e| e.done(1000))
@@ -1282,11 +1297,12 @@ impl Render for Screen {
         if self.under().is_none() {
             self.under = None;
         }
-        if self.fronted() {
+        if self.fronted() || self.titled() {
             let page = self.front_page(window, cx);
             let root = self
                 .root(window, cx)
                 .child(page)
+                .children(self.trailer_panel(cx))
                 .children(self.corner(cx))
                 .children(self.company_panel(window, cx))
                 .children(self.quick_menu(window, cx))
@@ -1329,7 +1345,6 @@ impl Render for Screen {
             .children(self.open_actions(cx))
             .child(self.drawer(window, cx))
             .child(self.posters(window, cx))
-            .children(self.sample(window, cx))
             .children(self.cards(window, cx))
             .children(self.flying_card(window, cx))
             .children(over)
