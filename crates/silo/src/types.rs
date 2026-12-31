@@ -145,6 +145,7 @@ pub struct CastCredit {
     pub character: String,
     pub order: i64,
     pub person_id: Option<String>,
+    pub tmdb_id: Option<String>,
     pub photo_url: Option<String>,
 }
 

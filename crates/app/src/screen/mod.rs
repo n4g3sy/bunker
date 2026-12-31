@@ -14,6 +14,7 @@ mod home;
 mod key;
 mod knobs;
 mod local;
+mod page;
 mod parts;
 mod player_menu;
 mod posters;
@@ -26,6 +27,7 @@ mod shelves;
 mod tests;
 mod title;
 mod together;
+mod trailer;
 mod walk;
 
 use std::collections::HashMap;
@@ -104,6 +106,7 @@ pub struct Screen {
     /// How far each line of pictures was scrolled.
     lines: HashMap<&'static str, f32>,
     front: front::Front,
+    trailer: Option<trailer::Trailer>,
     calendar: calendar::Calendar,
     history: history::History,
     focus: FocusHandle,
@@ -263,6 +266,7 @@ impl Screen {
             keeps: false,
             lines: HashMap::new(),
             front: front::Front::default(),
+            trailer: None,
             calendar: calendar::Calendar::default(),
             history: history::History::default(),
             focus,
@@ -591,7 +595,13 @@ impl Screen {
             self.side = 0.;
             self.title_in = Entrance::now();
         }
+        if !self.titled() && self.state.page != Page::Person {
+            self.page.under.clear();
+        }
+        self.page.under.push((self.spots.at(), self.page.scroll.offset()));
         self.state.open_title(title);
+        self.page.scroll.set_offset(gpui::point(px(0.), px(0.)));
+        self.spots.leave();
         self.page.aim = None;
         self.read_sheet(cx);
         window.focus(&self.focus, cx);
@@ -601,6 +611,11 @@ impl Screen {
     fn back_up(&mut self, cx: &mut Context<Self>) {
         let before = self.state.current;
         let dated = self.state.view == View::Home && self.state.page.is_dated();
+        if self.titled() {
+            let (spot, offset) = self.page.under.pop().unwrap_or_default();
+            self.spots.put(spot);
+            self.page.scroll.set_offset(offset);
+        }
         self.state.back();
         if dated {
             self.motion.sy.jump(self.state.sy);
@@ -686,13 +701,12 @@ impl Screen {
     fn pointed(&self) -> bool {
         let (x, y) = (self.pointer.x.into(), self.pointer.y.into());
         match self.state.view {
-            View::Title => self.motion.card_at(x, y).is_some(),
             View::Play => {
                 let line = self.playing.as_ref().is_some_and(|p| p.line.busy());
                 line || self.state.scenes && self.motion.card_at(x, y).is_some()
             }
             _ if self.fronted() => false,
-            View::End | View::Find | View::Hello => false,
+            View::Title | View::End | View::Find | View::Hello => false,
             _ => self.motion.poster_at(x, y).is_some(),
         }
     }
@@ -725,6 +739,9 @@ impl Screen {
         self.hover = None;
         self.fold_company(cx);
         if self.press_line(event.position, cx) {
+            return;
+        }
+        if self.titled() {
             return;
         }
         self.drag = Some(Drag {
@@ -854,7 +871,6 @@ impl Screen {
         let (x, y) = (self.pointer.x.into(), self.pointer.y.into());
         let card = self.motion.card_at(x, y);
         match (self.state.view, card) {
-            (View::Title, Some(k)) => return self.open_card(k, window, cx),
             (View::Play, Some(k)) if self.state.scenes => return self.open_card(k, window, cx),
             (View::Play, _) => return self.click_film(y, count, window, cx),
             (View::Title | View::End, _) => return,
@@ -987,7 +1003,7 @@ impl Screen {
     }
 
     fn hover_at(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
-        if self.state.view == View::Title || self.state.scenes {
+        if self.state.scenes {
             let under = self.motion.card_at(at.x.into(), at.y.into());
             if under != self.state.hot_card {
                 self.state.hot_card = under;
@@ -1016,7 +1032,7 @@ impl Screen {
             return self.wheel_on_film(dx, dy, cx);
         }
         if self.state.view == View::Title {
-            return self.wheel_on_title(dx, dy, cx);
+            return;
         }
         let rested = self.last_wheel.elapsed();
         if let Some(max) = self.aside_max().filter(|_| self.state.open) {
@@ -1041,25 +1057,6 @@ impl Screen {
             self.state.sy = (self.state.sy + dy).clamp(0., self.page_max());
             (self.state.hot, self.state.at) = (None, None);
             self.changed(cx);
-        }
-    }
-
-    /// Sideways for the cards. Down opens the page of the title and goes through it, up closes it from its top.
-    fn wheel_on_title(&mut self, dx: f32, dy: f32, cx: &mut Context<Self>) {
-        if dx.abs() > dy.abs() {
-            return self.scroll_cards(dx, cx);
-        }
-        let rested = self.last_wheel.elapsed() > WHEEL_PAUSE / 2;
-        self.last_wheel = Instant::now();
-        match self.state.open {
-            false if dy > 0. && rested => self.unfold(true, cx),
-            false => {}
-            true if dy < 0. && self.state.ly <= 0. => {
-                if rested {
-                    self.unfold(false, cx);
-                }
-            }
-            true => self.scroll_low(dy, cx),
         }
     }
 
@@ -1118,20 +1115,9 @@ impl Screen {
                     return;
                 }
             }
-            (View::Title, "escape") if open => self.unfold(false, cx),
-            (View::Title, "up") if open && self.state.ly <= 0. => self.unfold(false, cx),
-            (View::Title, "up") if open => self.scroll_low(-200., cx),
-            (View::Title, "down") if open => self.scroll_low(200., cx),
-            (View::Title, "down") => self.unfold(true, cx),
-            (View::Title, "escape" | "up") => self.back_up(cx),
-            (View::Title, "right" | "left") => self.walk_cards(stroke.key == "right", cx),
             // A button that has the keyboard answers by itself.
             (_, "enter" | "space") if !typing && !self.focus.is_focused(window) => return,
-            (View::Title, "enter") => match self.state.hot_card {
-                Some(k) => self.open_card(k, window, cx),
-                None => self.watch(window, cx),
-            },
-            (View::Title, "space") => self.watch(window, cx),
+            (View::Title, key) if self.page_key(key, window, cx) => {}
             (View::Play | View::End, _) => {
                 if !self.film_key(&stroke.key, window, cx) {
                     return;
@@ -1282,11 +1268,12 @@ impl Render for Screen {
         if self.under().is_none() {
             self.under = None;
         }
-        if self.fronted() {
+        if self.fronted() || self.titled() {
             let page = self.front_page(window, cx);
             let root = self
                 .root(window, cx)
                 .child(page)
+                .children(self.trailer_panel(cx))
                 .children(self.corner(cx))
                 .children(self.company_panel(window, cx))
                 .children(self.quick_menu(window, cx))

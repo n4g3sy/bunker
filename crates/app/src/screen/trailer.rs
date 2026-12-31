@@ -1,0 +1,228 @@
+//! The trailer of a title, over its page. Trailers are on YouTube: yt-dlp, when this PC has it, says where the video
+//! is. Without it the trailer opens in the browser.
+
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+
+use gpui::prelude::*;
+use gpui::{AnyElement, Context, MouseButton, Task, div, px, rgba};
+use player::{LoadRequest, PlayerEvent};
+use ui::night;
+use ui::theme::Type;
+
+use super::Screen;
+use crate::engine::Engine;
+use crate::i18n::tr;
+use crate::live::look::{action, line, square};
+
+/// yt-dlp asks several pages, but not for ever.
+const PATIENCE: Duration = Duration::from_secs(40);
+const BAR: f32 = 70.;
+
+pub(super) struct Trailer {
+    address: String,
+    engine: Option<Engine>,
+    /// Of the first picture that came.
+    shown: Option<Instant>,
+    paused: bool,
+    at: f64,
+    length: f64,
+    _work: Vec<Task<()>>,
+}
+
+/// The address of the picture, 1080 lines at most, and the one of the sound when it is apart.
+fn find(address: &str) -> std::io::Result<(String, Option<String>)> {
+    let mut asked = Command::new("yt-dlp")
+        .args(["--ignore-config", "--no-playlist", "--no-warnings", "--socket-timeout", "10"])
+        .args(["--format", "bv*[height<=1080]+ba/b[height<=1080]/b", "--get-url", "--", address])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()?;
+    let since = Instant::now();
+    while asked.try_wait()?.is_none() {
+        if since.elapsed() > PATIENCE {
+            asked.kill()?;
+            asked.wait()?;
+            return Err(std::io::ErrorKind::TimedOut.into());
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let answer = asked.wait_with_output()?;
+    let text = String::from_utf8_lossy(&answer.stdout);
+    let mut found = text.lines().filter(|l| answer.status.success() && l.starts_with("https://")).map(str::to_owned);
+    let picture = found.next().ok_or(std::io::ErrorKind::NotFound)?;
+    Ok((picture, found.next()))
+}
+
+impl Screen {
+    pub(super) fn open_trailer(&mut self, address: String, cx: &mut Context<Self>) {
+        // One sound at a time.
+        if self.playing.is_some() {
+            return cx.open_url(&address);
+        }
+        let asked = address.clone();
+        let found = cx.background_executor().spawn(async move { find(&asked) });
+        let work = cx.spawn(async move |this, cx| {
+            let found = found.await;
+            let engine = match &found {
+                Ok(_) => cx.background_executor().spawn(async { Engine::new() }).await.ok(),
+                Err(error) => {
+                    log::info!("the trailer opens in the browser: {error}");
+                    None
+                }
+            };
+            _ = this.update(cx, |this, cx| match (found, engine) {
+                (Ok(found), Some(engine)) => this.start_trailer(found, engine, cx),
+                _ => this.trailer_outside(cx),
+            });
+        });
+        self.trailer =
+            Some(Trailer { address, engine: None, shown: None, paused: false, at: 0., length: 0., _work: vec![work] });
+        self.changed(cx);
+    }
+
+    fn start_trailer(&mut self, (url, sound): (String, Option<String>), engine: Engine, cx: &mut Context<Self>) {
+        let volume = f64::from(self.settings.volume);
+        let Some(trailer) = &mut self.trailer else { return };
+        let (frames, events) = (engine.frames.clone(), engine.events.clone());
+        engine.tell(|p| p.set_volume(volume));
+        engine.tell(|p| p.load(&LoadRequest { url, sound, without_subtitles: true, ..LoadRequest::default() }));
+        trailer.engine = Some(engine);
+        // The task that is ending now is among those that are replaced: it has nothing left to do.
+        trailer._work.push(cx.spawn(async move |this, cx| {
+            while frames.recv_async().await.is_ok() {
+                if this.update(cx, |_, cx| cx.notify()).is_err() {
+                    break;
+                }
+            }
+        }));
+        trailer._work.push(cx.spawn(async move |this, cx| {
+            while let Ok(event) = events.recv_async().await {
+                if this.update(cx, |this, cx| this.trailer_said(event, cx)).is_err() {
+                    break;
+                }
+            }
+        }));
+        cx.notify();
+    }
+
+    fn trailer_said(&mut self, event: PlayerEvent, cx: &mut Context<Self>) {
+        let Some(trailer) = &mut self.trailer else { return };
+        match event {
+            PlayerEvent::Position(at) => trailer.at = at,
+            PlayerEvent::Duration(length) => trailer.length = length,
+            PlayerEvent::Paused(paused) => trailer.paused = paused,
+            PlayerEvent::Restarted => _ = trailer.shown.get_or_insert_with(Instant::now),
+            PlayerEvent::Ended(_) => return self.close_trailer(cx),
+            PlayerEvent::Failed(_) if trailer.shown.is_none() => return self.trailer_outside(cx),
+            PlayerEvent::Failed(_) => return self.close_trailer(cx),
+            _ => return,
+        }
+        cx.notify();
+    }
+
+    fn trailer_outside(&mut self, cx: &mut Context<Self>) {
+        if let Some(trailer) = &self.trailer {
+            cx.open_url(&trailer.address);
+        }
+        self.close_trailer(cx);
+    }
+
+    pub(super) fn close_trailer(&mut self, cx: &mut Context<Self>) {
+        if self.trailer.take().is_some() {
+            crate::heap::give_back_soon(cx);
+            self.changed(cx);
+        }
+    }
+
+    pub(super) fn pause_trailer(&mut self, cx: &mut Context<Self>) {
+        if let Some(engine) = self.trailer.as_ref().and_then(|t| t.engine.as_ref()) {
+            engine.tell(|p| p.toggle_pause());
+        }
+        cx.notify();
+    }
+
+    pub(super) fn trailer_panel(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let trailer = self.trailer.as_ref()?;
+        let f = self.motion.frame;
+        let wide = (f.w - 80.).min((f.h - 80. - BAR) * 16. / 9.).min(1200.).max(320.);
+        let picture = trailer.engine.as_ref().and_then(|e| e.film()).and_then(|f| f.picture());
+        let picture = picture.filter(|_| trailer.shown.is_some());
+        let coming = picture.is_none().then(|| {
+            let text = tr("Recherche de la bande-annonce…", "Finding the trailer…");
+            div()
+                .absolute()
+                .inset_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .body(15.)
+                .text_color(night::muted())
+                .child(text)
+        });
+        let control = (night::control(), night::raised(), night::ink());
+        let (glyph, name) =
+            if trailer.paused { ("play", tr("Lecture", "Play")) } else { ("pause", tr("Pause", "Pause")) };
+        let time =
+            |at: f64| div().flex_none().body(14.).text_color(night::muted()).child(library::text::clock(at as f32));
+        let share = if trailer.length > 0. { (trailer.at / trailer.length) as f32 } else { 0. };
+        let address = trailer.address.clone();
+        let bar = div()
+            .h(px(BAR))
+            .px(px(16.))
+            .flex()
+            .items_center()
+            .gap(px(14.))
+            .child(
+                square("trailer-pause", name, glyph, 42., control)
+                    .on_click(cx.listener(|this, _, _, cx| this.pause_trailer(cx))),
+            )
+            .child(time(trailer.at))
+            .child(div().flex_1().child(line(share, 3., night::control(), night::ink())))
+            .child(time(trailer.length))
+            .child(action("trailer-out", tr("Dans le navigateur", "Open in browser"), false).on_click(cx.listener(
+                move |this, _, _, cx| {
+                    cx.open_url(&address);
+                    this.close_trailer(cx);
+                },
+            )))
+            .child(
+                action("trailer-close", tr("Fermer", "Close trailer"), false)
+                    .on_click(cx.listener(|this, _, _, cx| this.close_trailer(cx))),
+            );
+        let panel = div()
+            .w(px(wide))
+            .rounded(px(20.))
+            .overflow_hidden()
+            .bg(night::card())
+            .occlude()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(
+                div()
+                    .relative()
+                    .h(px((wide * 9. / 16.).round()))
+                    .bg(gpui::black())
+                    .children(picture.map(|p| stage::film(p, stage::Fit::Contain, px(0.))))
+                    .children(coming),
+            )
+            .child(bar);
+        let around = div()
+            .absolute()
+            .inset_0()
+            .bg(rgba(0x08090adb))
+            .occlude()
+            .flex()
+            .items_center()
+            .justify_center()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.close_trailer(cx);
+                }),
+            )
+            .child(panel);
+        Some(around.into_any_element())
+    }
+}

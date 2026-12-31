@@ -27,7 +27,7 @@ use crate::live::look::{Last, line, press};
 use crate::menu::{self, Server, To, menu};
 use crate::state::{Page, View};
 
-const EDGE: f32 = 36.;
+pub(super) const EDGE: f32 = 36.;
 /// Height of what is above the pages.
 const HEAD: f32 = 64.;
 const HERO: f32 = 420.;
@@ -38,8 +38,8 @@ const BESIDE: f32 = 1080.;
 const WORDS: f32 = 1040.;
 
 /// Scenes of what is under way: their least width, height, and how many lines.
-const SCENE: (f32, f32) = (230., 150.);
-const SCENE_GAP: f32 = 14.;
+pub(super) const SCENE: (f32, f32) = (230., 150.);
+pub(super) const SCENE_GAP: f32 = 14.;
 const SCENE_LINES: usize = 2;
 /// Posters of a line of the home page.
 const SMALL: (f32, f32) = (149., 211.);
@@ -177,22 +177,29 @@ impl Screen {
             "right" | "left" | "down" | "up" | "enter" | "pageup" | "pagedown" | "home" | "end" if wall => {
                 self.walk_wall(key, window, cx);
             }
-            "pageup" | "pagedown" | "home" | "end" => {
-                let handle = &self.front.home;
-                let (at, max) = (-f32::from(handle.offset().y), f32::from(handle.max_offset().y));
-                let page = f32::from(handle.bounds().size.height) * 0.85;
-                let to = match key {
-                    "pageup" => at - page,
-                    "pagedown" => at + page,
-                    "home" => 0.,
-                    _ => max,
-                };
-                handle.set_offset(point(px(0.), px(-to.clamp(0., max))));
-            }
+            "pageup" | "pagedown" | "home" | "end" => self.page_by(key),
             _ => return false,
         }
         cx.notify();
         true
+    }
+
+    /// What scrolls by itself on the page that shows.
+    pub(super) fn scroller(&self) -> &ScrollHandle {
+        if self.titled() { &self.page.scroll } else { &self.front.home }
+    }
+
+    pub(super) fn page_by(&self, key: &str) {
+        let handle = self.scroller();
+        let (at, max) = (-f32::from(handle.offset().y), f32::from(handle.max_offset().y));
+        let page = f32::from(handle.bounds().size.height) * 0.85;
+        let to = match key {
+            "pageup" => at - page,
+            "pagedown" => at + page,
+            "home" => 0.,
+            _ => max,
+        };
+        handle.set_offset(point(px(0.), px(-to.clamp(0., max))));
     }
 
     fn walk_wall(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -233,6 +240,7 @@ impl Screen {
         });
         let room = self.motion.frame.w - if words { menu::WIDE } else { menu::NARROW } - 2. * EDGE;
         let main = match self.state.page.is_wall() {
+            _ if self.titled() => self.title_page(room, window, cx),
             true => self.wall_page(room, cx),
             false => self.home_front(room, window, cx),
         };
@@ -606,7 +614,7 @@ impl Screen {
             .into_any_element()
     }
 
-    fn front_poster(
+    pub(super) fn front_poster(
         &self,
         group: &'static str,
         title: usize,
@@ -823,7 +831,7 @@ impl Screen {
 }
 
 /// Under a picture.
-fn caption(name: String, note: String) -> impl IntoElement {
+pub(super) fn caption(name: String, note: String) -> impl IntoElement {
     div()
         .pt(px(9.))
         .child(div().medium(14.).font_weight(FontWeight::SEMIBOLD).text_color(night::ink()).truncate().child(name))

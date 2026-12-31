@@ -151,6 +151,8 @@ pub enum Beside {
 pub struct LoadRequest {
     /// Media URL or path.
     pub url: String,
+    /// The sound, when it is somewhere else.
+    pub sound: Option<String>,
     /// Start offset in seconds.
     pub start: Option<f64>,
     /// Extra HTTP headers (name, value) sent with every request.

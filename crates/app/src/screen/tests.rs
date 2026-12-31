@@ -317,7 +317,7 @@ fn a_series_is_marked_by_hand(cx: &mut TestAppContext) {
     told(&w, false);
     // The second one is seen, and the one before it.
     w.screen.update_in(w.cx, |s, window, cx| {
-        (s.state.hot_card, s.state.tx) = (Some(1), 0.);
+        s.spots.put(Some(("episode", 1)));
         s.quick_from_keys(window, cx);
     });
     w.pass();
@@ -429,12 +429,15 @@ fn a_title_opens_and_is_rated(cx: &mut TestAppContext) {
         w.pass();
     }
     w.until("the rating shows", |s| s.library.titles[title].rated == 7);
-    w.click("unfold");
-    assert!(w.get(|s| s.state.open));
-    w.keys("down down");
-    assert!(w.get(|s| s.state.ly > 0.));
+    w.keys("down");
+    assert!(w.get(|s| s.spots.at().is_some()), "the arrows reach the buttons");
+    w.keys("end");
+    assert!(w.get(|s| s.page.scroll.offset().y < px(0.)), "the page scrolls");
+    // One step back at a time.
     w.keys("escape");
-    assert_eq!(w.get(|s| (s.state.view, s.state.open)), (View::Title, false));
+    assert_eq!(w.get(|s| (s.state.view, s.spots.at())), (View::Title, None));
+    w.keys("escape");
+    w.at(View::Home, true, Page::Films);
 }
 
 #[gpui::test]
@@ -685,7 +688,7 @@ fn a_film_is_kept_and_plays_without_the_server(cx: &mut TestAppContext) {
     assert!(w.get(|s| s.playable(&s.library.titles[title])));
     assert_eq!(w.get(|s| s.what(title).unwrap().file), Some(file.clone()));
     w.screen.update(w.cx, |s, _| s.offline = false);
-    w.click("rail-6");
+    w.click("go-pc");
     w.click("pc-tabs-1");
     w.click("copy-0");
     assert_eq!(w.get(|s| (s.state.view, s.state.current)), (View::Title, title));

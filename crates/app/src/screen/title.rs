@@ -50,6 +50,9 @@ pub(super) struct Open {
     rated: Arc<tokio::sync::Mutex<()>>,
     /// Height of the open page, known once it is laid out.
     height: Rc<Cell<f32>>,
+    pub scroll: gpui::ScrollHandle,
+    /// What stood out on the pages under this one, and how far they were.
+    pub under: Vec<(Option<super::walk::Id>, gpui::Point<gpui::Pixels>)>,
     /// What the server is told, one request at a time per title and mark, and where the user wants it.
     pub(super) marking: HashMap<(String, Mark), bool>,
     /// The disk read again. Apart from the reading that waits for the server, which it must not stop.
@@ -535,7 +538,7 @@ impl Screen {
     }
 
     /// Asks for a season. This may start a download: only ever on a click.
-    fn request_season(&mut self, season: u32, cx: &mut Context<Self>) {
+    pub(super) fn request_season(&mut self, season: u32, cx: &mut Context<Self>) {
         if self.page.asking.is_some() {
             return;
         }
@@ -650,11 +653,6 @@ impl Screen {
     pub(super) fn low_max(&self) -> f32 {
         let f = self.motion.frame;
         (self.low_top() + self.page.height.get() + 60. - (f.h - layout::TITLE_TOP)).max(0.)
-    }
-
-    pub(super) fn scroll_low(&mut self, by: f32, cx: &mut Context<Self>) {
-        self.state.ly = (self.state.ly + by).clamp(0., self.low_max());
-        self.changed(cx);
     }
 
     fn low_top(&self) -> f32 {
@@ -1013,7 +1011,7 @@ impl Screen {
     }
 }
 
-fn season_name(number: u32, named: bool) -> String {
+pub(super) fn season_name(number: u32, named: bool) -> String {
     match number {
         0 => tr("Bonus", "Specials").to_owned(),
         n if named => format!("{} {n}", tr("Saison", "Season")),
