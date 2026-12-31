@@ -60,7 +60,7 @@ Follow your teams and leagues to see their matches for the week, with live score
 
 ### Progress
 
-Bunker is in active development, and the first release isn't out yet.
+Bunker is in active development, so expect bugs.
 
 | Feature | Status |
 |:--|:--|
@@ -70,19 +70,30 @@ Bunker is in active development, and the first release isn't out yet.
 | Requests | Working, in testing |
 | Trailers inside the app | Working, in testing |
 | Calendar, Collections and History | Working, in testing |
+| Update checker | Working, in testing |
+| Packages for Arch, Debian, Ubuntu and Fedora, and a Flatpak | Working, in testing |
 | Watching several channels at once | Planned, and off unless you turn it on |
-| Update checker | Planned |
-| Packages for all major distros | Planned |
 
 ## Install
 
-There are no packages yet, so for now you build Bunker from source. You need:
+Bunker needs a Wayland desktop and a graphics card with a Vulkan driver. Download the file for your distro, then run its command in the folder you saved it to.
 
-- a Wayland desktop
-- a graphics card with a Vulkan driver, such as `vulkan-radeon` for AMD
-- mpv 0.38 or later
+| Distro | Download | Command |
+|:--|:--|:--|
+| Arch, CachyOS, EndeavourOS | [bunker-x86_64.pkg.tar.zst](https://github.com/n4g3sy/bunker/releases/latest/download/bunker-x86_64.pkg.tar.zst) | `sudo pacman -U bunker-x86_64.pkg.tar.zst` |
+| Debian 13, Ubuntu 26.04 or later | [bunker-amd64.deb](https://github.com/n4g3sy/bunker/releases/latest/download/bunker-amd64.deb) | `sudo apt install ./bunker-amd64.deb` |
+| Fedora | [bunker-x86_64.rpm](https://github.com/n4g3sy/bunker/releases/latest/download/bunker-x86_64.rpm) | `sudo dnf install ./bunker-x86_64.rpm` |
+| Any other, including Ubuntu 24.04 | [bunker.flatpak](https://github.com/n4g3sy/bunker/releases/latest/download/bunker.flatpak) | `flatpak install --user bunker.flatpak` |
 
-On Arch Linux:
+When it opens, enter your Silo server's address and sign in. Then open Live TV to add a playlist.
+
+Bunker checks for a new version once a day and puts a dot on **Settings** when there is one. **Settings > About** links to the download. It never installs anything itself, and you can turn the check off there.
+
+<details>
+<summary><b>Build from source</b></summary>
+<br>
+
+You need mpv 0.38 or later. On Arch Linux:
 
 ```bash
 sudo pacman -S --needed base-devel clang cmake git mold rustup wayland-protocols \
@@ -93,7 +104,7 @@ rustup toolchain install
 cargo run --release -p bunker
 ```
 
-When it opens, enter your Silo server's address and sign in. Then open Live TV to add a playlist.
+</details>
 
 ## Setup
 
@@ -134,7 +145,7 @@ HolyArrs is the only one tested with Bunker so far.
 
 ### Trailers inside the app
 
-Trailers come from YouTube. To watch them in Bunker, install [yt-dlp](https://github.com/yt-dlp/yt-dlp) and [Deno](https://deno.com). On Arch Linux:
+Trailers come from YouTube. To watch them in Bunker, install [yt-dlp](https://github.com/yt-dlp/yt-dlp) and [Deno](https://deno.com). The Flatpak already includes them. On Arch Linux:
 
 ```bash
 sudo pacman -S --needed yt-dlp deno
