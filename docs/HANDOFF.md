@@ -12,7 +12,7 @@ A native Linux app, mostly Rust, that plays films and series from a [Silo](https
 |:--|:--|
 | The app of [Rushes](https://github.com/Xeriioo/rushes) | Imported with its history at `929e0d0` and renamed. Its icon stays until Bunker's is chosen. Its tests that need a graphics card or a Silo server have not been run |
 | `crates/tv` | Reads M3U playlists and XMLTV guides, and pairs channels with guides. Tells stations from headings and from event channels without an event |
-| `crates/feeds` | Playlists from a link or a file, Xtream logins, guides from a link or a file. Keeps the last good copy in SQLite. One real playlist (20,013 channels) and guide (656,843 programmes) load in 3.5 s with 29 MB of memory at most, and 98 % of the channels find their guide. Links and Xtream were tried against an invented server only. `feeds::espn` fetches matches, and does not keep them yet |
+| `crates/feeds` | Playlists from a link or a file, Xtream logins, guides from a link or a file. Keeps the last good copy in SQLite. A large real playlist and guide load in 3.5 s with 29 MB of memory at most, and 98 % of the channels find their guide. Links and Xtream were tried against an invented server only. `feeds::espn` fetches matches, and does not keep them yet |
 | `crates/sport` | Given a match and the channels, says which show it, how sure it is and why, with channels that show the same thing put together. How well it does is in `docs/match-data.md` |
 | `docs/design` | First design: seven screens, a brand board and three logo options. **Not approved. The owner wants the UI redone** |
 | `brand/src/build.py` | Draft that draws logo option A, a README header and buttons. The logo is not chosen and its pictures were never reviewed |

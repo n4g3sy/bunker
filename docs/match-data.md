@@ -57,10 +57,10 @@ TheSportsDB returned a coming event for Super League (rugby), MotoGP, Supercars,
 
 ## Matching against a real playlist
 
-`tv` and `sport` ran unchanged on one real playlist (about 20,000 channels) and its guide (about 637,000 programmes in the hours kept), with 475 ESPN matches from 20 to 22 December 2026. The guide loads in 2.1 seconds.
+`tv` and `sport` ran unchanged on one large real playlist and its guide, with 475 ESPN matches from 20 to 22 December 2026. The guide loads in 2.1 seconds.
 
 - The Big Bash, NBL and NBA matches looked at landed on plausible channels. No stream was opened.
-- Some playlists carry ESPN's match number in `tvg-id` (`teamarr-event-<number>`). All 243 numbers in this one exist at ESPN. That join is exact and should come first.
+- Some playlists carry ESPN's match number in `tvg-id` (`teamarr-event-<number>`). Every number in this one exists at ESPN. That join is exact and should come first.
 - Those numbers also test the name matching. Of 452 tagged channels in the period, names alone found 214 and missed 238. They also put 15 on a wrong match.
 
 Since then `sport` was changed to fix what that showed. Measured again on the same files, with 629 matches of every board in `feeds::espn` from 20 to 22 December 2026:
@@ -70,7 +70,7 @@ Since then `sport` was changed to fix what that showed. Measured again on the sa
 | Numbered channels found by name alone | 214 of 452 | 472 of 472 |
 | Put on a wrong match by name alone | 15 | 7, none of them called sure |
 | Time for one match | 0.1 s | 0.01 s, after 2 s to prepare the guide |
-| The match with the most channels | 620 in one list | 682 in 31 groups |
+| The match with the most channels | one list of hundreds | 31 groups |
 
 - A number in `tvg-id` settles the match, so with the numbers in use those 7 do not happen. They are teams with a men's and a women's match on the same days, names like "Florida" beside "Florida A&M", and "Southern" in "Southern Utah".
 - This is the playlist that the rules were made with. Its numbered channels are nearly all American, and take their names from ESPN's. Expect less from another playlist.
