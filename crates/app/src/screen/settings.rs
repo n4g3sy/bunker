@@ -47,7 +47,7 @@ const PLAYBACK: usize = 0;
 const WIDTH: f32 = 900.;
 
 /// What the user agrees to when a browser is chosen.
-const TRAILERS: [(&str, &str); 2] = [
+const TRAILERS: [(&str, &str); 3] = [
     (
         "Bunker lit les bandes-annonces avec yt-dlp, que YouTube refuse parfois sans connexion. Choisissez le \
          navigateur où vous êtes connecté : yt-dlp s’en sert seulement quand YouTube refuse.",
@@ -59,6 +59,10 @@ const TRAILERS: [(&str, &str); 2] = [
          pas. YouTube peut limiter un compte utilisé ainsi : un compte à part est plus sûr.",
         "This lets yt-dlp read all the cookies of that browser, on this PC. Bunker does not read or keep them. YouTube \
          may restrict an account used this way, so a spare one is safer.",
+    ),
+    (
+        "Pour Chrome, Helium et les navigateurs semblables, yt-dlp a aussi besoin du paquet python-secretstorage.",
+        "For Chrome, Helium and similar browsers, yt-dlp also needs the python-secretstorage package.",
     ),
 ];
 
@@ -331,7 +335,21 @@ impl Screen {
                 note: Some(tr("Se règlent dans la page Direct", "Managed on the Live TV page").into()),
                 control: Some(open.into_any_element()),
             };
-            page = page.child(title(tr("Direct", "Live TV")).pt(px(16.))).child(card(vec![lists]));
+            let thanks = tr(
+                "Bunker utilise l’API de TMDB, mais n’est ni approuvé ni certifié par TMDB.",
+                "This product uses the TMDB API but is not endorsed or certified by TMDB.",
+            );
+            let thanks = div()
+                .pt(px(16.))
+                .px(px(4.))
+                .flex()
+                .items_center()
+                .gap(px(12.))
+                .body(13.5)
+                .text_color(night::muted())
+                .child(ui::icon("tmdb", 30., gpui::rgb(0x01b4e4)).w(px(42.)))
+                .child(thanks);
+            page = page.child(title(tr("Direct", "Live TV")).pt(px(16.))).child(card(vec![lists])).child(thanks);
         } else {
             if here == SUBTITLES {
                 page = page.child(self.subtitles_shown(width, window, cx));

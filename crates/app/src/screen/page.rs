@@ -3,7 +3,7 @@
 use gpui::prelude::*;
 use gpui::{
     AnyElement, Context, FontWeight, MouseButton, MouseDownEvent, SharedString, Window, div, linear_color_stop,
-    linear_gradient, px,
+    linear_gradient, px, rgb,
 };
 use library::Title;
 use library::db::Mark;
@@ -52,6 +52,23 @@ fn on_imdb(id: &str) -> Option<String> {
 
 fn heading(name: impl Into<SharedString>) -> gpui::Div {
     div().pb(px(14.)).heading(20., "Geist T18").text_color(night::ink()).child(name.into())
+}
+
+/// The mark of a site that rates titles. The one of TMDB is its own, which it asks to be shown. The star and the tomato
+/// are ours: IMDb and Rotten Tomatoes keep their logos to those they allow.
+fn site(name: &str) -> AnyElement {
+    let mark = |glyph, color| icon(glyph, 19., rgb(color));
+    match name.to_lowercase().as_str() {
+        "imdb" => mark("star", 0xf5c518).into_any_element(),
+        "tmdb" => mark("tmdb", 0x01b4e4).w(px(26.)).into_any_element(),
+        "rt" | "rotten tomatoes" => div()
+            .relative()
+            .size(px(19.))
+            .child(mark("tomato", 0xf0442e))
+            .child(mark("stalk", 0x5bb450).absolute().inset_0())
+            .into_any_element(),
+        _ => div().body(13.).text_color(night::muted()).child(name.to_owned()).into_any_element(),
+    }
 }
 
 impl Screen {
@@ -201,14 +218,13 @@ impl Screen {
         let score = |name: &str, value: String| {
             div()
                 .flex()
-                .items_baseline()
-                .gap(px(7.))
-                .h(px(32.))
-                .line_height(px(32.))
+                .items_center()
+                .gap(px(8.))
+                .h(px(34.))
                 .px(px(12.))
                 .rounded(px(10.))
                 .bg(night::control())
-                .child(div().body(13.).text_color(night::muted()).child(name.to_owned()))
+                .child(site(name))
                 .child(div().medium(15.).font_weight(FontWeight::SEMIBOLD).text_color(night::ink()).child(value))
         };
         let scores: Vec<_> = sheet.ratings.iter().filter(|_| here).map(|(n, v)| score(n, data::score(v))).collect();

@@ -12,6 +12,7 @@
 | `crates/ui/fonts` | [Geist](https://github.com/vercel/geist-font) by Vercel and basement.studio | OFL-1.1 (`crates/ui/fonts/OFL.txt`) | `Geist-T*`: tighter advance widths, made by `scripts/tight-fonts.py`, because GPUI has no letter spacing |
 | `crates/ui/fonts` | [Atkinson Hyperlegible Next](https://github.com/googlefonts/atkinson-hyperlegible-next) by the Braille Institute, [Noto Serif](https://github.com/notofonts/latin-greek-cyrillic) | OFL-1.1 (`crates/ui/fonts/OFL.txt`) | For subtitles |
 | `crates/ui/icons` | [Lucide](https://lucide.dev), adapted | ISC | Sizes and strokes |
+| `crates/ui/icons/tmdb.svg` | The logo of [TMDB](https://www.themoviedb.org/about/logos-attribution), a trademark of TMDB | Used under their attribution rules | Drawn in one of its approved colours |
 | `crates/app/assets/welcome.jpg` | A frame of [Tears of Steel](https://mango.blender.org), (CC) Blender Foundation | CC-BY-3.0 | One frame, compressed again |
 | `docs/img` | Captures of the app with the open movies of the [Blender Foundation](https://www.blender.org/about/) and [Blender Studio](https://studio.blender.org/remixing/): Sintel, Tears of Steel, Sprite Fright, Cosmos Laundromat, Charge, Spring, Wing It!, Big Buck Bunny, Elephants Dream | CC-BY | Posters, logos and stills, inside the interface |
 
