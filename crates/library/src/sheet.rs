@@ -49,8 +49,9 @@ pub struct Member {
     pub name: String,
     pub role: String,
     pub photo: Option<Art>,
-    /// Its identifier on TMDB. Empty when the server has none.
+    /// Its identifiers on the sites that know it. Empty when the server has none.
     pub tmdb: String,
+    pub imdb: String,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -169,6 +170,7 @@ impl Db {
                     role: row.get(2)?,
                     photo: art(row, 3)?,
                     tmdb: String::new(),
+                    imdb: String::new(),
                 })
             })?;
             sheet.cast = members.collect::<rusqlite::Result<_>>()?;
@@ -318,6 +320,7 @@ fn about(sheet: &mut Sheet, detail: ItemDetail) {
     for member in &mut sheet.cast {
         let known = detail.cast.iter().find(|c| c.person_id.as_ref() == Some(&member.id));
         member.tmdb = known.and_then(|c| c.tmdb_id.clone()).unwrap_or_default();
+        member.imdb = known.and_then(|c| c.imdb_id.clone()).unwrap_or_default();
     }
     sheet.tmdb = detail.card.tmdb_id.clone().unwrap_or_default();
     sheet.imdb = detail.card.imdb_id.clone().unwrap_or_default();

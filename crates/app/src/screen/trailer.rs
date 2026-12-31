@@ -37,7 +37,7 @@ fn find(address: &str) -> std::io::Result<(String, Option<String>)> {
         .args(["--format", "bv*[height<=1080]+ba/b[height<=1080]/b", "--get-url", "--", address])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .spawn()?;
     let since = Instant::now();
     while asked.try_wait()?.is_none() {
@@ -51,7 +51,11 @@ fn find(address: &str) -> std::io::Result<(String, Option<String>)> {
     let answer = asked.wait_with_output()?;
     let text = String::from_utf8_lossy(&answer.stdout);
     let mut found = text.lines().filter(|l| answer.status.success() && l.starts_with("https://")).map(str::to_owned);
-    let picture = found.next().ok_or(std::io::ErrorKind::NotFound)?;
+    let Some(picture) = found.next() else {
+        let said = String::from_utf8_lossy(&answer.stderr);
+        let refused = said.contains("Sign in to confirm");
+        return Err(if refused { std::io::ErrorKind::PermissionDenied } else { std::io::ErrorKind::NotFound }.into());
+    };
     Ok((picture, found.next()))
 }
 
@@ -74,6 +78,14 @@ impl Screen {
                 }
             };
             _ = this.update(cx, |this, cx| match (found, engine) {
+                (Err(error), _) if error.kind() == std::io::ErrorKind::PermissionDenied => {
+                    let text = tr(
+                        "YouTube demande de se connecter : la bande-annonce s’ouvre dans le navigateur.",
+                        "YouTube asks for a sign-in, so the trailer opens in your browser.",
+                    );
+                    this.complain(text, cx);
+                    this.trailer_outside(cx);
+                }
                 (Ok(found), Some(engine)) => this.start_trailer(found, engine, cx),
                 _ => this.trailer_outside(cx),
             });
