@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use silo::downloads::Device;
 use silo::events::Notice;
 use silo::settings::{AUDIO_LANGUAGE, SUBTITLE_MODE};
-use silo::types::{CalendarEvent, EffectiveSettingValue, MediaRequest};
+use silo::types::{EffectiveSettingValue, MediaRequest};
 use silo::{Change, Client, Proof, Tokens, Url};
 use tokio::runtime::Runtime;
 use tokio::sync::{Notify, mpsc, watch};
@@ -101,7 +101,6 @@ pub struct Asked {
 pub struct Content {
     pub library: Library,
     pub requests: Asked,
-    pub calendar: Vec<CalendarEvent>,
     pub collections: Vec<sync::Collection>,
     /// The server gave its whole catalog, once at least: an empty library is really empty.
     pub whole: bool,
@@ -585,7 +584,6 @@ pub fn show(db: &Db, news: &Teller) {
         Ok(Content {
             library: db.read()?,
             requests: asked(db)?,
-            calendar: db.note(sync::CALENDAR)?.unwrap_or_default(),
             collections: db.note(sync::COLLECTIONS)?.unwrap_or_default(),
             whole: db.note::<Option<SystemTime>>(LISTED)?.is_some(),
             keeps: db.note(KEEPS)?.unwrap_or(false),

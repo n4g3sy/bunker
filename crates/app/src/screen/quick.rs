@@ -53,9 +53,7 @@ struct Row {
 
 impl Screen {
     pub(super) fn right_click(&mut self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
-        if self.wake(cx) {
-            return;
-        }
+        self.wake();
         if self.state.view == View::Title {
             if let Some(k) = self.motion.card_at(at.x.into(), at.y.into()) {
                 self.open_episode_menu(k, at, window, cx);
@@ -106,11 +104,18 @@ impl Screen {
             }
             return;
         }
-        let title = match self.state.open {
-            true => self.state.hot,
-            false => self.state.row.get(self.state.focus).copied(),
+        if self.fronted() {
+            let spot = self.spots.at().filter(|id| id.0 != "hero");
+            let Some((title, b)) = spot.and_then(|id| Some((id.1, self.spots.place(id)?))) else { return };
+            self.open_quick(title, gpui::point(b.center().x, b.top() + b.size.height * 0.4), window, cx);
+            if let Some(quick) = &mut self.quick {
+                quick.hot = Some(0);
+            }
+            return;
+        }
+        let Some((title, poster)) = self.state.hot.and_then(|k| Some((k, self.motion.posters.get(&k)?))) else {
+            return;
         };
-        let Some((title, poster)) = title.and_then(|k| Some((k, self.motion.posters.get(&k)?))) else { return };
         let b = self.motion.poster_box(poster);
         self.open_quick(title, gpui::point(px(b.x + b.w * 0.5), px(b.y + b.h * 0.4)), window, cx);
         if let Some(quick) = &mut self.quick {

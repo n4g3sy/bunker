@@ -6,7 +6,6 @@ use ui::theme::{Type, theme};
 use ui::{Caption, Paragraph, Tile, art};
 
 use super::Screen;
-use crate::data;
 use crate::layout::{self, POSTER_H};
 use crate::motion::Poster;
 use crate::state::{Page, View};
@@ -36,7 +35,7 @@ impl Screen {
             .h(px((f.h - top).max(0.)))
             .overflow_hidden()
             .children(posters)
-            .when(self.shown.is_wall() || self.state.open, |d| d.child(ui::veil(self.motion.scroll(), cx)))
+            .when(self.state.open, |d| d.child(ui::veil(self.motion.scroll(), cx)))
     }
 
     fn poster(
@@ -59,10 +58,8 @@ impl Screen {
         let image = film.poster.as_ref().and_then(|a| art::get(a, DECODED.0, DECODED.1, window, cx));
         let missing = image.is_none() && poster.caption.alpha() < 0.5;
         let caption = poster.caption.alpha();
-        let walled = self.shown.is_wall();
         let wide = match self.shown {
             Page::Person | Page::Collections => layout::SHELF_W,
-            _ if walled => self.motion.wall.width(),
             _ => layout::POSTER_W,
         };
         let away = self.offline && !film.here;
@@ -81,15 +78,6 @@ impl Screen {
                 at: (0., POSTER_H * s + 9.),
                 color: Rgba { a: t.fg.a * caption, ..t.fg }.into(),
             });
-            if walled {
-                tile.captions.push(Caption {
-                    text: data::under(film).into(),
-                    size: 12.5,
-                    width: wide,
-                    at: (0., POSTER_H * s + 28.),
-                    color: Rgba { a: t.muted.a * caption, ..t.muted }.into(),
-                });
-            }
         }
         // Without artwork the title says what it is.
         let name = missing.then(|| {

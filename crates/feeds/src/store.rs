@@ -17,7 +17,7 @@ use crate::xtream::Login;
 use crate::{Error, Origin, Place, Result};
 
 /// Each step brings the schema from its index to the next version. Never edit one that was released.
-const STEPS: [&str; 1] = [include_str!("schema.sql")];
+const STEPS: [&str; 2] = [include_str!("schema.sql"), include_str!("watched.sql")];
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Source {
@@ -150,12 +150,16 @@ impl Store {
 
     /// The channels of a source, in the order of its playlist.
     pub fn channels(&self, source: i64) -> Result<Vec<Channel>> {
-        let mut all = self.0.prepare_cached(
+        self.some_channels("WHERE source = ?1 ORDER BY place", params![source])
+    }
+
+    fn some_channels(&self, which: &str, with: &[&dyn rusqlite::ToSql]) -> Result<Vec<Channel>> {
+        let mut all = self.0.prepare_cached(&format!(
             "SELECT name, address, guide_id, guide_name, number, logo, groups, shift,
                     catchup, catchup_source, catchup_days, headers
-             FROM channel WHERE source = ?1 ORDER BY place",
-        )?;
-        let channels = all.query_map([source], |row| {
+             FROM channel {which}"
+        ))?;
+        let channels = all.query_map(with, |row| {
             let headers: Vec<(String, String)> = list(row, 11)?;
             let source: Option<String> = row.get(9)?;
             let days = row.get(10)?;
@@ -177,6 +181,32 @@ impl Store {
             })
         })?;
         channels.collect::<rusqlite::Result<Vec<_>>>().map_err(Error::from)
+    }
+
+    /// The first `count` channels of a source.
+    pub fn first_channels(&self, source: i64, count: usize) -> Result<Vec<Channel>> {
+        self.some_channels("WHERE source = ?1 ORDER BY place LIMIT ?2", params![source, count as i64])
+    }
+
+    /// Remembers that a channel was watched. By its name: a playlist that is refreshed gives new places.
+    pub fn watched(&self, source: i64, name: &str, at: Timestamp) -> Result<()> {
+        self.0.execute(
+            "INSERT INTO watched VALUES (?1, ?2, ?3) ON CONFLICT DO UPDATE SET at = excluded.at",
+            params![source, name, at.as_second()],
+        )?;
+        Ok(())
+    }
+
+    /// The channels watched last that are still in their playlist, with their source.
+    pub fn last_watched(&self, count: usize) -> Result<Vec<(i64, Channel)>> {
+        let mut all = self.0.prepare_cached("SELECT source, name FROM watched ORDER BY at DESC, name LIMIT ?1")?;
+        let names = all.query_map([count as i64], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        let mut found = Vec::new();
+        for (source, name) in names.collect::<rusqlite::Result<Vec<(i64, String)>>>()? {
+            let same = "WHERE source = ?1 AND name = ?2 ORDER BY place LIMIT 1";
+            found.extend(self.some_channels(same, params![source, name])?.into_iter().map(|c| (source, c)));
+        }
+        Ok(found)
     }
 
     // ---- guides --------------------------------------------------------------------------

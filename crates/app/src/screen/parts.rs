@@ -257,12 +257,10 @@ impl Screen {
         let t = theme(cx);
         let page = m.page.alpha();
         let content = match self.shown {
-            Page::Home if page > 0.02 => Some(self.home_page(page, window, cx).into_any_element()),
             Page::Settings if page > 0.02 => Some(self.settings(page, window, cx)),
             Page::Collections if page > 0.02 => Some(self.collections_page(page, window, cx)),
             Page::ThisPc if page > 0.02 => Some(self.pc_page(page, window, cx)),
             Page::Requests if page > 0.02 => Some(self.requests_page(page, window, cx)),
-            Page::Films | Page::Series if page > 0.02 => Some(self.browse_page(page, window, cx)),
             Page::Person if page > 0.02 => Some(self.person_page(page, window, cx)),
             Page::Calendar if page > 0.02 => Some(self.calendar_page(page, window, cx)),
             Page::History if page > 0.02 => Some(self.history_page(page, window, cx)),
@@ -287,9 +285,6 @@ impl Screen {
                 };
                 div().absolute().left(px(LEFT)).top(px(98.)).body(16.).text_color(t.muted).child(text)
             });
-        let head = m.wall_head.alpha();
-        // It leaves with its page: over the next one it would name something else.
-        let head = (head > 0.02 && self.shown.is_wall()).then(|| self.browse_head(head, cx));
         let hovered = window.use_keyed_state("grip-hover", cx, |_, _| false);
         let wide = use_spring("grip-width", if *hovered.read(cx) { 60. } else { 40. }, Tune::PANEL, window, cx);
         let grip = m.grip.alpha();
@@ -306,7 +301,6 @@ impl Screen {
             .children(content)
             .children(edge)
             .children(nothing)
-            .children(head)
             .child(
                 // Under the handle, not behind it.
                 div()
@@ -338,11 +332,8 @@ impl Screen {
                         .on_click(cx.listener(|this, _, window, cx| {
                             if this.state.view == View::Title {
                                 this.unfold(!this.state.open, cx);
-                            } else if this.state.view != View::Home {
-                            } else if this.state.open {
+                            } else if this.state.view == View::Home {
                                 this.close(window, cx);
-                            } else {
-                                this.open(cx);
                             }
                         }))
                         .child(

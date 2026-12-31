@@ -2,6 +2,8 @@
 
 One picture, one drawer. The film fills the window; everything else lives in a drawer that rises, sinks or leaves.
 
+Home, movies, shows and live TV have the new design instead: a menu on the left, pages that scroll, and the colours of `crates/ui/src/night.rs`. The other pages will follow.
+
 ## Rules
 
 - The film is always the bottom layer. Never design video on top of UI.
@@ -73,8 +75,8 @@ Over the picture and in the player, text and controls are always the dark theme'
 
 | Screen | What to notice |
 |---|---|
-| Home | The focused poster stands out of the drawer. Hover moves the focus, the picture follows. The logo of the film instead of its title when there is one |
-| Home drawer | Continue, recently added, requests with their progress, coming soon, short films with their end time, collections |
+| Home | The film that came last, large, with Play, Details and the watchlist. Next to it, what is on now: the channels watched last, then the first of the playlist. Under them, what is under way and what came last |
+| Movies, shows | All the posters, narrowed by genre, by decade and to what was not watched, in four orders |
 | Films, series | Rows and genres first. The wall of all the titles is one click away. Filtering rearranges the posters by springs, they do not blink |
 | Collections | Large names. Pointing at one gathers its posters |
 | Title | The poster travelled here from the row. Scenes, cast, details in the drawer. A scene grows into the picture. A season that is not on Silo can be requested there |

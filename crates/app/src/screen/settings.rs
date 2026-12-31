@@ -320,7 +320,7 @@ impl Screen {
             0 => {
                 let next = [tr("Attendre", "Wait"), "5 s", "10 s"];
                 let at = NEXT.iter().position(|n| *n == s.next).unwrap_or(2);
-                let animate = tr("Animer l’image sur l’accueil", "Animate the picture on the home screen");
+                let animate = tr("Animer l’image des titres", "Play the film behind its page");
                 vec![
                     self.toggle(
                         tr("Reprendre là où je me suis arrêté", "Resume where I left off"),
@@ -352,10 +352,7 @@ impl Screen {
                     ),
                     self.knob_line(Knob::Quality, cx),
                     Line {
-                        note: Some(
-                            tr("Le film tourne sans le son derrière la page", "The film runs behind the page, silent")
-                                .into(),
-                        ),
+                        note: Some(tr("Sans le son, derrière la fiche", "Silent, on the page of a title").into()),
                         ..self.toggle(animate, s.animate, |s, on| s.animate = on > 0, cx)
                     },
                 ]

@@ -5,6 +5,7 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{Bounds, Context, Pixels, Window, canvas, outline, px};
+use ui::night;
 use ui::theme::theme;
 
 use super::Screen;
@@ -20,6 +21,8 @@ const POSTERS: &str = "poster";
 /// What stays visible above and below the chosen thing.
 const ABOVE: f32 = 128.;
 const BELOW: f32 = 84.;
+/// The same above a line of the home page, for its heading.
+const HEADING: f32 = 70.;
 /// The mark around it.
 const AWAY: f32 = 4.;
 const THICK: f32 = 2.;
@@ -49,9 +52,13 @@ impl Spots {
         self.at.take().is_some()
     }
 
-    #[cfg(test)]
     pub fn at(&self) -> Option<Id> {
         self.at
+    }
+
+    /// Where a thing was in the last frame.
+    pub fn place(&self, id: Id) -> Option<Bounds<Pixels>> {
+        self.seen.borrow().iter().find(|s| s.id == id).map(|s| s.bounds)
     }
 
     pub fn is_at(&self, id: Id) -> bool {
@@ -93,12 +100,7 @@ fn nearest<T: Copy>(from: Bounds<Pixels>, all: impl Iterator<Item = (T, Bounds<P
 impl Screen {
     /// Whether the open page is walked through like this.
     pub(super) fn walks(&self) -> bool {
-        self.state.open
-            && match self.state.page {
-                Page::Home | Page::Person => true,
-                Page::Films | Page::Series => !self.state.walled(),
-                _ => false,
-            }
+        self.state.open && self.state.page == Page::Person
     }
 
     /// Put in a thing of a page, makes it one that the arrows reach. `line` is its place in a line that goes
@@ -112,6 +114,7 @@ impl Screen {
         act: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
     ) -> gpui::AnyElement {
         let (seen, on, color) = (self.spots.seen.clone(), self.spots.is_at(id), theme(cx).fg);
+        let color = if self.fronted() { night::ring() } else { color };
         let act: Act = Rc::new(act);
         canvas(
             move |bounds, _, _| seen.borrow_mut().push(Spot { id, bounds, line, act }),
@@ -197,13 +200,42 @@ impl Screen {
         true
     }
 
-    fn stand_on(&mut self, at: Option<Id>) {
+    /// On the home page, which scrolls by itself.
+    pub(super) fn walk_home(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let all = std::mem::take(&mut *self.spots.seen.borrow_mut());
+        let here = self.spots.at.and_then(|id| all.iter().find(|s| s.id == id));
+        let places = || all.iter().enumerate().map(|(k, s)| (k, s.bounds));
+        let to = match (key, here) {
+            ("enter", Some(spot)) => {
+                let act = spot.act.clone();
+                return act(self, window, cx);
+            }
+            ("enter", None) => return,
+            // The first thing of the page, drawn first.
+            (_, None) => all.first(),
+            (_, Some(spot)) => nearest(spot.bounds, places(), key).map(|k| &all[k]),
+        };
+        let (page, at) = (self.front.home.bounds(), self.front.home.offset());
+        let max = self.front.home.max_offset().y;
+        let Some(spot) = to else {
+            // Nothing above the first line but the top of the page.
+            if key == "up" {
+                self.front.home.set_offset(gpui::point(px(0.), px(0.)));
+            }
+            return;
+        };
+        let over = (spot.bounds.top() - page.top() - px(HEADING)).min(px(0.));
+        let under = (spot.bounds.bottom() - page.bottom() + px(BELOW)).max(px(0.));
+        let shift = if over < px(0.) { over } else { under };
+        self.front.home.set_offset(gpui::point(px(0.), (at.y - shift).clamp(-max, px(0.))));
+        let id = spot.id;
+        self.stand_on(Some(id));
+    }
+
+    pub(super) fn stand_on(&mut self, at: Option<Id>) {
         self.spots.at = at;
         self.state.rail_open = false;
-        self.state.hot = at.filter(|id| id.0 == POSTERS).map(|id| id.1);
-        if let Some((group @ ("genres" | "makers"), k)) = at {
-            self.point_at_name(group, k);
-        }
+        self.state.hot = at.filter(|id| id.0 == POSTERS || id.0 == super::front::WALL).map(|id| id.1);
     }
 }
 

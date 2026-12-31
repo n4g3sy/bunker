@@ -121,6 +121,11 @@ impl Screen {
         self.changed(cx);
     }
 
+    /// The view that the search is over.
+    pub(super) fn found_from(&self) -> View {
+        self.find.before.as_ref().map_or(View::Home, |(view, _)| *view)
+    }
+
     /// What the field is for.
     fn ask_find(&mut self, joining: bool, typed: &str, cx: &mut Context<Self>) {
         self.find.joining = joining;

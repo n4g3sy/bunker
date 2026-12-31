@@ -68,6 +68,9 @@ pub(crate) fn create_core(cfg: &PlayerConfig, backend: Backend) -> Result<Mpv> {
             }
         }
         init.set_option("keep-open", "no")?;
+        // On its own it keeps up to 200 MiB of a film: ten seconds of the heaviest ones are enough.
+        init.set_option("demuxer-max-bytes", "96MiB")?;
+        init.set_option("demuxer-max-back-bytes", "16MiB")?;
         init.set_option("force-seekable", "no")?;
         match backend {
             Backend::Embedded => {
