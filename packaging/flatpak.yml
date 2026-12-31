@@ -1,0 +1,123 @@
+# `flatpak-builder --user --install --install-deps-from=flathub build packaging/flatpak.yml`
+id: io.github.n4g3sy.Bunker
+runtime: org.freedesktop.Platform
+runtime-version: '26.08'
+sdk: org.freedesktop.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+  # libclang, for the bindings of libmpv.
+  - org.freedesktop.Sdk.Extension.llvm22
+command: bunker
+
+finish-args:
+  - --share=ipc
+  - --share=network
+  - --socket=wayland
+  - --socket=pulseaudio
+  - --device=dri
+  # Game controllers.
+  - --device=input
+  # The folders of films. Read only: the app never changes a file of the user.
+  - --filesystem=host:ro
+  # The images kept from a film.
+  - --filesystem=xdg-pictures:create
+  - --talk-name=org.freedesktop.secrets
+  - --talk-name=org.freedesktop.Notifications
+
+cleanup:
+  - /include
+  - /lib/pkgconfig
+  - /share/man
+  - '*.a'
+  - '*.la'
+
+modules:
+  - name: libass
+    config-opts:
+      - --disable-static
+      - --enable-fontconfig
+    sources:
+      - type: git
+        url: https://github.com/libass/libass.git
+        tag: 0.17.5
+        commit: 4a05d8127f525943ebf45fdc6497c9e665947f0d
+
+  - name: libplacebo
+    buildsystem: meson
+    config-opts:
+      - -Dvulkan=disabled
+      - -Ddemos=false
+    sources:
+      - type: git
+        url: https://code.videolan.org/videolan/libplacebo.git
+        tag: v7.387.0
+        commit: 275f7dea27924cdd34ab2e6c20e448b6bc4fab65
+
+  # GBM, which the frames go through, comes with the DRM output of mpv, which wants these two.
+  - name: hwdata
+    buildsystem: autotools
+    sources:
+      - type: archive
+        archive-type: tar
+        url: https://api.github.com/repos/vcrhonek/hwdata/tarball/v0.414
+        sha256: 9e0f07fdc6c10582664eed4f924ad534b3ac7bdf172a70307b8a50b006e0bc74
+
+  - name: libdisplay-info
+    buildsystem: meson
+    sources:
+      - type: archive
+        url: https://gitlab.freedesktop.org/emersion/libdisplay-info/-/releases/0.4.0/downloads/libdisplay-info-0.4.0.tar.xz
+        sha256: 43b180baa143e2035654759d84e2b2f5ee77d5fe817c423838c7fe59c0d68459
+
+  # Only the library, without the player nor what the app does not use.
+  - name: mpv
+    buildsystem: meson
+    config-opts:
+      - -Dcplayer=false
+      - -Dlibmpv=true
+      - -Dbuild-date=false
+      - -Dlua=disabled
+      - -Djavascript=disabled
+      - -Dx11=disabled
+      - -Ddrm=enabled
+      - -Degl=enabled
+      - -Dgbm=enabled
+      - -Dvaapi=enabled
+      - -Dvaapi-drm=enabled
+      - -Dpulse=enabled
+      - -Dmanpage-build=disabled
+    sources:
+      - type: git
+        url: https://github.com/mpv-player/mpv.git
+        tag: v0.42.0
+        commit: b0841e8c4d156b8403dc1876c4cbd9011eb583f3
+
+  - name: bunker
+    buildsystem: simple
+    build-options:
+      append-path: /usr/lib/sdk/rust-stable/bin:/usr/lib/sdk/llvm22/bin
+      prepend-ld-library-path: /usr/lib/sdk/llvm22/lib
+      # Cargo brings what Cargo.lock names, each with its checksum.
+      build-args:
+        - --share=network
+      env:
+        CARGO_HOME: /run/build/bunker/cargo
+        # Each job links or compiles in several GB: the runner of GitHub dies with more.
+        CARGO_BUILD_JOBS: "2"
+        LIBCLANG_PATH: /usr/lib/sdk/llvm22/lib
+        # Takes the place of the flags of .cargo/config.toml, which ask for mold.
+        RUSTFLAGS: -Cforce-frame-pointers=no -Lnative=/app/lib
+        CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER: cc
+    build-commands:
+      - cargo build --release --locked -p bunker
+      - install -Dm755 target/release/bunker -t /app/bin/
+      - install -Dm644 data/io.github.n4g3sy.Bunker.desktop -t /app/share/applications/
+      - install -Dm644 data/io.github.n4g3sy.Bunker.svg -t /app/share/icons/hicolor/scalable/apps/
+      - install -Dm644 data/io.github.n4g3sy.Bunker.metainfo.xml -t /app/share/metainfo/
+      - install -Dm644 crates/ui/fonts/OFL.txt THIRD_PARTY.md LICENSE -t /app/share/licenses/io.github.n4g3sy.Bunker/
+    sources:
+      - type: dir
+        path: ..
+        skip:
+          - target
+          - .git

@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# cargo with the limits this host needs: one build at a time, low priority, few jobs, one shared target.
+# Usage: scripts/cargo build -p app
+set -euo pipefail
+export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$HOME/.cache/bunker-target}"
+export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-3}"
+mkdir -p "$CARGO_TARGET_DIR"
+exec 9>"$CARGO_TARGET_DIR/.bunker-lock"
+flock 9
+exec nice -n 15 ionice -c 3 cargo "$@"

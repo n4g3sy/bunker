@@ -1,0 +1,37 @@
+[package]
+name = "bunker"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Films and series, from Silo and from this PC"
+
+[dependencies]
+artwork.workspace = true
+ashpd.workspace = true
+async-io.workspace = true
+env_logger.workspace = true
+flume.workspace = true
+futures-lite.workspace = true
+gilrs.workspace = true
+gpui.workspace = true
+gpui_platform.workspace = true
+jiff.workspace = true
+library.workspace = true
+log.workspace = true
+mpris-server.workspace = true
+pc.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+player.workspace = true
+silo.workspace = true
+stage.workspace = true
+tokio.workspace = true
+ui.workspace = true
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
+mock-silo = { path = "../mock-silo" }
+
+[lints]
+workspace = true

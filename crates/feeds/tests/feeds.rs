@@ -1,0 +1,269 @@
+#![expect(clippy::unwrap_used, reason = "a test that cannot go on should panic")]
+
+use std::collections::HashMap;
+use std::io::{BufRead, BufReader, Write};
+use std::net::TcpListener;
+use std::os::unix::fs::PermissionsExt;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+
+use feeds::xtream::{self, Login};
+use feeds::{Error, Origin, Place, Refreshed, Store, refresh};
+use flate2::Compression;
+use flate2::write::GzEncoder;
+use jiff::Timestamp;
+use tv::guide::Window;
+use tv::playlist::Address;
+
+/// Status, headers and body.
+type Page = (u16, String, Vec<u8>);
+
+/// Answers each path with a status, headers and a body, and remembers what it was asked.
+#[derive(Clone)]
+struct Server {
+    at: String,
+    pages: Arc<Mutex<HashMap<String, Page>>>,
+    asked: Arc<Mutex<Vec<String>>>,
+}
+
+impl Server {
+    fn start() -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let at = format!("http://{}", listener.local_addr().unwrap());
+        let server = Self { at, pages: Arc::default(), asked: Arc::default() };
+        let answers = server.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                let mut head = String::new();
+                for line in BufReader::new(&stream).lines() {
+                    let line = line.unwrap();
+                    if line.is_empty() {
+                        break;
+                    }
+                    head += &(line + "\n");
+                }
+                let path = head.split(' ').nth(1).unwrap_or_default().to_owned();
+                let page = answers.pages.lock().unwrap().get(&path).cloned();
+                let (mut status, headers, mut body) = page.unwrap_or((404, String::new(), Vec::new()));
+                if status == 200 && head.contains("if-none-match: \"1\"") && headers.contains("\"1\"") {
+                    (status, body) = (304, Vec::new());
+                }
+                answers.asked.lock().unwrap().push(head);
+                let length = body.len();
+                _ = write!(
+                    stream,
+                    "HTTP/1.1 {status} X\r\n{headers}content-length: {length}\r\nconnection: close\r\n\r\n"
+                );
+                _ = stream.write_all(&body);
+            }
+        });
+        server
+    }
+
+    fn page(&self, path: &str, status: u16, headers: &str, body: impl Into<Vec<u8>>) {
+        self.pages.lock().unwrap().insert(path.into(), (status, headers.into(), body.into()));
+    }
+
+    fn link(&self, path: &str) -> Place {
+        Place::Web(Address::new(format!("{}{path}", self.at)))
+    }
+}
+
+struct Dir(PathBuf);
+
+impl Dir {
+    fn new(name: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!("bunker-feeds-{name}-{}", std::process::id()));
+        _ = std::fs::remove_dir_all(&dir);
+        Self(dir)
+    }
+
+    fn db(&self) -> PathBuf {
+        self.0.join("feeds.db")
+    }
+}
+
+impl Drop for Dir {
+    fn drop(&mut self) {
+        _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn at(s: &str) -> Timestamp {
+    s.parse().unwrap()
+}
+
+fn day() -> Window {
+    Window { from: at("2026-12-31T00:00:00Z"), to: at("2027-01-01T00:00:00Z") }
+}
+
+fn gz(text: &str) -> Vec<u8> {
+    let mut out = GzEncoder::new(Vec::new(), Compression::fast());
+    out.write_all(text.as_bytes()).unwrap();
+    out.finish().unwrap()
+}
+
+const LIST: &str = "#EXTM3U url-tvg=\"https://g.example/a.xml\"\n\
+#EXTINF:-1 tvg-id=\"cricket\" tvg-logo=\"https://i.example/c.png\" group-title=\"Sport;Australia\" catchup=\"default\" catchup-days=\"7\" catchup-source=\"https://h.example/{utc}\" tvg-shift=\"1\",Cricket\n\
+https://h.example/user/pass/1.ts|User-Agent=Player\n\
+#EXTINF:-1,Hoops\nhttps://h.example/user/pass/2.ts\n";
+
+const GUIDE: &str = r#"<tv>
+<programme channel="cricket" start="20261231110000 +0000"><title>Post-match</title></programme>
+<channel id="cricket"><display-name>Cricket</display-name><icon src="https://i.example/c.png"/></channel>
+<programme channel="cricket" start="20261231081500 +0000" stop="20261231113000 +0000"><title>Sixers v Thunder</title><desc>Live</desc><category>Cricket</category></programme>
+<programme channel="cricket" start="20261231081500 +0000" stop="20261231090000 +0000"><title>Same start</title></programme>
+<programme channel="cricket" start="20261231233000 +0000"><title>Late</title></programme>
+<programme channel="cricket" start="20270101003000 +0000" stop="20270101010000 +0000"><title>Tomorrow</title></programme>
+<programme channel="cricket" start="20250101000000 +0000" stop="20250101010000 +0000"><title>Old</title></programme>
+</tv>"#;
+
+#[tokio::test]
+async fn a_playlist_is_kept_as_it_was_written() {
+    let (dir, server) = (Dir::new("list"), Server::start());
+    server.page("/moved", 302, "location: /list?token=hidden\r\n", "");
+    server.page("/list?token=hidden", 200, "etag: \"1\"\r\n", LIST);
+    let store = Store::open(&dir.db()).unwrap();
+    let id = store.add("Mine", &Origin::Playlist(server.link("/moved"))).unwrap();
+    let client = feeds::fetch::client().unwrap();
+
+    let done = refresh(&client, &dir.db(), id, day()).await.unwrap();
+    let guides = vec![Address::new("https://g.example/a.xml")];
+    assert_eq!(done, Refreshed::Channels { count: 2, guides, account: None });
+    assert_eq!(store.channels(id).unwrap(), tv::playlist::parse(LIST).channels);
+    assert!(store.source(id).unwrap().refreshed.is_some());
+    assert!(!server.asked.lock().unwrap().iter().any(|a| a.contains("referer:")), "a referer would tell the address");
+
+    assert_eq!(refresh(&client, &dir.db(), id, day()).await.unwrap(), Refreshed::Same);
+    let mode = |path: PathBuf| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode(dir.db()), 0o600, "it holds logins");
+    assert_eq!(mode(dir.0.join("feeds.db-wal")), 0o600);
+}
+
+#[tokio::test]
+async fn a_bad_download_leaves_the_old_copy() {
+    let (dir, server) = (Dir::new("bad"), Server::start());
+    let store = Store::open(&dir.db()).unwrap();
+    let list = store.add("List", &Origin::Playlist(server.link("/list?password=hunter2"))).unwrap();
+    let guide = store.add("Guide", &Origin::Guide(server.link("/guide"))).unwrap();
+    let client = feeds::fetch::client().unwrap();
+    server.page("/list?password=hunter2", 200, "", LIST);
+    server.page("/guide", 200, "", gz(GUIDE));
+    refresh(&client, &dir.db(), list, day()).await.unwrap();
+    refresh(&client, &dir.db(), guide, day()).await.unwrap();
+
+    let half = gz(&GUIDE[..GUIDE.len() - 20]);
+    let cut = gz(GUIDE)[..150].to_vec();
+    for (status, body) in
+        [(200, b"<html>Sign in</html>".to_vec()), (403, vec![]), (500, vec![]), (200, half), (200, cut)]
+    {
+        server.page("/list?password=hunter2", status, "", if status == 200 { b"<html/>".to_vec() } else { vec![] });
+        server.page("/guide", status, "", body);
+        for id in [list, guide] {
+            let error = refresh(&client, &dir.db(), id, day()).await.unwrap_err();
+            assert!(!format!("{error} {error:?}").contains("hunter2"));
+        }
+    }
+    assert_eq!(store.channels(list).unwrap().len(), 2);
+    assert_eq!(store.programmes(guide, "cricket", day()).unwrap().len(), 3);
+    let empty = Window { from: at("2030-01-01T00:00:00Z"), to: at("2030-01-02T00:00:00Z") };
+    server.page("/guide", 200, "", GUIDE);
+    assert!(matches!(refresh(&client, &dir.db(), guide, empty).await, Err(Error::NoProgrammes)));
+    assert_eq!(store.programmes(guide, "cricket", day()).unwrap().len(), 3);
+}
+
+#[tokio::test]
+async fn nobody_there_is_offline() {
+    let dir = Dir::new("offline");
+    let store = Store::open(&dir.db()).unwrap();
+    let at = Place::Web(Address::new("http://127.0.0.1:1/hunter2"));
+    let id = store.add("List", &Origin::Playlist(at)).unwrap();
+    let error = refresh(&feeds::fetch::client().unwrap(), &dir.db(), id, day()).await.unwrap_err();
+    assert!(matches!(error, Error::Offline));
+    assert!(!format!("{:?}", store.sources().unwrap()).contains("hunter2"));
+}
+
+/// The database and the reader in memory must agree.
+#[test]
+fn a_guide_is_settled_like_the_one_in_memory() {
+    let mut store = Store::in_memory().unwrap();
+    let id = store.add("Guide", &Origin::Guide(Place::File("a.xml".into()))).unwrap();
+    let kept = store.put_guide(id, GUIDE.as_bytes(), day(), &Default::default()).unwrap();
+    assert_eq!((kept.stations, kept.programmes, kept.skipped), (1, 3, 0));
+    let whole = tv::guide::read(GUIDE.as_bytes(), day()).unwrap();
+    assert_eq!(store.programmes(id, "cricket", day()).unwrap(), whole.stations["cricket"].programmes);
+    assert_eq!(store.stations(id).unwrap().stations["cricket"].names, ["Cricket"]);
+
+    let ten = Window { from: at("2026-12-31T10:00:00Z"), to: at("2026-12-31T10:30:00Z") };
+    assert_eq!(store.programmes(id, "cricket", ten).unwrap()[0].title, "Sixers v Thunder", "already under way");
+    store.remove(id).unwrap();
+    assert!(store.programmes(id, "cricket", day()).unwrap().is_empty());
+    assert!(matches!(store.put_guide(id, GUIDE.as_bytes(), day(), &Default::default()), Err(Error::Gone)));
+}
+
+const USER: &str = "username=me&password=a%2Fb";
+
+#[tokio::test]
+async fn an_xtream_account_becomes_a_playlist() {
+    let (dir, server) = (Dir::new("xtream"), Server::start());
+    let api = |action: &str| format!("/player_api.php?{USER}{action}");
+    server.page(
+        &api(""),
+        200,
+        "",
+        r#"{"user_info":{"auth":1,"status":"Active","exp_date":"1830000000","max_connections":"2","allowed_output_formats":["m3u8","ts"]},"server_info":{}}"#,
+    );
+    server.page(
+        &api("&action=get_live_categories"),
+        200,
+        "",
+        r#"[{"category_id":"7","category_name":"Sport","parent_id":0}]"#,
+    );
+    server.page(
+        &api("&action=get_live_streams"),
+        200,
+        "",
+        r#"[{"num":1,"name":"Cricket","stream_id":101,"stream_icon":"https://i.example/c.png","epg_channel_id":"cricket","category_id":"7","tv_archive":1,"tv_archive_duration":"3"},
+            "nonsense", {"name":"No number"},
+            {"num":"2","name":"Hoops","stream_id":"102","stream_icon":"","epg_channel_id":null,"category_id":9,"tv_archive":0}]"#,
+    );
+    let login = Login::new(&format!("{}/", server.at), " me", "a/b").unwrap();
+    let store = Store::open(&dir.db()).unwrap();
+    let id = store.add("Account", &Origin::Xtream(login.clone())).unwrap();
+    assert_eq!(store.source(id).unwrap().origin, Origin::Xtream(login.clone()));
+    let client = feeds::fetch::client().unwrap();
+
+    let Refreshed::Channels { count: 2, guides, account: Some(account) } =
+        refresh(&client, &dir.db(), id, day()).await.unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!((account.expires, account.streams), (Some(1_830_000_000), Some(2)));
+    assert_eq!(guides[0].reveal(), format!("{}/xmltv.php?{USER}", server.at));
+    let channels = store.channels(id).unwrap();
+    assert_eq!(channels[0].address.reveal(), format!("{}/live/me/a%2Fb/101.ts", server.at));
+    assert_eq!(channels[0].groups, ["Sport"]);
+    assert_eq!(channels[0].catchup.as_ref().unwrap().days, Some(3));
+    assert_eq!((channels[1].number.as_deref(), &channels[1].logo, &channels[1].guide_id), (Some("2"), &None, &None));
+
+    for body in [r#"{"user_info":{"auth":0}}"#, r#"{"user_info":{"auth":"1","status":"Expired"}}"#] {
+        server.page(&api(""), 200, "", body);
+        assert!(matches!(xtream::account(&client, &login).await, Err(Error::Login)));
+    }
+    server.page(&api(""), 200, "", "[]");
+    assert!(matches!(xtream::account(&client, &login).await, Err(Error::Unexpected)));
+}
+
+#[test]
+fn logins_are_read_the_way_people_type_them() {
+    for server in ["h.example:8080", "http://h.example:8080/", "http://h.example:8080/player_api.php?username=x"] {
+        assert_eq!(Login::new(server, "a", "b").unwrap().server.reveal(), "http://h.example:8080", "{server}");
+    }
+    assert!(Login::new("ftp://h.example", "a", "b").is_err());
+    let link = Address::new("http://h.example/get.php?username=a&password=b%26c&type=m3u_plus");
+    let login = Login::from_link(&link).unwrap();
+    assert_eq!((login.server.reveal(), login.password.reveal()), ("http://h.example", "b&c"));
+    assert!(!format!("{login:?}").contains("b&c"));
+    assert_eq!(Login::from_link(&Address::new("http://h.example/list.m3u")), None);
+}

@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# fmt, clippy and tests of the crates that changed since main (or of the ones given as arguments).
+# The whole workspace is CI's job.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+if [ $# -gt 0 ]; then
+  crates=("$@")
+else
+  mapfile -t crates < <({ git diff --name-only main; git ls-files --others --exclude-standard; } |
+    sed -n 's#^crates/\([^/]*\)/.*#\1#p; s#^\(xtask\)/.*#\1#p' | sort -u)
+fi
+cargo fmt --all --check
+[ ${#crates[@]} -eq 0 ] && { echo "no crate changed"; exit 0; }
+args=(); for c in "${crates[@]}"; do
+  # A directory and its package may differ: the app is the `bunker` package.
+  manifest=crates/$c/Cargo.toml
+  [ -f "$manifest" ] || manifest=$c/Cargo.toml
+  args+=(-p "$(sed -n 's/^name = "\(.*\)"/\1/p;T;q' "$manifest")")
+done
+scripts/cargo clippy "${args[@]}" --all-targets -- -D warnings
+scripts/cargo nextest run "${args[@]}" --no-tests pass

@@ -57,18 +57,26 @@ TheSportsDB returned a coming event for Super League (rugby), MotoGP, Supercars,
 
 ## Matching against a real playlist
 
-`tv` and `sport` ran unchanged on one real playlist (about 20,000 channels) and its guide (about 637,000 programmes in the hours kept), with 475 ESPN matches from 20 to 22 December 2026. The guide loads in 2.1 seconds.
+`tv` and `sport` ran unchanged on one large real playlist and its guide, with 475 ESPN matches from 20 to 22 December 2026. The guide loads in 2.1 seconds.
 
 - The Big Bash, NBL and NBA matches looked at landed on plausible channels. No stream was opened.
-- Some playlists carry ESPN's match number in `tvg-id` (`teamarr-event-<number>`). All 243 numbers in this one exist at ESPN. That join is exact and should come first.
+- Some playlists carry ESPN's match number in `tvg-id` (`teamarr-event-<number>`). Every number in this one exists at ESPN. That join is exact and should come first.
 - Those numbers also test the name matching. Of 452 tagged channels in the period, names alone found 214 and missed 238. They also put 15 on a wrong match.
 
-To fix in `sport`:
+Since then `sport` was changed to fix what that showed. Measured again on the same files, with 629 matches of every board in `feeds::espn` from 20 to 22 December 2026:
 
-1. 235 of the 238 misses are women's matches. The league says "women" and the channel name does not, so the match is refused.
-2. Most of the wrong ones are college teams whose short names or nicknames overlap ("Eagles", "Broncos", "Texas" in "Texas A&M"). A nickname needs its league beside it.
-3. A big match is on hundreds of channels (620 for one, mostly local NBC stations). Group channels that share a guide, and rank them by the user's country.
-4. It takes about 0.1 seconds per match. Cut channel names and programmes into words once, not for every match.
+| | Before | After |
+|:--|--:|--:|
+| Numbered channels found by name alone | 214 of 452 | 472 of 472 |
+| Put on a wrong match by name alone | 15 | 7, none of them called sure |
+| Time for one match | 0.1 s | 0.01 s, after 2 s to prepare the guide |
+| The match with the most channels | one list of hundreds | 31 groups |
+
+- A number in `tvg-id` settles the match, so with the numbers in use those 7 do not happen. They are teams with a men's and a women's match on the same days, names like "Florida" beside "Florida A&M", and "Southern" in "Southern Utah".
+- This is the playlist that the rules were made with. Its numbered channels are nearly all American, and take their names from ESPN's. Expect less from another playlist.
+- A name without a date is never more than "likely": event channels keep the names of past matches.
+
+Measure your own files with `cargo run --release -p feeds --example matches -- list.m3u guide.xml.gz 2026-12-20 2026-12-21`. `SHOW=1` lists the mistakes, with the names of channels.
 
 ## Risk
 

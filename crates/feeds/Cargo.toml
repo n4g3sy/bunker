@@ -1,0 +1,24 @@
+[package]
+name = "feeds"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Playlists and guides: where they come from, how they are fetched, and the local copy of them"
+
+[dependencies]
+flate2.workspace = true
+jiff.workspace = true
+log.workspace = true
+reqwest.workspace = true
+rusqlite.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sport.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tv.workspace = true
+url.workspace = true
+
+[lints]
+workspace = true

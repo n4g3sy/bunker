@@ -1,0 +1,21 @@
+[package]
+name = "player"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Safe libmpv wrapper: typed commands and events, dma-buf frame producer"
+
+[dependencies]
+flume.workspace = true
+glow.workspace = true
+libloading.workspace = true
+libmpv2.workspace = true
+libmpv2-sys.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true

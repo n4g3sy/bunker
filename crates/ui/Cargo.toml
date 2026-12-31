@@ -1,0 +1,21 @@
+[package]
+name = "ui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Tokens, springs, controls and icons of Bunker"
+
+[dependencies]
+artwork.workspace = true
+gpui.workspace = true
+image = { version = "0.25", default-features = false }
+library.workspace = true
+log.workspace = true
+unicode-segmentation = "1"
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
+
+[lints]
+workspace = true
