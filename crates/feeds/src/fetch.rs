@@ -6,8 +6,9 @@ use std::path::Path;
 use std::time::Duration;
 
 use flate2::bufread::MultiGzDecoder;
+pub use reqwest::Client;
+use reqwest::StatusCode;
 use reqwest::header::{ETAG, HeaderMap, IF_MODIFIED_SINCE, IF_NONE_MATCH, LAST_MODIFIED};
-use reqwest::{Client, StatusCode};
 use tv::playlist::Address;
 use url::Url;
 
@@ -40,6 +41,25 @@ pub fn client() -> Result<Client> {
         // Otherwise a redirection tells the next server the address, and the login in it.
         .referer(false)
         .build()?)
+}
+
+/// Of the logo of a channel.
+const MOST_PICTURE: usize = 8 << 20;
+
+/// The bytes of the logo of a channel. It can be on any server: it is asked for without a login.
+pub async fn picture(client: &Client, address: &str) -> Result<Vec<u8>> {
+    let mut answer = client.get(web(&Address::new(address))?).timeout(Duration::from_secs(20)).send().await?;
+    if !answer.status().is_success() {
+        return Err(Error::Refused(answer.status().as_u16()));
+    }
+    let mut bytes = Vec::new();
+    while let Some(piece) = answer.chunk().await? {
+        if bytes.len() + piece.len() > MOST_PICTURE {
+            return Err(Error::TooBig);
+        }
+        bytes.extend_from_slice(&piece);
+    }
+    Ok(bytes)
 }
 
 /// The address, if it is one a file can be downloaded from.

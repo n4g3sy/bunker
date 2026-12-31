@@ -1,0 +1,100 @@
+//! What the pages of the channels are made of.
+
+use gpui::prelude::*;
+use gpui::{
+    AnyElement, App, Div, ElementId, Entity, FontWeight, MouseButton, Rgba, SharedString, Stateful, Window, div, px,
+};
+use library::Art;
+use ui::theme::Type;
+use ui::{TextField, art, icon, night};
+
+/// Something that is pressed, with the mouse or the keyboard.
+pub fn press(id: impl Into<ElementId>, name: impl Into<SharedString>) -> Stateful<Div> {
+    let id = id.into();
+    let selector = id.to_string();
+    div()
+        .id(id)
+        .debug_selector(|| selector)
+        .role(gpui::accesskit::Role::Button)
+        .aria_label(name.into())
+        .tab_index(0)
+        .flex_none()
+        .cursor_pointer()
+        .focus_visible(|s| s.border_2().border_color(night::ring()))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+}
+
+/// A square button with an icon.
+pub fn square(
+    id: &'static str,
+    name: &'static str,
+    glyph: &'static str,
+    side: f32,
+    (back, over, ink): (Rgba, Rgba, Rgba),
+) -> Stateful<Div> {
+    press(id, name)
+        .size(px(side))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(12.))
+        .bg(back)
+        .hover(move |s| s.bg(over))
+        .child(icon(glyph, 20., ink))
+}
+
+/// A button with words.
+pub fn action(id: &'static str, label: &'static str, main: bool) -> Stateful<Div> {
+    let (back, over) = if main { (night::blue(), night::blue()) } else { (night::control(), night::raised()) };
+    press(id, label)
+        .h(px(if main { 46. } else { 42. }))
+        .px(px(18.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .gap(px(8.))
+        .rounded(px(12.))
+        .bg(back)
+        .hover(move |s| s.bg(over))
+        .medium(14.5)
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(night::ink())
+        .child(label)
+}
+
+/// A field to search with.
+pub fn search(field: &Entity<TextField>, height: f32) -> Div {
+    div()
+        .h(px(height))
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap(px(10.))
+        .px(px(14.))
+        .rounded(px(13.))
+        .bg(night::card())
+        .medium(14.)
+        .text_color(night::ink())
+        .child(icon("search", 17., night::faint()))
+        .child(div().flex_1().min_w_0().h_full().child(field.clone()))
+}
+
+/// The logo of a channel, whole, in a box. Nothing until it is there.
+pub fn logo(logo: Option<&Art>, width: f32, height: f32, window: &Window, cx: &App) -> Option<AnyElement> {
+    let image = art::get(logo?, width, height, window, cx)?;
+    let natural = image.size(0);
+    let (w, h) = (natural.width.0.max(1) as f32, natural.height.0.max(1) as f32);
+    let ratio = (width / w).min(height / h);
+    Some(div().w(px(w * ratio)).h(px(h * ratio)).child(art::bare(image, 0.)).into_any_element())
+}
+
+/// How far something is, on a line.
+pub fn line(share: f32, height: f32, back: Rgba, full: Rgba) -> Div {
+    div()
+        .w_full()
+        .h(px(height))
+        .rounded(px(height / 2.))
+        .bg(back)
+        .overflow_hidden()
+        .child(div().h_full().w(gpui::relative(share.clamp(0., 1.))).bg(full))
+}

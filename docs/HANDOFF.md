@@ -14,6 +14,7 @@ A native Linux app, mostly Rust, that plays films and series from a [Silo](https
 | `crates/tv` | Reads M3U playlists and XMLTV guides, and pairs channels with guides. Tells stations from headings and from event channels without an event |
 | `crates/feeds` | Playlists from a link or a file, Xtream logins, guides from a link or a file. Keeps the last good copy in SQLite. A large real playlist and guide load in 3.5 s with 29 MB of memory at most, and 98 % of the channels find their guide. Links and Xtream were tried against an invented server only. `feeds::espn` fetches matches, and does not keep them yet |
 | `crates/sport` | Given a match and the channels, says which show it, how sure it is and why, with channels that show the same thing put together. How well it does is in `docs/match-data.md` |
+| `crates/app/src/live` | Live TV in the new look: add a playlist or an Xtream login, groups, search by channel or programme, and one channel at a time in the player, which comes back by itself when a stream drops. No favourites, no full guide and no multiview yet |
 | `docs/design` | First design: seven screens, a brand board and three logo options. **Not approved. The owner wants the UI redone** |
 | `brand/src/build.py` | Draft that draws logo option A, a README header and buttons. The logo is not chosen and its pictures were never reviewed |
 

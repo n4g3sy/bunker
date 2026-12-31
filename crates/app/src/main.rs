@@ -10,6 +10,7 @@ mod files;
 mod i18n;
 mod knob;
 mod layout;
+mod live;
 mod meter;
 mod motion;
 mod pad;
@@ -115,7 +116,7 @@ fn fetch(art: &Art) -> Result<Vec<u8>, artwork::Error> {
         Art::File(path) => Ok(std::fs::read(path)?),
         // The sheet of the sample is a file.
         Art::Part(sheet, _) => Ok(std::fs::read(sheet.path())?),
-        Art::Silo(_) => Err(artwork::Error::Missing),
+        Art::Silo(_) | Art::Web(_) => Err(artwork::Error::Missing),
         Art::Welcome => Ok(backend::WELCOME.to_vec()),
     }
 }

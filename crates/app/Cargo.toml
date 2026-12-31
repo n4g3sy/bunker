@@ -11,6 +11,7 @@ artwork.workspace = true
 ashpd.workspace = true
 async-io.workspace = true
 env_logger.workspace = true
+feeds.workspace = true
 flume.workspace = true
 futures-lite.workspace = true
 gilrs.workspace = true
@@ -27,6 +28,7 @@ player.workspace = true
 silo.workspace = true
 stage.workspace = true
 tokio.workspace = true
+tv.workspace = true
 ui.workspace = true
 
 [dev-dependencies]

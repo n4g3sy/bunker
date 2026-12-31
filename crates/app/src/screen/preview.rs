@@ -123,6 +123,7 @@ impl Screen {
         let away = self.preview.away.is_some_and(|since| since.elapsed() > AWAY);
         // The film in the corner has the only mpv, and the eyes.
         if self.playing.is_some()
+            || self.live_on
             || !seen
             || away
             || self.preview.battery

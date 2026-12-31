@@ -21,6 +21,8 @@ pub enum Art {
     File(PathBuf),
     /// An address on the Silo server, fetched and kept on disk.
     Silo(Remote),
+    /// An address anywhere else, the logo of a channel: Silo and its session have nothing to do with it.
+    Web(String),
     /// A rectangle of an image of the server: x, y, width, height.
     Part(Remote, [u32; 4]),
     /// Shown before there is anything else to show.

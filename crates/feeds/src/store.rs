@@ -272,6 +272,17 @@ impl Store {
         Ok(Guide { stations: stations.collect::<rusqlite::Result<_>>()?, skipped: 0 })
     }
 
+    /// What every station of a guide shows at `at`, by station.
+    pub fn on_at(&self, source: i64, at: Timestamp) -> Result<HashMap<String, Programme>> {
+        let mut some = self.0.prepare_cached(
+            "SELECT p.start, p.stop, p.title, p.subtitle, p.about, p.categories, p.icon, s.name
+             FROM programme AS p JOIN station AS s ON s.id = p.station
+             WHERE s.source = ?1 AND p.start <= ?2 AND p.stop > ?2",
+        )?;
+        let rows = some.query_map(params![source, at.as_second()], |row| Ok((row.get(7)?, programme(row)?)))?;
+        rows.collect::<rusqlite::Result<_>>().map_err(Error::from)
+    }
+
     /// What a station shows during `window`, in order.
     pub fn programmes(&self, source: i64, station: &str, window: Window) -> Result<Vec<Programme>> {
         let mut some = self.0.prepare_cached(

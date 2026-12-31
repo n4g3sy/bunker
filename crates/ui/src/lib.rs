@@ -6,6 +6,7 @@ pub mod assets;
 pub mod controls;
 pub mod input;
 pub mod line;
+pub mod night;
 pub mod paragraph;
 pub mod slider;
 pub mod spring;
