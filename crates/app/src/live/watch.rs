@@ -2,6 +2,7 @@
 
 use std::time::{Duration, Instant};
 
+use feeds::Store;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, Context, FontWeight, MouseButton, SharedString, Task, Window, div, linear_color_stop, linear_gradient,
@@ -17,6 +18,7 @@ use super::look::{line, press, square};
 use super::{Live, Told};
 use crate::desktop::Now;
 use crate::engine::Engine;
+use crate::heap;
 use crate::settings::Sight;
 
 /// The controls leave this long after the pointer.
@@ -144,7 +146,7 @@ impl Live {
         let Some(channel) = self.list.channels.get(watch.channel) else { return };
         let mut request = LoadRequest::new(channel.address.reveal());
         request.headers = channel.headers.iter().map(|(name, value)| (name.clone(), value.reveal().into())).collect();
-        request.without_subtitles = true;
+        (request.without_subtitles, request.live) = (true, true);
         // While it is asked for again, its last picture stays.
         if watch.stage == Stage::Opening {
             watch.before = engine.film().and_then(|f| f.picture()).map_or(0, |p| p.sequence());
@@ -184,6 +186,8 @@ impl Live {
             PlayerEvent::Restarted => {
                 log::info!("the channel plays after {:?}", watch.since.elapsed());
                 (watch.stage, watch.since, watch.moved) = (Stage::Playing, Instant::now(), Instant::now());
+                let channel = watch.channel;
+                self.remember(channel);
                 self.tell_desktop(cx);
             }
             PlayerEvent::Ended(EndReason::Eof) => self.lost("it ended", cx),
@@ -191,6 +195,19 @@ impl Live {
             _ => return,
         }
         cx.notify();
+    }
+
+    /// The home page shows the channels that were watched last.
+    fn remember(&self, channel: usize) {
+        let Some((source, channel)) = self.playlist.zip(self.list.channels.get(channel)) else { return };
+        let (file, name) = (self.file.clone(), channel.name.clone());
+        drop(self.run_blocking(move || {
+            let kept = Store::open(&file).and_then(|store| store.watched(source, &name, Timestamp::now()));
+            if let Err(error) = kept {
+                log::warn!("the channel is not remembered: {error}");
+            }
+            Ok(())
+        }));
     }
 
     /// A channel has no end: when it stops, it is asked for again.
@@ -231,6 +248,7 @@ impl Live {
         if let Some(engine) = &self.engine {
             engine.tell(|p| p.stop());
         }
+        heap::give_back_soon(cx);
         self.idle = Instant::now();
         self.tell_desktop(cx);
         window.focus(&self.focus, cx);

@@ -41,6 +41,10 @@ pub fn ring() -> Rgba {
 pub fn live() -> Rgba {
     rgb(0xd90845)
 }
+/// Something works as it should.
+pub fn good() -> Rgba {
+    rgb(0x4cc38a)
+}
 /// Something did not work.
 pub fn warning() -> Rgba {
     rgb(0xff9a45)

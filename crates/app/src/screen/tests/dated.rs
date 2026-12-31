@@ -10,20 +10,14 @@ fn find(s: &Screen, page: Page, is: impl Fn(&crate::diary::Thing) -> bool) -> Op
 }
 
 fn home(w: &mut Walk) {
-    w.click("rail-1");
-    if !w.get(|s| s.state.open) {
-        w.click("rail-1");
-    }
-    w.at(View::Home, true, Page::Home);
+    w.home();
 }
 
 #[gpui::test]
 fn the_calendar_goes_from_weeks_to_weeks(cx: &mut TestAppContext) {
     let mut w = Walk::start(cx);
     home(&mut w);
-    w.reach("soon-all");
-    let from = w.get(|s| s.state.sy);
-    w.click("soon-all");
+    w.click("go-calendar");
     w.at(View::Home, true, Page::Calendar);
     w.until("the days are there", |s| s.calendar.days.count() > 0);
     let start = w.get(|s| s.calendar.start);
@@ -55,10 +49,8 @@ fn the_calendar_goes_from_weeks_to_weeks(cx: &mut TestAppContext) {
     w.keys("left");
     w.until("the last picture of these weeks", |s| within(s, 0) && s.state.at == Some(last));
 
-    // One step back, to where the link was.
     w.keys("escape");
-    w.at(View::Home, true, Page::Home);
-    assert_eq!(w.get(|s| s.state.sy), from);
+    w.at(View::Home, false, Page::Home);
 }
 
 #[gpui::test]
@@ -122,7 +114,7 @@ fn the_history_opens_what_was_watched(cx: &mut TestAppContext) {
     w.keys("escape");
     w.at(View::Home, true, Page::History);
     w.keys("escape");
-    w.at(View::Home, true, Page::Home);
+    w.at(View::Home, false, Page::Home);
 }
 
 #[gpui::test]

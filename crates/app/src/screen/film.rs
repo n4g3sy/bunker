@@ -1870,6 +1870,7 @@ impl Screen {
         }
         self.preview.keep_engine(p.engine.take());
         drop(p);
+        crate::heap::give_back_soon(cx);
         self.flight = None;
         self.tell_desktop();
         if !mini {

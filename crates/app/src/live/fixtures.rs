@@ -25,16 +25,13 @@ use super::look::{action, logo, press, square};
 use super::{EDGE, GAP, Live, MENU, sentence, teams};
 
 /// The source is asked again this often. It decides by itself what can have changed.
-const ASK: Duration = Duration::from_secs(60);
+const ASK: Duration = Duration::from_secs(20);
 const DAYS: i64 = 7;
 /// Leagues offered above the matches.
 const CHIPS: usize = 8;
 const CARD_H: f32 = 152.;
 const LINE_H: f32 = 62.;
 
-fn sure() -> Rgba {
-    rgb(0x6fd3a2)
-}
 fn on_now() -> Rgba {
     rgb(0xff7c9f)
 }
@@ -901,7 +898,7 @@ impl Live {
             });
             let picture = logo(channel.logo.as_ref(), 54., 40., window, cx);
             let glyph = picture.is_none().then(|| icon("live", 20., night::faint()));
-            let (color, word) = if place.sure { (sure(), "Sure") } else { (night::warning(), "Likely") };
+            let (color, word) = if place.sure { (night::good(), "Sure") } else { (night::warning(), "Likely") };
             let row = press(gpui::ElementId::Name(format!("watch-{k}-{at}").into()), channel.name.clone())
                 .p(px(10.))
                 .flex()

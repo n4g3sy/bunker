@@ -113,20 +113,32 @@ impl<'a> Walk<'a> {
         self.click_at(bounds.center());
     }
 
-    /// Scrolls the page until something shows.
+    /// Scrolls the home page until something shows.
     #[track_caller]
     fn reach(&mut self, selector: &str) {
         let name: &'static str = selector.to_owned().leak();
-        self.screen.update(self.cx, |s, cx| s.scroll_by(-1e5, cx));
-        self.pass();
+        self.keys("home");
         for _ in 0..40 {
-            if self.cx.debug_bounds(name).is_some_and(|b| b.center().y > px(160.) && b.center().y < px(800.)) {
+            if self.cx.debug_bounds(name).is_some_and(|b| b.center().y > px(80.) && b.center().y < px(800.)) {
                 return;
             }
-            self.screen.update(self.cx, |s, cx| s.scroll_by(200., cx));
+            self.screen.update(self.cx, |s, cx| {
+                let at = s.front.home.offset();
+                s.front.home.set_offset(gpui::point(at.x, at.y - px(200.)));
+                cx.notify();
+            });
             self.pass();
         }
         panic!("`{selector}` is nowhere on the page");
+    }
+
+    #[track_caller]
+    fn home(&mut self) {
+        while !self.get(|s| s.fronted()) {
+            self.keys("escape");
+        }
+        self.click("go-home");
+        self.at(View::Home, false, Page::Home);
     }
 
     fn click_at(&mut self, at: Point<Pixels>) {
@@ -197,20 +209,38 @@ impl<'a> Walk<'a> {
 }
 
 #[gpui::test]
-fn the_rail_opens_every_page(cx: &mut TestAppContext) {
+fn the_menus_open_every_page(cx: &mut TestAppContext) {
     let mut w = Walk::start(cx);
-    for tab in 2..8 {
+    for (id, page) in [
+        ("go-movies", Page::Films),
+        ("go-shows", Page::Series),
+        ("go-collections", Page::Collections),
+        ("go-requests", Page::Requests),
+        ("go-pc", Page::ThisPc),
+        ("go-calendar", Page::Calendar),
+        ("go-settings", Page::Settings),
+    ] {
+        w.click(id);
+        w.at(View::Home, true, page);
+        w.home();
+    }
+    // The pages that keep the look of before have a menu of their own.
+    w.click("go-settings");
+    for tab in 4..8 {
         w.click(&format!("rail-{tab}"));
         w.at(View::Home, true, Page::from_tab(tab));
     }
-    w.click("rail-1");
-    w.at(View::Home, false, Page::Home);
-    w.click("rail-1");
-    w.at(View::Home, true, Page::Home);
     w.click("rail-0");
-    w.at(View::Find, true, Page::Home);
+    assert_eq!(w.get(|s| s.state.view), View::Find);
     w.keys("escape");
-    w.at(View::Home, true, Page::Home);
+    w.at(View::Home, true, Page::Settings);
+    w.click("rail-1");
+    w.click("search");
+    w.at(View::Find, false, Page::Home);
+    w.keys("escape /");
+    w.at(View::Find, false, Page::Home);
+    w.keys("escape");
+    w.at(View::Home, false, Page::Home);
 }
 
 #[gpui::test]
@@ -228,29 +258,28 @@ fn each_title_is_once_in_the_row(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_home_page_leads_to_its_titles(cx: &mut TestAppContext) {
     let mut w = Walk::start(cx);
-    w.click("rail-1");
-    w.click("rail-1");
-    if !w.get(|s| s.state.open) {
-        w.click("rail-1");
-    }
     let title = w.get(|s| s.home.resume[0]);
     w.click(&format!("resume-{title}"));
     assert_eq!(w.get(|s| (s.state.view, s.state.current)), (View::Title, title));
     w.click("back");
-    w.at(View::Home, true, Page::Home);
-    let recent = w.get(|s| s.home.recent[0]);
-    w.click_poster(recent);
-    assert_eq!(w.get(|s| (s.state.view, s.state.current)), (View::Title, recent));
+    w.at(View::Home, false, Page::Home);
+    w.click("hero-page");
+    w.at(View::Title, false, Page::Home);
     w.keys("escape");
-    let short = w.get(|s| s.home.short[1]);
-    w.reach(&format!("short-{short}"));
-    w.click(&format!("short-{short}"));
-    assert_eq!(w.get(|s| (s.state.view, s.state.current)), (View::Title, short));
+    let show = w.get(|s| s.library.titles.iter().position(|t| t.is_series()).unwrap());
+    w.reach(&format!("shows-{show}"));
+    w.click(&format!("shows-{show}"));
+    assert_eq!(w.get(|s| (s.state.view, s.state.current)), (View::Title, show));
     w.keys("escape");
-    w.reach("collection-card-2");
-    w.click("collection-card-2");
-    w.at(View::Home, true, Page::Collections);
-    assert_eq!(w.get(|s| s.state.collection), 2);
+    // It is found where it was left.
+    assert!(w.get(|s| s.front.home.offset().y < px(0.)));
+    w.click("shows-all");
+    w.at(View::Home, true, Page::Series);
+    w.keys("escape");
+    w.at(View::Home, false, Page::Home);
+    assert!(w.get(|s| s.front.home.offset().y == px(0.)), "a new visit starts at the top");
+    w.click("resume-all");
+    w.at(View::Home, true, Page::History);
 }
 
 #[gpui::test]
@@ -305,16 +334,13 @@ fn a_series_is_marked_by_hand(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_poster_has_a_menu(cx: &mut TestAppContext) {
     let mut w = Walk::start(cx);
-    w.click("rail-1");
-    if !w.get(|s| s.state.open) {
-        w.click("rail-1");
-    }
-    let title = w.get(|s| s.home.recent[0]);
+    w.click("go-movies");
+    let title = w.get(|s| s.state.list[0]);
     let id = w.get(|s| s.library.titles[title].silo.clone().unwrap());
     let was = w.get(|s| s.library.titles[title].wanted);
-    let b = w.get(|s| s.motion.poster_box(&s.motion.posters[&title]));
+    let b = w.cx.debug_bounds(format!("wall-{title}").leak()).unwrap();
     let zoom = w.get(|s| s.settings.zoom());
-    let on = gpui::point(px((b.x + 20.) * zoom), px((b.y + 20.) * zoom));
+    let on = (b.origin + gpui::point(px(20.), px(20.))).map(|side| side * zoom);
     let press = |w: &mut Walk| {
         w.cx.simulate_mouse_move(on, None, Modifiers::none());
         w.cx.simulate_mouse_down(on, MouseButton::Right, Modifiers::none());
@@ -325,7 +351,7 @@ fn a_poster_has_a_menu(cx: &mut TestAppContext) {
     // Watch, details, then the watchlist.
     w.click("quick-2");
     assert!(w.get(|s| s.quick.is_none()));
-    w.at(View::Home, true, Page::Home);
+    w.at(View::Home, true, Page::Films);
     w.until("the mark shows", |s| s.library.titles[title].wanted != was);
     let marked = |w: &Walk| w.wait.block_on(w.client.item(&id)).unwrap()["user_state"]["in_watchlist"].as_bool();
     let started = Instant::now();
@@ -336,31 +362,52 @@ fn a_poster_has_a_menu(cx: &mut TestAppContext) {
     press(&mut w);
     w.keys("escape");
     assert!(w.get(|s| s.quick.is_none()), "one escape closes the menu, and the menu only");
-    w.at(View::Home, true, Page::Home);
+    w.at(View::Home, true, Page::Films);
     press(&mut w);
     w.keys("down down enter");
     assert_eq!(w.get(|s| (s.state.view, s.state.current)), (View::Title, title));
 }
 
 #[gpui::test]
-fn films_are_browsed_by_genre_then_as_a_wall(cx: &mut TestAppContext) {
+fn movies_are_narrowed_and_sorted(cx: &mut TestAppContext) {
     let mut w = Walk::start(cx);
-    w.click("rail-2");
-    w.at(View::Home, true, Page::Films);
-    assert!(!w.get(|s| s.state.walled()), "the page opens on its shelves");
-    w.reach("genres-1");
-    w.click("genres-1");
-    assert!(w.get(|s| s.state.walled() && !s.state.list.is_empty()));
+    w.click("go-movies");
+    let all = w.get(|s| s.state.list.len());
+    assert!(all > 0 && w.get(|s| s.state.list.iter().all(|&k| !s.library.titles[k].is_series())));
+    w.click("genres");
+    w.click("choice-1");
     let genre = w.get(|s| s.state.only.clone().unwrap().genre.unwrap());
-    assert!(w.get(|s| s.state.list.iter().all(|&k| s.library.titles[k].genres.contains(&genre))));
-    w.keys("right enter");
+    let kept = |s: &Screen, test: &dyn Fn(&library::Title) -> bool| {
+        !s.state.list.is_empty() && s.state.list.iter().all(|&k| test(&s.library.titles[k]))
+    };
+    assert!(w.get(|s| kept(s, &|t| t.genres.contains(&genre))));
+    w.keys("right");
     let first = w.get(|s| s.state.list[0]);
+    assert_eq!(w.get(|s| s.spots.at()), Some((front::WALL, first)));
+    w.keys("enter");
     assert_eq!(w.get(|s| (s.state.view, s.state.current)), (View::Title, first));
-    // One step back at a time: the wall, the shelves, the picture.
     w.keys("escape");
-    assert!(w.get(|s| s.state.view == View::Home && s.state.walled()));
+    w.at(View::Home, true, Page::Films);
+    assert!(w.get(|s| s.state.only.is_some()), "the page is as it was left");
+    assert_eq!(w.get(|s| s.spots.at()), Some((front::WALL, first)));
+    // One step back at a time: the poster that stands out, the genre, the page.
+    w.keys("escape escape");
+    assert_eq!(w.get(|s| (s.state.only.clone(), s.state.list.len())), (None, all));
+    w.click("years");
+    w.click("choice-1");
+    let from = w.get(|s| s.state.only.clone().unwrap().decade.unwrap());
+    assert!(w.get(|s| kept(s, &|t| (from..from + 10).contains(&t.year))));
+    w.click("years");
+    w.click("choice-0");
+    w.click("unseen");
+    assert!(w.get(|s| kept(s, &|t| !t.seen && t.progress == 0.)));
+    w.click("unseen");
+    w.click("sort");
+    w.click("choice-2");
+    assert!(w.get(|s| s.state.list.is_sorted_by(|&a, &b| s.library.titles[a].year >= s.library.titles[b].year)));
+    // A list that is open closes first.
+    w.click("sort");
     w.keys("escape");
-    assert!(!w.get(|s| s.state.walled()));
     w.at(View::Home, true, Page::Films);
     w.keys("escape");
     w.at(View::Home, false, Page::Home);
@@ -371,7 +418,7 @@ fn a_title_opens_and_is_rated(cx: &mut TestAppContext) {
     let mut w = Walk::start(cx);
     let title = w.get(|s| s.home.resume[0]);
     let id = w.get(|s| s.library.titles[title].silo.clone().unwrap());
-    w.click("rail-2");
+    w.click("go-movies");
     w.screen.update_in(w.cx, |s, window, cx| s.open_title(title, window, cx));
     w.until("the page is read", |s| s.page.sheet.id == s.library.titles[title].id);
     w.screen.update(w.cx, |s, cx| s.rate(7, cx));
@@ -393,7 +440,7 @@ fn a_title_opens_and_is_rated(cx: &mut TestAppContext) {
 #[gpui::test]
 fn every_collection_shows_its_titles(cx: &mut TestAppContext) {
     let mut w = Walk::start(cx);
-    w.click("rail-4");
+    w.click("go-collections");
     let count = w.get(|s| s.home.collections.len());
     for k in (0..count).rev() {
         // The arrows bring the names that are further down.
@@ -425,7 +472,7 @@ fn every_collection_shows_its_titles(cx: &mut TestAppContext) {
 fn seasons_are_chosen_and_asked_for(cx: &mut TestAppContext) {
     let mut w = Walk::start(cx);
     let sent = |w: &Walk| w.mock.log().iter().filter(|l| l.method == "POST" && l.path.ends_with("/requests")).count();
-    w.click("rail-5");
+    w.click("go-requests");
     w.until("the suggestions are there", |s| s.asks.count() > 3);
     // The first one is a series of the library that lacks its last season.
     w.click("ask-0");
@@ -464,7 +511,7 @@ fn a_request_is_followed_and_taken_back(cx: &mut TestAppContext) {
             .filter(|l| l.method == method && l.path.contains("/requests/req-") && l.status < 300)
             .count()
     };
-    w.click("rail-5");
+    w.click("go-requests");
     w.until("the suggestions are there", |s| s.asks.count() > 3);
     // One waits for approval, the other downloads.
     let (waits, loads) = w.get(|s| {
@@ -547,14 +594,14 @@ fn the_search_goes_everywhere(cx: &mut TestAppContext) {
 #[gpui::test]
 fn every_setting_does_something(cx: &mut TestAppContext) {
     let mut w = Walk::start(cx);
-    w.click("rail-7");
+    w.click("go-settings");
     w.click("section-0");
     w.toggles("Reprendre là où je me suis arrêté", |s| s.resume);
     w.toggles("Passer les génériques de début", |s| s.skip_intros);
     w.toggles("Prévenir des arrivées et des nouveaux épisodes", |s| s.notify);
     w.choices("next", 3, |s| s.next);
     w.choices("quality", 4, |s| s.quality.clone());
-    w.toggles("Animer l’image sur l’accueil", |s| s.animate);
+    w.toggles("Animer l’image des titres", |s| s.animate);
     w.click("section-1");
     w.choices("shape", 3, |s| (s.fill, s.stretch));
     w.choices("deinterlace", 3, |s| s.deinterlace);
@@ -593,13 +640,13 @@ fn every_setting_does_something(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_account_can_be_left(cx: &mut TestAppContext) {
     let mut w = Walk::start(cx);
-    w.click("rail-7");
+    w.click("go-settings");
     w.click("section-4");
     w.click("change-profile");
     assert_eq!(w.get(|s| s.state.view), View::Hello);
     w.keys("escape");
     w.at(View::Home, false, Page::Home);
-    w.click("rail-7");
+    w.click("go-settings");
     w.click("section-4");
     w.screen.update(w.cx, |s, _| s.left = Some(("a-film".into(), 2400.)));
     w.click("sign-out");
@@ -666,7 +713,7 @@ fn the_files_of_this_pc_join_the_library(cx: &mut TestAppContext) {
     }
     w.screen.update_in(w.cx, |s, window, cx| s.open_paths(std::slice::from_ref(&folder), window, cx));
     w.until("the files are listed", |s| s.local.names().len() == 2 && !s.local.scanning);
-    w.click("rail-6");
+    w.click("go-pc");
     // The film of the server is the one of this PC.
     let title = w.get(|s| s.library.find(&known.0).unwrap());
     assert_eq!(w.get(|s| s.library.titles[title].file.clone()), Some(film.clone()));
@@ -691,25 +738,32 @@ fn the_files_of_this_pc_join_the_library(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_arrows_reach_every_picture(cx: &mut TestAppContext) {
     let mut w = Walk::start(cx);
-    // The first line of a front page, along it, and into the page of a title.
-    w.click("rail-2");
-    w.keys("down right");
-    let at = w.get(|s| s.spots.at());
-    assert!(at.is_some());
+    // From the large picture to the lines under it, and into the page of a title.
     w.keys("down");
-    assert_ne!(w.get(|s| s.spots.at()), at);
-    w.keys("up");
+    assert_eq!(w.get(|s| s.spots.at()), Some(("hero", 0)));
+    w.keys("right");
+    assert_eq!(w.get(|s| s.spots.at()), Some(("hero", 1)));
+    w.keys("down");
+    let (group, title) = w.get(|s| s.spots.at()).unwrap();
+    assert_eq!(group, "resume");
     w.keys("enter");
-    w.at(View::Title, false, Page::Films);
+    assert_eq!(w.get(|s| (s.state.view, s.state.current)), (View::Title, title));
     w.keys("escape");
-    w.at(View::Home, true, Page::Films);
-    // Above the first line, there is the way out.
-    w.keys("up up up up up up");
     w.at(View::Home, false, Page::Home);
-    // The pages of the rail, for a controller.
+    assert_eq!(w.get(|s| s.spots.at()), Some((group, title)), "the picture still stands out");
+    w.keys("menu");
+    assert!(w.get(|s| s.quick.is_some()));
+    w.keys("escape");
+    w.keys("down down down");
+    assert!(w.get(|s| s.front.home.offset().y < px(0.)), "the page follows");
+    // The pages of the menu, for a controller.
     w.screen.update_in(w.cx, |s, window, cx| s.turn_page(true, window, cx));
     w.at(View::Home, true, Page::Films);
     assert_eq!(w.get(Screen::place), crate::pad::Place::Library { corner: false });
+    w.keys("down down end");
+    let last = w.get(|s| *s.state.list.last().unwrap());
+    assert_eq!(w.get(|s| s.spots.at()), Some((front::WALL, last)));
+    assert!(w.cx.debug_bounds(format!("wall-{last}").leak()).is_some(), "it is on screen");
 }
 
 #[gpui::test]
@@ -733,5 +787,5 @@ fn tab_reaches_the_controls_and_the_arrows_give_the_keyboard_back(cx: &mut TestA
     assert!(w.screen.update_in(w.cx, |s, window, _| s.focus.is_focused(window)));
 }
 
-/// The entries of the rail.
+/// The entries of the main menu.
 const RAIL_STOPS: usize = 8;

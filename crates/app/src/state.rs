@@ -129,19 +129,14 @@ pub struct State {
     pub page: Page,
     /// Titles whose posters the open page shows.
     pub list: Vec<usize>,
-    /// The first poster of each group of a wall.
-    pub groups: Vec<usize>,
     /// Changes when `list` does, so that new posters appear instead of scrolling in.
     pub list_version: u64,
-    pub query: String,
-    /// What the wall of the films or of the series is narrowed to. None shows their front page instead.
+    /// What the page of the films or of the series is narrowed to.
     pub only: Option<Only>,
     pub sort: Sort,
     /// Scroll of the row and of the open page.
     pub sx: f32,
     pub sy: f32,
-    /// Everything left, only the film stays.
-    pub idle: bool,
     /// Title under the pointer in an open page.
     pub hot: Option<usize>,
     /// Number of the picture that stands out in a page by day.
@@ -149,8 +144,6 @@ pub struct State {
     pub rail_open: bool,
     /// The way back, the last place on top.
     pub trail: Vec<Place>,
-    /// Top of the line of recent posters in the home page.
-    pub recent_top: f32,
     /// Season of the title page. None is the one to go on with.
     pub season: Option<u32>,
     pub strip: Strip,
@@ -191,11 +184,9 @@ impl State {
         self.page = page;
         self.open = page != Page::Home || again;
         (self.sy, self.aside) = (0., 0.);
-        self.query.clear();
         self.only = None;
         self.hot = None;
         self.trail.clear();
-        self.idle = false;
         if !self.open {
             // The picture is again the one of the poster that stands out.
             self.focus(self.focus);
@@ -235,7 +226,6 @@ impl State {
         self.page = Page::Home;
         self.sy = 0.;
         self.hot = None;
-        self.query.clear();
         self.only = None;
         self.trail.clear();
         // The picture is again the one of the poster that stands out.
@@ -266,7 +256,6 @@ impl State {
         }
         self.view = View::Title;
         self.open = false;
-        self.idle = false;
         self.hot = None;
         (self.season, self.tx, self.ly, self.hot_card) = (None, 0., 0., None);
     }
@@ -305,19 +294,13 @@ impl State {
         }
     }
 
-    /// Whether the page of the films or of the series shows a wall, and not its front page.
-    pub fn walled(&self) -> bool {
-        self.page.is_wall() && (self.only.is_some() || !self.query.is_empty())
-    }
-
     /// Recomputes the posters of the open page.
-    pub fn refresh(&mut self, library: &Library, recent: &[usize]) {
+    pub fn refresh(&mut self, library: &Library) {
         let list = match self.page {
-            _ if self.walled() => {
+            _ if self.page.is_wall() => {
                 let kind = if self.page == Page::Films { Kind::Film } else { Kind::Series };
-                library.wall(kind, &self.query, self.only.as_ref().unwrap_or(&Only::default()), self.sort)
+                library.wall(kind, "", self.only.as_ref().unwrap_or(&Only::default()), self.sort)
             }
-            Page::Home => recent.to_vec(),
             Page::Person => self.starring.clone(),
             Page::Collections => self.shelf.clone(),
             _ => Vec::new(),

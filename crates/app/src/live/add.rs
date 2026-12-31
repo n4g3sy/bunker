@@ -23,6 +23,7 @@ pub struct Form {
     user: Entity<TextField>,
     password: Entity<TextField>,
     file: Option<PathBuf>,
+    guide_file: Option<PathBuf>,
     pub busy: bool,
     pub trouble: Option<SharedString>,
 }
@@ -54,7 +55,23 @@ impl Form {
         let (name, link, guide) = (field("Living room"), field("https://"), field("https://"));
         let (server, user) = (field("http://"), field(""));
         let password = cx.new(|cx| TextField::new("", cx).secret().tabbed());
-        Self { login: false, name, link, guide, server, user, password, file: None, busy: false, trouble: None }
+        Self {
+            login: false,
+            name,
+            link,
+            guide,
+            server,
+            user,
+            password,
+            file: None,
+            guide_file: None,
+            busy: false,
+            trouble: None,
+        }
+    }
+
+    fn chosen(&mut self, guide: bool) -> &mut Option<PathBuf> {
+        if guide { &mut self.guide_file } else { &mut self.file }
     }
 
     pub fn first(&self) -> &Entity<TextField> {
@@ -79,8 +96,9 @@ impl Form {
             Some(file) => Place::File(file.clone()),
             None => place(&text(&self.link))?,
         };
-        let guide = match text(&self.guide) {
-            guide if !guide.is_empty() => Some(place(&guide)?),
+        let guide = match (&self.guide_file, text(&self.guide)) {
+            (Some(file), _) => Some(Place::File(file.clone())),
+            (None, guide) if !guide.is_empty() => Some(place(&guide)?),
             // The link of an account says where its guide is.
             _ => match &list {
                 Place::Web(link) => Login::from_link(link).and_then(|l| l.guide().ok()).map(Place::Web),
@@ -131,7 +149,8 @@ impl Live {
         cx.notify();
     }
 
-    fn choose_file(&mut self, cx: &mut Context<Self>) {
+    /// Of the playlist, or of its guide.
+    fn choose_file(&mut self, guide: bool, cx: &mut Context<Self>) {
         let options =
             gpui::PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some("Choose".into()) };
         let chosen = cx.prompt_for_paths(options);
@@ -146,12 +165,45 @@ impl Live {
             };
             _ = this.update(cx, |this, cx| {
                 if let Some(form) = this.form.as_mut().filter(|_| file.is_some()) {
-                    form.file = file;
+                    *form.chosen(guide) = file;
                     cx.notify();
                 }
             });
         })
         .detach();
+    }
+
+    fn link_or_file(
+        &self,
+        label: &'static str,
+        link: &Entity<TextField>,
+        file: Option<&PathBuf>,
+        guide: bool,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let Some(file) = file.and_then(|f| f.file_name()) else {
+            let (id, name) = match guide {
+                true => ("add-guide-file", "Choose a guide file instead"),
+                false => ("add-file", "Choose a file instead"),
+            };
+            let choose =
+                action(id, name, false).on_click(cx.listener(move |this, _, _, cx| this.choose_file(guide, cx)));
+            return vec![row(label, link).into_any_element(), choose.into_any_element()];
+        };
+        let back = action(if guide { "add-guide-link" } else { "add-link" }, "Use a link", false).on_click(
+            cx.listener(move |this, _, _, cx| {
+                if let Some(form) = &mut this.form {
+                    *form.chosen(guide) = None;
+                    cx.notify();
+                }
+            }),
+        );
+        let line = div().flex().items_center().gap(px(10.)).medium(14.5).text_color(night::ink());
+        vec![
+            line.child(div().flex_1().min_w_0().truncate().child(file.to_string_lossy().into_owned()))
+                .child(back)
+                .into_any_element(),
+        ]
     }
 
     pub(super) fn form_page(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -191,30 +243,9 @@ impl Live {
             fields.push(row("Username", &form.user).into_any_element());
             fields.push(row("Password", &form.password).into_any_element());
         } else {
-            match form.file.as_ref().and_then(|f| f.file_name()) {
-                Some(file) => fields.push(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(10.))
-                        .medium(14.5)
-                        .text_color(night::ink())
-                        .child(div().flex_1().min_w_0().truncate().child(file.to_string_lossy().into_owned()))
-                        .child(action("add-link", "Use a link", false).on_click(cx.listener(|this, _, _, cx| {
-                            if let Some(form) = &mut this.form {
-                                form.file = None;
-                                cx.notify();
-                            }
-                        })))
-                        .into_any_element(),
-                ),
-                None => {
-                    fields.push(row("Playlist link", &form.link).into_any_element());
-                    let choose = action("add-file", "Choose a file instead", false);
-                    fields.push(choose.on_click(cx.listener(|this, _, _, cx| this.choose_file(cx))).into_any_element());
-                }
-            }
-            fields.push(row("Guide link, if you have one", &form.guide).into_any_element());
+            fields.extend(self.link_or_file("Playlist link", &form.link, form.file.as_ref(), false, cx));
+            let label = "Guide link, if the playlist does not name one";
+            fields.extend(self.link_or_file(label, &form.guide, form.guide_file.as_ref(), true, cx));
         }
         let panel =
             div()

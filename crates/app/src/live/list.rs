@@ -58,7 +58,7 @@ impl List {
             }
             let station =
                 finders.iter().find_map(|(id, finder)| Some((*id, finder.find(&channel, None).station()?.to_owned())));
-            let logo = channel.logo.filter(|l| l.starts_with("http://") || l.starts_with("https://")).map(Art::Web);
+            let logo = picture(channel.logo);
             for name in channel.groups {
                 let at = *known.entry(name).or_insert_with_key(|name| {
                     let low = name.to_lowercase();
@@ -107,11 +107,18 @@ impl List {
     }
 }
 
+/// The logo of a channel, when its address is one.
+pub fn picture(address: Option<String>) -> Option<Art> {
+    address.filter(|l| l.starts_with("http://") || l.starts_with("https://")).map(Art::Web)
+}
+
 /// What every station of every guide shows at `at`.
 pub fn on_at(store: &Store, at: Timestamp) -> Result<On> {
     let mut on = On::new();
     for source in store.sources()?.iter().filter(|s| matches!(s.origin, Origin::Guide(_))) {
-        on.extend(store.on_at(source.id, at)?.into_iter().map(|(station, p)| ((source.id, station), p)));
+        // Only the title and the times are shown, and a guide has thousands of stations.
+        let brief = |p| Programme { about: None, subtitle: None, categories: Vec::new(), icon: None, ..p };
+        on.extend(store.on_at(source.id, at)?.into_iter().map(|(station, p)| ((source.id, station), brief(p))));
     }
     Ok(on)
 }
@@ -146,6 +153,9 @@ pub fn thousands(n: usize) -> String {
 }
 
 #[cfg(test)]
+pub use tests::sample;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use feeds::Place;
@@ -170,7 +180,7 @@ http://h/3
         text.parse().unwrap()
     }
 
-    fn sample() -> (Store, List) {
+    pub fn sample() -> (Store, List) {
         let mut store = Store::in_memory().unwrap();
         let list = store.add("l", &Origin::Playlist(Place::File("l".into()))).unwrap();
         let guide = store.add("g", &Origin::Guide(Place::File("g".into()))).unwrap();

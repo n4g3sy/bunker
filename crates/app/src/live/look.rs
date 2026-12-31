@@ -2,7 +2,8 @@
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Div, ElementId, Entity, FontWeight, MouseButton, Rgba, SharedString, Stateful, Window, div, px,
+    AnyElement, App, Div, ElementId, Entity, FontWeight, MouseButton, Rgba, SharedString, Stateful, Window, canvas,
+    div, px,
 };
 use library::Art;
 use ui::theme::Type;
@@ -97,4 +98,14 @@ pub fn line(share: f32, height: f32, back: Rgba, full: Rgba) -> Div {
         .bg(back)
         .overflow_hidden()
         .child(div().h_full().w(gpui::relative(share.clamp(0., 1.))).bg(full))
+}
+
+/// Drawn after everything else: the lists have asked for their logos by then, and decoding can start.
+#[derive(IntoElement)]
+pub struct Last;
+
+impl RenderOnce for Last {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        canvas(|_, window, cx| art::end_frame(window, cx), |_, (), _, _| ()).absolute().size_0()
+    }
 }

@@ -195,7 +195,7 @@ impl Live {
     fn follow(&mut self, what: Vec<Favourite>, on: Option<bool>, cx: &mut Context<Self>) {
         let Some(teams) = &mut self.sport.teams else { return };
         // At once on screen: the database follows.
-        for (Favourite::League(id) | Favourite::Team(id)) in &what {
+        for Favourite::League(id) | Favourite::Team(id) in &what {
             match on {
                 Some(on) => drop(teams.on.insert(id.clone(), on)),
                 None => drop(teams.on.remove(id)),

@@ -164,8 +164,9 @@ pub enum Sort {
 pub struct Only {
     pub genre: Option<String>,
     pub maker: Option<String>,
+    /// The first of ten years.
+    pub decade: Option<u32>,
     pub unseen: bool,
-    pub wanted: bool,
 }
 
 impl Only {
@@ -173,7 +174,7 @@ impl Only {
         self.genre.as_ref().is_none_or(|genre| title.genres.contains(genre))
             && self.maker.as_ref().is_none_or(|maker| title.makers().any(|name| name == maker))
             && !(self.unseen && (title.seen || title.progress > 0.))
-            && !(self.wanted && !title.wanted)
+            && self.decade.is_none_or(|from| (from..from + 10).contains(&title.year))
     }
 }
 

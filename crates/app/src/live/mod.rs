@@ -4,10 +4,11 @@
 //! shows this instead of its own pages while it is open.
 
 mod add;
+pub mod airing;
 mod fixtures;
 mod games;
 mod list;
-mod look;
+pub mod look;
 mod teams;
 mod watch;
 
@@ -26,14 +27,16 @@ use tokio::runtime::Handle;
 use tv::guide::Window as Hours;
 use ui::input::Changed;
 use ui::theme::Type;
-use ui::{TextField, art, icon, night};
+use ui::{TextField, icon, night};
 
 use crate::desktop::{Now, Remote};
 use crate::engine::Engine;
+use crate::heap;
+use crate::menu::{self, To};
 use crate::settings::Settings;
 use crate::state::Page;
 use list::{List, On, thousands};
-use look::{line, logo, press, search, square};
+use look::{Last, line, logo, press, search, square};
 
 /// Playlists and guides are read again after this long.
 const FRESH: SignedDuration = SignedDuration::from_hours(12);
@@ -43,7 +46,7 @@ const BEAT: Duration = Duration::from_millis(500);
 /// The player is closed this long after the last channel.
 const REST: Duration = Duration::from_secs(60);
 
-const MENU: f32 = 72.;
+const MENU: f32 = menu::NARROW;
 const GROUPS: f32 = 228.;
 const EDGE: f32 = 24.;
 const GAP: f32 = 12.;
@@ -81,6 +84,8 @@ pub struct Live {
     ready: bool,
     /// Every channel when there is none.
     group: Option<usize>,
+    /// A channel that was asked for before its playlist was read.
+    wanted: Option<(i64, SharedString)>,
     shown: Vec<usize>,
     groups: Vec<usize>,
     query: Entity<TextField>,
@@ -218,6 +223,7 @@ impl Live {
             on: Arc::default(),
             ready: false,
             group: None,
+            wanted: None,
             shown: Vec::new(),
             groups: Vec::new(),
             query,
@@ -247,7 +253,7 @@ impl Live {
 
     /// The window shows this page.
     pub fn enter(&mut self, settings: Settings, window: &mut Window, cx: &mut Context<Self>) {
-        (self.open, self.settings) = (true, settings);
+        (self.open, self.settings, self.sport_on) = (true, settings, false);
         window.focus(&self.focus, cx);
         self.look(cx);
         cx.notify();
@@ -311,7 +317,11 @@ impl Live {
     /// Reads the channels again. `renews` also brings what is out of date.
     fn read(&mut self, renews: bool, cx: &mut Context<Self>) {
         let (file, wanted) = (self.file.clone(), self.playlist);
-        let work = self.run_blocking(move || read(&file, wanted));
+        let work = self.run_blocking(move || {
+            let read = read(&file, wanted);
+            heap::give_back();
+            read
+        });
         cx.spawn(async move |this, cx| {
             let read = work.await;
             _ = this.update(cx, |this, cx| {
@@ -332,6 +342,28 @@ impl Live {
             });
         })
         .detach();
+    }
+
+    /// Plays a channel of a playlist, by its name.
+    pub fn play(&mut self, playlist: i64, name: SharedString, window: &mut Window, cx: &mut Context<Self>) {
+        (self.form, self.menu, self.group) = (None, false, None);
+        self.query.update(cx, |field, cx| field.set_text("", cx));
+        self.wanted = Some((playlist, name));
+        match self.playlist == Some(playlist) {
+            true if self.ready => self.play_wanted(window, cx),
+            _ => {
+                (self.playlist, self.ready) = (Some(playlist), false);
+                self.read(false, cx);
+                // It plays once its playlist is read: see `render`.
+            }
+        }
+    }
+
+    fn play_wanted(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((_, name)) = self.wanted.take_if(|(playlist, _)| self.playlist == Some(*playlist)) else { return };
+        if let Some(channel) = self.list.channels.iter().position(|c| c.name == name) {
+            self.watch(channel, window, cx);
+        }
     }
 
     fn show(&mut self, playlists: Vec<Playlist>, playlist: Option<i64>, list: List, on: On, cx: &mut Context<Self>) {
@@ -594,49 +626,16 @@ impl Live {
 
     // ---- drawing -------------------------------------------------------------------------
 
-    fn main_menu(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let item =
-            |id: &'static str, name: &'static str, glyph: &'static str, to: Option<Page>, cx: &mut Context<Self>| {
-                let here = to.is_none() && (id == "go-sport") == self.sport_on;
-                let color = if here { night::ink() } else { night::muted() };
-                press(id, name)
-                    .w(px(48.))
-                    .h(px(46.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(12.))
-                    .when(here, |d| d.bg(night::raised()))
-                    .hover(|s| s.bg(night::raised()))
-                    .child(icon(glyph, 22., color))
-                    .when_some(to, |d, page| d.on_click(cx.listener(move |_, _, _, cx| cx.emit(Told::Go(page)))))
-            };
-        div()
-            .w(px(MENU))
-            .h_full()
-            .flex_none()
-            .pt(px(18.))
-            .flex()
-            .flex_col()
-            .items_center()
-            .gap(px(4.))
-            .bg(night::side())
-            .border_r_1()
-            .border_color(night::line())
-            .child(item("go-home", "Home", "home", Some(Page::Home), cx))
-            .child(item("go-movies", "Movies", "film", Some(Page::Films), cx))
-            .child(item("go-shows", "Shows", "tv", Some(Page::Series), cx))
-            .child(
-                item("go-live", "Live TV", "live", None, cx)
-                    .on_click(cx.listener(|this, _, window, cx| this.close_sport(window, cx))),
-            )
-            .child(
-                item("go-sport", "Sport", "cup", None, cx)
-                    .on_click(cx.listener(|this, _, window, cx| this.open_sport(window, cx))),
-            )
-            .child(div().w(px(28.)).h(px(1.)).my(px(12.)).bg(night::line()))
-            .child(item("go-calendar", "Calendar", "calendar", Some(Page::Calendar), cx))
-            .child(item("go-settings", "Settings", "gear", Some(Page::Settings), cx))
+    fn main_menu(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let live = cx.entity().downgrade();
+        let here = if self.sport_on { To::Sport } else { To::Live };
+        menu::menu(here, false, None, move |to, window, cx| {
+            _ = live.update(cx, |this, cx| match to {
+                To::Page(page) => cx.emit(Told::Go(page)),
+                To::Live => this.close_sport(window, cx),
+                To::Sport => this.open_sport(window, cx),
+            });
+        })
     }
 
     fn groups_column(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -989,6 +988,9 @@ impl Focusable for Live {
 
 impl Render for Live {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.ready && self.wanted.is_some() {
+            cx.defer_in(window, Self::play_wanted);
+        }
         let root = div()
             .id("live")
             .size_full()
@@ -1014,15 +1016,5 @@ impl Render for Live {
         let groups = self.groups_column(cx).into_any_element();
         let channels = self.channels(window, cx).into_any_element();
         root.child(groups).child(channels).children(self.playlists_menu(cx)).child(Last)
-    }
-}
-
-/// Drawn after everything else: the lists have asked for their logos by then, and decoding can start.
-#[derive(IntoElement)]
-struct Last;
-
-impl RenderOnce for Last {
-    fn render(self, _: &mut Window, _: &mut gpui::App) -> impl IntoElement {
-        gpui::canvas(|_, window, cx| art::end_frame(window, cx), |_, (), _, _| ()).absolute().size_0()
     }
 }

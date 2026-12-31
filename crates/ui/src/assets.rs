@@ -38,6 +38,7 @@ icons!(
     "info",
     "left",
     "live",
+    "logo",
     "max",
     "min",
     "minus",
