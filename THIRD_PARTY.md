@@ -2,8 +2,9 @@
 
 | Where | From | Licence | What we changed |
 |---|---|---|---|
-| Everything but `crates/tv`, `crates/sport`, `crates/feeds`, `brand` and `docs/design/` | [Rushes](https://github.com/Xeriioo/rushes) by Xeriioo, from commit `929e0d0`, with its history | MIT (`LICENSE`) | Its name, so that both can be installed side by side. The rest of this table is what Rushes itself took from others |
-| `brand/src/fonts` | [Archivo](https://github.com/Omnibus-Type/Archivo) by Omnibus-Type | OFL-1.1 (`brand/src/fonts/Archivo-OFL.txt`) | |
+| Everything but `crates/tv`, `crates/sport`, `crates/feeds`, `brand` and the app icon | [Rushes](https://github.com/Xeriioo/rushes) by Xeriioo, from commit `929e0d0`, with its history | MIT (`LICENSE`) | Its name, so that both can be installed side by side. The rest of this table is what Rushes itself took from others |
+| `brand/src/fonts` | [Hanken Grotesk](https://github.com/marcologous/hanken-grotesk) | OFL-1.1 (`brand/src/fonts/HankenGrotesk-OFL.txt`) | Compressed as WOFF2 |
+| `brand/screens` | Posters and stills of the open movies of [Blender Studio](https://studio.blender.org/films/) | CC-BY | Resized, inside designs of the interface |
 | `vendor/gpui`, `vendor/gpui_renderer_wgpu` | [zed-industries/gpui](https://github.com/zed-industries/gpui) 0.3.0, as published on crates.io | Apache-2.0 (`vendor/LICENSE-APACHE`) | dma-buf surfaces on Linux: see `docs/video.md` and the commit that follows the import; `Window::set_zoom`; `Window::with_exact_paint`, and smooth edges for rounded images between two pixels; a motion that goes nowhere no longer hides the keyboard focus; `Window::image_uploader` sends the pixels of an image to the graphics card from another thread, and `Window::set_inactive_image_bytes` leaves the app in charge of what is kept |
 | `crates/player`, `crates/stage` | Osmose, an earlier app by the same author. The GBM producer follows [vegidio/player-rs](https://github.com/vegidio/player-rs) | Apache-2.0 for player-rs | Rewritten for this app's API |
 | `crates/app/src/desktop.rs` | Osmose, by the same author | | One state sent instead of events |
