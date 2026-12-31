@@ -109,7 +109,10 @@ modules:
       build-args:
         - --share=network
     build-commands:
-      - pip3 install --prefix=/app --no-deps --require-hashes --only-binary=:all: -r trailers.txt
+      # Quoted: the colons would make it something else than a command, which flatpak-builder skips in silence.
+      - 'pip3 install --prefix=/app --no-deps --require-hashes --only-binary=:all: -r trailers.txt'
+      - yt-dlp --version
+      - python3 -c 'import secretstorage, yt_dlp_ejs'
     sources:
       - type: file
         path: trailers.txt

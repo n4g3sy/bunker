@@ -148,6 +148,7 @@ jobs:
         with:
           manifest-path: packaging/flatpak.yml
           bundle: bunker.flatpak
+          branch: stable
           artifact-name: bunker-flatpak
   draft:
     if: inputs.release && github.ref == 'refs/heads/main'
