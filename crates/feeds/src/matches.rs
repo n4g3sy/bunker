@@ -268,6 +268,17 @@ impl Matches {
         rows.collect::<rusqlite::Result<_>>().map_err(Error::from)
     }
 
+    /// The same with their names and logos, switched on or not.
+    pub fn followed(&self) -> Result<(Vec<(League, bool)>, Vec<(Team, bool)>)> {
+        let sql = format!("SELECT {LEAGUE}, f.active FROM followed f JOIN league l ON l.id = f.id ORDER BY l.name");
+        let mut all = self.0.prepare_cached(&sql)?;
+        let leagues = all.query_map([], |row| Ok((league(row, 0)?, row.get(7)?)))?.collect::<rusqlite::Result<_>>()?;
+        let sql = format!("SELECT {TEAM}, f.active FROM followed f JOIN team t ON t.id = f.id ORDER BY t.name");
+        let mut all = self.0.prepare_cached(&sql)?;
+        let teams = all.query_map([], |row| Ok((team(row, 0)?, row.get(8)?)))?.collect::<rusqlite::Result<_>>()?;
+        Ok((leagues, teams))
+    }
+
     // ---- when to ask ---------------------------------------------------------------------
 
     /// Whether it is time to ask a board about a day again. The source is not a public service, so

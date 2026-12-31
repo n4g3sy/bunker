@@ -266,13 +266,15 @@ impl Live {
 
     /// The next channel of the list on screen, or the one before.
     pub(super) fn zap(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let count = self.shown.len();
-        let Some(at) = self.watch.as_ref().and_then(|w| self.shown.iter().position(|k| *k == w.channel)) else {
+        // From the sport page, between the channels of the match.
+        let shown = if self.sport_on { self.sport.channels() } else { self.shown.clone() };
+        let count = shown.len();
+        let Some(at) = self.watch.as_ref().and_then(|w| shown.iter().position(|k| *k == w.channel)) else {
             return;
         };
         let to = if forward { (at + 1) % count } else { (at + count - 1) % count };
         if to != at {
-            self.watch(self.shown[to], window, cx);
+            self.watch(shown[to], window, cx);
         }
     }
 

@@ -223,6 +223,8 @@ struct Named {
 
 struct Shown {
     station: usize,
+    /// Its place in the programmes of the station.
+    place: usize,
     start: Timestamp,
     stop: Timestamp,
     title: Vec<Word>,
@@ -295,8 +297,8 @@ impl Index {
             .enumerate()
             // What no channel shows cannot be an answer.
             .filter(|(station, _)| !on[*station].is_empty())
-            .flat_map(|(station, list)| list.iter().map(move |p| (station, p)))
-            .map(|(station, p)| {
+            .flat_map(|(station, list)| list.iter().enumerate().map(move |(place, p)| (station, place, p)))
+            .map(|(station, place, p)| {
                 let title = words.learn(&at_sign(&match &p.subtitle {
                     Some(subtitle) => format!("{} | {subtitle}", p.title),
                     None => p.title.clone(),
@@ -305,6 +307,7 @@ impl Index {
                 let categories = words.learn(&p.categories.join(" | "));
                 Shown {
                     station,
+                    place,
                     start: p.start,
                     stop: p.stop,
                     squads: marks.squads(&title) | marks.squads(&categories),
@@ -381,6 +384,13 @@ impl Index {
             }
         }
         shows
+    }
+
+    /// The programme that named the match, when one did: the place of its station in the stations given to
+    /// [`Index::new`], and its own place there.
+    pub fn programme(&self, hit: &Hit) -> Option<(usize, usize)> {
+        let shown = self.programmes.get(hit.programme?)?;
+        Some((shown.station, shown.place))
     }
 
     /// What two channels have in common when they show the same thing.

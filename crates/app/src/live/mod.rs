@@ -4,8 +4,11 @@
 //! shows this instead of its own pages while it is open.
 
 mod add;
+mod fixtures;
+mod games;
 mod list;
 mod look;
+mod teams;
 mod watch;
 
 use std::path::PathBuf;
@@ -87,6 +90,9 @@ pub struct Live {
     scroll: UniformListScrollHandle,
     /// The list of playlists is open.
     menu: bool,
+    /// The matches are shown instead of the channels.
+    sport_on: bool,
+    sport: fixtures::Fixtures,
     form: Option<add::Form>,
     /// What runs for a while.
     doing: Option<SharedString>,
@@ -198,6 +204,8 @@ impl Live {
                 }
             }
         });
+        // Beside the channels, but on its own: it holds nothing secret.
+        let matches = file.with_file_name("matches.db");
         let mut live = Self {
             focus: cx.focus_handle(),
             handle,
@@ -218,6 +226,8 @@ impl Live {
             columns: 1,
             scroll: UniformListScrollHandle::new(),
             menu: false,
+            sport_on: false,
+            sport: fixtures::Fixtures::new(matches),
             form: None,
             doing: None,
             trouble: None,
@@ -275,6 +285,7 @@ impl Live {
         if self.looked.elapsed() >= LOOK {
             self.look(cx);
         }
+        self.sport_beat(cx);
         self.follow_watch(cx);
     }
 
@@ -337,6 +348,7 @@ impl Live {
         }
         (self.playlists, self.playlist, self.list, self.on) = (playlists, playlist, Arc::new(list), Arc::new(on));
         (self.hot, self.looked) = (None, Instant::now());
+        self.search_again(cx);
         self.pick(cx);
     }
 
@@ -475,6 +487,7 @@ impl Live {
     fn typing(&self, window: &Window, cx: &gpui::App) -> bool {
         [&self.query, &self.filter].iter().any(|f| f.focus_handle(cx).is_focused(window))
             || self.form.as_ref().is_some_and(|form| form.typing(window, cx))
+            || self.teams_typing(window, cx)
     }
 
     fn walk(&mut self, key: &str, cx: &mut Context<Self>) {
@@ -524,6 +537,26 @@ impl Live {
             }
             return;
         }
+        if self.sport_on {
+            let done = match key {
+                "escape" if !ours && self.typing(window, cx) => {
+                    window.focus(&self.focus, cx);
+                    true
+                }
+                "escape" if self.sport_back(window, cx) => true,
+                "escape" => {
+                    cx.emit(Told::Go(Page::Home));
+                    true
+                }
+                _ if self.typing(window, cx) => false,
+                _ => self.sport_key(key, window, cx),
+            };
+            if done {
+                cx.stop_propagation();
+                cx.notify();
+            }
+            return;
+        }
         match key {
             "escape" if self.form.is_some() => {
                 self.form = None;
@@ -564,7 +597,8 @@ impl Live {
     fn main_menu(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let item =
             |id: &'static str, name: &'static str, glyph: &'static str, to: Option<Page>, cx: &mut Context<Self>| {
-                let color = if to.is_none() { night::ink() } else { night::muted() };
+                let here = to.is_none() && (id == "go-sport") == self.sport_on;
+                let color = if here { night::ink() } else { night::muted() };
                 press(id, name)
                     .w(px(48.))
                     .h(px(46.))
@@ -572,7 +606,7 @@ impl Live {
                     .items_center()
                     .justify_center()
                     .rounded(px(12.))
-                    .when(to.is_none(), |d| d.bg(night::raised()))
+                    .when(here, |d| d.bg(night::raised()))
                     .hover(|s| s.bg(night::raised()))
                     .child(icon(glyph, 22., color))
                     .when_some(to, |d, page| d.on_click(cx.listener(move |_, _, _, cx| cx.emit(Told::Go(page)))))
@@ -592,7 +626,14 @@ impl Live {
             .child(item("go-home", "Home", "home", Some(Page::Home), cx))
             .child(item("go-movies", "Movies", "film", Some(Page::Films), cx))
             .child(item("go-shows", "Shows", "tv", Some(Page::Series), cx))
-            .child(item("go-live", "Live TV", "live", None, cx))
+            .child(
+                item("go-live", "Live TV", "live", None, cx)
+                    .on_click(cx.listener(|this, _, window, cx| this.close_sport(window, cx))),
+            )
+            .child(
+                item("go-sport", "Sport", "cup", None, cx)
+                    .on_click(cx.listener(|this, _, window, cx| this.open_sport(window, cx))),
+            )
             .child(div().w(px(28.)).h(px(1.)).my(px(12.)).bg(night::line()))
             .child(item("go-calendar", "Calendar", "calendar", Some(Page::Calendar), cx))
             .child(item("go-settings", "Settings", "gear", Some(Page::Settings), cx))
@@ -961,6 +1002,9 @@ impl Render for Live {
             return root.child(page);
         }
         let root = root.child(self.main_menu(cx));
+        if self.sport_on {
+            return root.child(self.sport_page(window, cx)).child(Last);
+        }
         if let Some(form) = self.form_page(cx) {
             return root.child(div().flex_1().min_w_0().h_full().child(form));
         }

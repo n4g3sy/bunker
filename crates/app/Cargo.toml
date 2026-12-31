@@ -26,6 +26,7 @@ serde.workspace = true
 serde_json.workspace = true
 player.workspace = true
 silo.workspace = true
+sport.workspace = true
 stage.workspace = true
 tokio.workspace = true
 tv.workspace = true
