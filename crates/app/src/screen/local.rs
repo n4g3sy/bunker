@@ -6,30 +6,36 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, Entity, Focusable, PathPromptOptions, SharedString, Task, Window, div, px};
+use gpui::{
+    AnyElement, Context, Div, Entity, Focusable, PathPromptOptions, ScrollHandle, SharedString, Stateful, Task, Window,
+    div, px,
+};
 use library::offline::{Kept, Trouble, Wanted};
 use library::text::{clock, fold};
 use library::{Kind, Title};
 use pc::{Source, Video, Work};
-use ui::anim::use_spring;
-use ui::spring::Tune;
-use ui::theme::{Type, theme};
-use ui::{Button, Look, Segments, TextField, art, icon};
+use ui::theme::{Theme, Type};
+use ui::{Button, Look, Segments, TextField, art, icon, night};
 
 use super::Screen;
 use super::film::What;
+use super::front::{EDGE, Shown};
 use super::hello::Step;
 use crate::data;
 use crate::engine::Engine;
 use crate::files::{Ask, file_name, likely_folders};
 use crate::i18n::{count, tr};
-use crate::layout::{LEFT, PC_FOLDER, PC_HEAD, PC_HIT, PC_NAME, PC_ROW, PC_TOP, RIGHT};
+use crate::live::look::{self, press};
 use crate::state::{Page as Open, View};
 
 /// After the last letter, before the server is asked.
 const TYPING: Duration = Duration::from_millis(300);
 /// Titles proposed for a file.
 const HITS: usize = 5;
+/// The most width the lists take, the height of a line, and the one of a proposed title.
+const WIDTH: f32 = 1100.;
+const ROW: f32 = 68.;
+const HIT: f32 = 40.;
 
 pub struct Page {
     files: Vec<Row>,
@@ -42,6 +48,7 @@ pub struct Page {
     /// Folders of the user that hold videos, proposed while none is chosen.
     proposed: Option<Vec<(PathBuf, usize)>>,
     looking: Task<()>,
+    pub scroll: ScrollHandle,
 }
 
 /// A line of the list.
@@ -74,6 +81,7 @@ impl Page {
             asking: Task::ready(()),
             proposed: None,
             looking: Task::ready(()),
+            scroll: ScrollHandle::new(),
         }
     }
 }
@@ -140,9 +148,6 @@ impl Screen {
             self.local.matching = None;
         }
         self.local.files = rows;
-        if self.state.open && self.state.page == Open::ThisPc {
-            self.state.sy = self.state.sy.clamp(0., self.page_max());
-        }
         self.changed(cx);
     }
 
@@ -161,27 +166,6 @@ impl Screen {
                 cx.notify();
             });
         });
-    }
-
-    /// Height of the page.
-    pub(super) fn local_height(&self) -> f32 {
-        let lines = match self.state.copies {
-            true => self.shelves_kept().len() as f32 * PC_ROW,
-            false => {
-                let proposed = self.local.proposed.as_ref().filter(|_| self.settings.folders.is_empty());
-                let proposed = proposed.map_or(0., |found| found.len() as f32 * PC_ROW + 14.);
-                let below = 20. + self.settings.folders.len() as f32 * PC_FOLDER + proposed + 44.;
-                self.local.files.len() as f32 * PC_ROW + self.panel_height() + below
-            }
-        };
-        PC_TOP + lines + 40.
-    }
-
-    fn panel_height(&self) -> f32 {
-        match self.local.matching {
-            Some(_) => 58. + self.local.hits.len() as f32 * PC_HIT + 14.,
-            None => 0.,
-        }
     }
 
     // ---- files ---------------------------------------------------------------------------
@@ -511,172 +495,130 @@ impl Screen {
 
     // ---- drawing -------------------------------------------------------------------------
 
-    pub(super) fn pc_page(&self, opacity: f32, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let t = theme(cx);
-        let f = self.motion.frame;
-        let sy = self.motion.scroll();
-        let width = f.w - LEFT - RIGHT;
+    pub(super) fn pc_front(&self, room: f32, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let tabs = Segments::new(
             "pc-tabs",
             [tr("Fichiers", "Files"), tr("Hors ligne", "Offline")],
             usize::from(self.state.copies),
             cx.processor(|this: &mut Self, k: usize, window, cx| {
                 this.leave_match(window, cx);
-                (this.state.copies, this.state.sy) = (k == 1, 0.);
+                this.state.copies = k == 1;
+                this.local.scroll.set_offset(gpui::point(px(0.), px(0.)));
                 this.changed(cx);
             }),
         );
         let busy = self.local.scanning && !self.state.copies;
         let head = div()
-            .absolute()
-            .left(px(LEFT))
-            .top(px(26.))
-            .w(px(width))
-            .h(px(40.))
+            .flex_none()
+            .px(px(EDGE))
+            .pt(px(8.))
+            .pb(px(16.))
             .flex()
             .items_center()
-            .gap(px(16.))
-            .child(div().page().text_color(t.fg).child(tr("Ce PC", "This PC")))
-            .when(busy, |d| {
-                d.child(div().body(14.).text_color(t.muted).child(tr("Lecture des dossiers…", "Reading the folders…")))
-            })
+            .gap(px(14.))
+            .child(div().heading(28., "Geist T25").text_color(night::ink()).child(tr("Ce PC", "This PC")))
+            .when(busy, |d| d.child(small(tr("Lecture des dossiers…", "Reading the folders…")).pt(px(6.))))
             .child(div().ml_auto().child(tabs));
-        let lines = match self.state.copies {
-            true => self.copy_lines(sy, window, cx),
-            false => self.file_lines(sy, window, cx),
+        let page = match self.state.copies {
+            true => self.copies_shown(window, cx),
+            false => self.files_shown(window, cx),
         };
         div()
-            .absolute()
-            .inset_0()
-            .opacity(opacity)
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .child(head)
             .child(
                 div()
-                    .absolute()
-                    .left(px(LEFT))
-                    .top(px(PC_HEAD))
-                    .w(px(width))
-                    .h(px(f.h - PC_HEAD))
-                    .overflow_hidden()
-                    .children(lines)
-                    .child(ui::veil(sy, cx)),
+                    .id("this-pc")
+                    .track_scroll(&self.local.scroll)
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .px(px(EDGE))
+                    .pb(px(40.))
+                    .child(page.w(px(room.min(WIDTH)))),
             )
-            .child(head)
             .into_any_element()
     }
 
-    /// Where a line is, and whether it is on screen.
-    fn line_at(&self, y: f32, height: f32, sy: f32) -> Option<f32> {
-        let top = PC_TOP - PC_HEAD + y - sy;
-        (top + height > 0. && top < self.motion.frame.h).then_some(top)
+    fn files_shown(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let shown = Shown::new(&self.local.scroll, window);
+        let mut top = 0.;
+        let mut files = card();
+        for (k, row) in self.local.files.iter().enumerate() {
+            let line = div().flex_none().h(px(ROW));
+            files = files.child(match shown.near(top, ROW) {
+                true => line.child(self.file_line(k, row, window, cx)),
+                false => line,
+            });
+            top += ROW;
+            if self.local.matching.as_ref() == Some(&row.path) {
+                files = files.child(self.match_panel(row, cx));
+                top += 58. + self.local.hits.len() as f32 * HIT;
+            }
+        }
+        let folders = &self.settings.folders;
+        let add = Button::new("add-folder", Look::Tile)
+            .icon("folder")
+            .label(tr("Ajouter un dossier", "Add a folder"))
+            .on_click(cx.listener(|this, _, window, cx| this.choose_folder(window, cx)));
+        let name = |text| div().heading(20., "Geist T18").text_color(night::ink()).child(text);
+        let mut page = div().flex().flex_col().gap(px(14.));
+        if !self.local.files.is_empty() {
+            page = page.child(files);
+        }
+        let heading =
+            div().flex().items_center().justify_between().when(!self.local.files.is_empty(), |d| d.pt(px(14.)));
+        page = page.child(heading.child(name(tr("Dossiers", "Folders"))).child(add));
+        if !folders.is_empty() {
+            let lines = (0..folders.len()).map(|k| self.folder_line(k, cx)).collect::<Vec<_>>();
+            return page.child(card().children(lines));
+        }
+        page = page.child(small(tr(
+            "Bunker ajoute à ta bibliothèque les vidéos des dossiers que tu choisis. Il ne touche pas aux fichiers.",
+            "Bunker adds the videos of the folders you choose to your library. It never changes your files.",
+        )));
+        let proposed: Vec<_> = self.local.proposed.iter().flatten().enumerate().collect();
+        if proposed.is_empty() {
+            return page;
+        }
+        let proposed = proposed.into_iter().map(|(k, (folder, videos))| {
+            let path = folder.clone();
+            let add = Button::new(("propose", k), Look::Tile)
+                .small()
+                .label(tr("Ajouter", "Add"))
+                .on_click(cx.listener(move |this, _, window, cx| this.add_folders(vec![path.clone()], window, cx)));
+            let videos = count(*videos, ("vidéo", "video"), ("vidéos", "videos"));
+            folder_row().child(names(file_name(folder), videos)).child(add)
+        });
+        page.child(card().children(proposed.collect::<Vec<_>>()))
     }
 
-    fn file_lines(&self, sy: f32, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let page = &self.local;
-        let at = page.matching.as_ref().and_then(|m| page.files.iter().position(|r| r.path == *m));
-        let panel = use_spring("match-height", self.panel_height(), Tune::PANEL, window, cx);
-        let mut lines = Vec::new();
-        for (k, row) in page.files.iter().enumerate() {
-            let y = k as f32 * PC_ROW + if at.is_some_and(|at| k > at) { panel } else { 0. };
-            if let Some(top) = self.line_at(y, PC_ROW, sy) {
-                lines.push(self.file_line(k, row, top, at == Some(k), window, cx));
-            }
-            if at == Some(k)
-                && let Some(top) = self.line_at(y + PC_ROW, panel, sy)
-            {
-                lines.push(self.match_panel(row, top, panel, cx));
-            }
-        }
-        let mut y = page.files.len() as f32 * PC_ROW + if at.is_some() { panel } else { 0. };
-        if !page.files.is_empty() {
-            y += 20.;
-        }
-        let t = theme(cx);
-        for (k, folder) in self.settings.folders.iter().enumerate() {
-            if let Some(top) = self.line_at(y, PC_FOLDER, sy) {
-                let group = SharedString::from(format!("folder-{k}"));
-                let remove = Button::new(("remove-folder", k), Look::Bare)
-                    .small()
-                    .shy(group.clone())
-                    .label(tr("Retirer", "Remove"))
-                    .on_click(cx.listener(move |this, _, window, cx| this.remove_folder(k, window, cx)));
-                let line = div()
-                    .group(group.clone())
-                    .absolute()
-                    .top(px(top))
-                    .left_0()
-                    .w_full()
-                    .h(px(PC_FOLDER))
-                    .flex()
-                    .items_center()
-                    .gap(px(12.))
-                    .child(icon("folder", 18., t.muted))
-                    .child(div().mono(13.).truncate().text_color(t.muted).child(folder.display().to_string()))
-                    .child(remove);
-                lines.push(line.into_any_element());
-            }
-            y += PC_FOLDER;
-        }
-        if let Some(top) = self.line_at(y, 44., sy) {
-            let add = Button::new("add-folder", Look::Tile)
-                .icon("folder")
-                .label(tr("Ajouter un dossier", "Add a folder"))
-                .on_click(cx.listener(|this, _, window, cx| this.choose_folder(window, cx)));
-            let y = if self.settings.folders.is_empty() { top } else { top + 8. };
-            let proposed = self.local.proposed.iter().flatten().filter(|_| self.settings.folders.is_empty());
-            let mut below = 0.;
-            for (k, (folder, videos)) in proposed.enumerate() {
-                let (name, path) = (file_name(folder), folder.clone());
-                let videos = count(*videos, ("vidéo", "video"), ("vidéos", "videos"));
-                let line = div()
-                    .absolute()
-                    .left_0()
-                    .top(px(top + below))
-                    .w_full()
-                    .max_w(px(640.))
-                    .h(px(PC_ROW))
-                    .flex()
-                    .items_center()
-                    .gap(px(16.))
-                    .child(icon("folder", 20., t.muted))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(div().medium(15.5).text_color(t.fg).truncate().child(name))
-                            .child(div().body(13.5).text_color(t.muted).child(videos)),
-                    )
-                    .child(Button::new(("propose", k), Look::Tile).small().label(tr("Ajouter", "Add")).on_click(
-                        cx.listener(move |this, _, window, cx| {
-                            this.add_folders(vec![path.clone()], window, cx);
-                        }),
-                    ));
-                lines.push(line.into_any_element());
-                below += PC_ROW;
-            }
-            let y = if below > 0. { y + below + 14. } else { y };
-            lines.push(div().absolute().left_0().top(px(y)).child(add).into_any_element());
-        }
-        lines
+    fn folder_line(&self, k: usize, cx: &mut Context<Self>) -> Div {
+        let folder = &self.settings.folders[k];
+        let remove = Button::new(("remove-folder", k), Look::Tile)
+            .small()
+            .label(tr("Retirer", "Remove"))
+            .on_click(cx.listener(move |this, _, window, cx| this.remove_folder(k, window, cx)));
+        folder_row().child(names(file_name(folder), folder.display().to_string())).child(remove)
     }
 
-    fn file_line(
-        &self,
-        k: usize,
-        row: &Row,
-        top: f32,
-        open: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let t = theme(cx);
+    fn file_line(&self, k: usize, row: &Row, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let open = self.local.matching.as_ref() == Some(&row.path);
         let title = self.library.paths.get(&row.path).and_then(|key| self.library.find(key));
         let title = title.map(|k| &self.library.titles[k]).filter(|t| t.kind != Kind::Video);
         let image = title.and_then(|t| t.backdrop.as_ref().or(t.poster.as_ref()));
         let image = image.and_then(|a| art::get(a, 160., 90., window, cx));
-        let thumb = div().flex_none().w(px(78.)).h(px(44.)).rounded(px(6.));
+        let thumb = div().flex_none().w(px(78.)).h(px(44.)).rounded(px(8.));
         let thumb = match image {
-            Some(image) => thumb.child(art::cover(Some(image), 6., &t)),
-            None => thumb.bg(t.tile).flex().items_center().justify_center().child(icon("film", 18., t.muted)),
+            Some(image) => thumb.child(art::cover(Some(image), 8., &Theme::dark())),
+            None => thumb.bg(night::raised()).flex().items_center().justify_center().child(icon(
+                "film",
+                18.,
+                night::muted(),
+            )),
         };
         let unknown = row.name.is_none();
         let mut name = row.name.clone().unwrap_or_else(|| tr("Titre inconnu", "Unknown title").to_owned());
@@ -689,7 +631,7 @@ impl Screen {
             (_, Some(minutes)) => clock(minutes * 60.),
             _ => String::new(),
         };
-        let group = SharedString::from(format!("file-{k}"));
+        let group = SharedString::from(format!("file-group-{k}"));
         let (path, matched) = (row.path.clone(), row.path.clone());
         let label = match (unknown, open) {
             (_, true) => tr("Annuler", "Cancel"),
@@ -703,124 +645,85 @@ impl Screen {
             .label(label)
             .when(quiet, |b| b.shy(group.clone()))
             .on_click(cx.listener(move |this, _, window, cx| this.match_file(&matched, window, cx)));
-        div()
-            .id(("file", k))
-            .debug_selector(|| format!("file-{k}"))
+        let act = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| this.open_file(&path, window, cx);
+        line(("file", k), name.clone())
             .group(group)
-            .role(gpui::accesskit::Role::Button)
-            .aria_label(name.clone())
-            .tab_index(0)
-            .focus_visible(|s| s.border_color(t.muted))
-            .absolute()
-            .top(px(top))
-            .left_0()
-            .w_full()
-            .h(px(PC_ROW))
-            .border_b_1()
-            .border_color(t.line)
-            .flex()
-            .items_center()
-            .gap(px(14.))
-            .cursor_pointer()
-            .when(row.absent, |d| d.opacity(0.5))
-            .child(thumb)
-            .child(div().w(gpui::relative(PC_NAME)).flex_none().medium(15.).truncate().text_color(t.fg).child(name))
-            .child(div().flex_1().min_w_0().mono(13.).truncate().text_color(t.muted).child(row.file.clone()))
-            .child(div().flex_none().mono(13.).text_color(t.muted).child(long))
-            .child(div().w(px(120.)).flex_none().flex().justify_end().child(change))
-            .on_click(cx.listener(move |this, _, window, cx| {
-                if !this.dragged() {
-                    this.open_file(&path, window, cx);
-                }
-            }))
+            .child(thumb.when(row.absent, |d| d.opacity(0.5)))
+            .child(names(name, row.file.clone()).when(row.absent, |d| d.opacity(0.5)))
+            .child(small(long).flex_none())
+            .child(div().w(px(100.)).flex_none().flex().justify_end().child(change))
+            .child(self.spot(("file", k), 12., None, cx, act.clone()))
+            .on_click(cx.listener(move |this, _, window, cx| act(this, window, cx)))
             .into_any_element()
     }
 
-    fn match_panel(&self, row: &Row, top: f32, height: f32, cx: &mut Context<Self>) -> AnyElement {
-        let t = theme(cx);
+    fn match_panel(&self, row: &Row, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let field = div()
             .w(px(460.))
-            .h(px(40.))
+            .h(px(42.))
             .px(px(14.))
             .rounded(px(12.))
-            .bg(t.raised)
+            .bg(night::raised())
             .border_1()
-            .border_color(t.line)
+            .border_color(night::line())
             .body(15.)
-            .text_color(t.fg)
+            .text_color(night::ink())
             .child(self.local.field.clone());
         let forget = Button::new("forget-match", Look::Bare)
             .small()
             .label(tr("Oublier ce titre", "Forget this title"))
             .on_click(cx.listener(|this, _, window, cx| this.forget_match(window, cx)));
         let hits = self.local.hits.iter().enumerate().map(|(k, hit)| {
-            div()
-                .id(("match-hit", k))
-                .debug_selector(|| format!("match-hit-{k}"))
-                .role(gpui::accesskit::Role::ListBoxOption)
-                .aria_label(hit.name.clone())
+            press(("match-hit", k), hit.name.clone())
                 .w(px(460.))
-                .h(px(PC_HIT))
+                .h(px(HIT))
                 .px(px(14.))
                 .rounded(px(10.))
                 .flex()
                 .items_center()
                 .gap(px(12.))
-                .cursor_pointer()
-                .tab_index(0)
-                .focus_visible(|s| s.bg(t.raised))
-                .hover(|s| s.bg(t.raised))
-                .child(div().flex_1().min_w_0().medium(14.5).truncate().text_color(t.fg).child(hit.name.clone()))
-                .child(div().flex_none().body(13.5).text_color(t.muted).child(hit.note.clone()))
+                .hover(|s| s.bg(night::raised()))
+                .child(
+                    div().flex_1().min_w_0().medium(14.5).truncate().text_color(night::ink()).child(hit.name.clone()),
+                )
+                .child(small(hit.note.clone()).flex_none())
                 .on_click(cx.listener(move |this, _, window, cx| this.take_match(k, window, cx)))
         });
+        // Under the name of the file.
         div()
-            .absolute()
-            .top(px(top))
-            // Under the name of the file.
-            .left(px(92.))
-            .right_0()
-            .h(px(height))
-            .overflow_hidden()
-            .pt(px(14.))
+            .pl(px(102.))
+            .pt(px(4.))
+            .pb(px(12.))
             .child(
                 div().mb(px(4.)).flex().items_center().gap(px(12.)).child(field).when(row.by_hand, |d| d.child(forget)),
             )
-            .children(hits)
-            .into_any_element()
+            .children(hits.collect::<Vec<_>>())
     }
 
-    fn copy_lines(&self, sy: f32, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let t = theme(cx);
+    fn copies_shown(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let shelves = self.shelves_kept();
         if shelves.is_empty() {
-            let text = tr("Aucun film n’est gardé hors ligne", "No film is kept offline");
-            return vec![
-                div().absolute().top(px(PC_TOP - PC_HEAD)).body(16.).text_color(t.muted).child(text).into_any_element(),
-            ];
+            return div().child(small(tr(
+                "Rien n’est gardé hors ligne. Le bouton de téléchargement est sur la page d’un titre.",
+                "Nothing is kept offline. The download button is on the page of a title.",
+            )));
         }
-        let mut lines = Vec::new();
-        for (k, shelf) in shelves.iter().enumerate() {
-            if let Some(top) = self.line_at(k as f32 * PC_ROW, PC_ROW, sy) {
-                lines.push(self.copy_line(k, shelf, top, k + 1 == shelves.len(), window, cx));
+        let shown = Shown::new(&self.local.scroll, window);
+        let lines = shelves.iter().enumerate().map(|(k, shelf)| {
+            let line = div().flex_none().h(px(ROW));
+            match shown.near(k as f32 * ROW, ROW) {
+                true => line.child(self.copy_line(k, shelf, window, cx)),
+                false => line,
             }
-        }
-        lines
+        });
+        let lines: Vec<_> = lines.collect();
+        div().child(card().children(lines))
     }
 
-    fn copy_line(
-        &self,
-        k: usize,
-        shelf: &Shelf,
-        top: f32,
-        last: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let t = theme(cx);
+    fn copy_line(&self, k: usize, shelf: &Shelf, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let key = shelf.copies[0].title.clone();
         let image = shelf.title.and_then(|t| t.poster.as_ref()).and_then(|a| art::get(a, 108., 162., window, cx));
-        let poster = div().flex_none().w(px(36.)).h(px(54.)).child(art::cover(image, 5., &t));
+        let poster = div().flex_none().w(px(36.)).h(px(54.)).child(art::cover(image, 6., &Theme::dark()));
         let name = shelf.title.map_or_else(|| tr("Titre inconnu", "Unknown title").to_owned(), |t| t.title.clone());
         let what = match (shelf.season, shelf.title) {
             (Some(season), _) => {
@@ -835,27 +738,13 @@ impl Screen {
         };
         let trouble = shelf.copies.iter().find_map(|c| c.trouble);
         let state = match (shelf.whole(), trouble) {
-            (true, _) => {
-                let text = tr("Disponible sans réseau", "Available offline");
-                div().body(15.).text_color(t.muted).child(text).into_any_element()
-            }
-            (_, Some(trouble)) => div().body(15.).text_color(t.muted).child(why(trouble)).into_any_element(),
+            (true, _) => small(tr("Disponible sans réseau", "Available offline")),
+            (_, Some(trouble)) => small(why(trouble)),
             _ => {
                 let done = shelf.done().clamp(0., 1.);
-                let shown = use_spring(("kept", k), done, Tune::FADE, window, cx).clamp(0., 1.);
-                div()
-                    .flex()
-                    .items_center()
-                    .child(
-                        div()
-                            .w(px(240.))
-                            .h(px(4.))
-                            .rounded(px(2.))
-                            .bg(t.tile)
-                            .child(div().w(gpui::relative(shown)).h_full().rounded(px(2.)).bg(t.fg)),
-                    )
-                    .child(div().w(px(60.)).flex().justify_end().mono(13.).text_color(t.muted).child(percent(done)))
-                    .into_any_element()
+                let bar = div().w(px(200.)).child(look::line(done, 4., night::track(), night::ink()));
+                let share = small(percent(done)).w(px(56.)).flex().justify_end();
+                div().flex().items_center().child(bar).child(share)
             }
         };
         let ids = shelf.ids();
@@ -864,43 +753,58 @@ impl Screen {
             .label(tr("Retirer", "Remove"))
             .on_click(cx.listener(move |this, _, _, _| this.unkeep(ids.clone())));
         let season = shelf.season;
-        div()
-            .id(("copy", k))
-            .debug_selector(|| format!("copy-{k}"))
-            .role(gpui::accesskit::Role::Button)
-            .aria_label(name.clone())
-            .absolute()
-            .top(px(top))
-            .left_0()
-            .w_full()
-            .h(px(PC_ROW))
-            .when(!last, |d| d.border_b_1().border_color(t.line))
-            .flex()
-            .items_center()
-            .gap(px(14.))
-            .cursor_pointer()
+        let act = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+            if let Some(title) = this.library.on_silo(&key) {
+                this.open_title(title, window, cx);
+                this.state.season = season;
+                this.changed(cx);
+            }
+        };
+        line(("copy", k), name.clone())
             .child(poster)
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .child(div().medium(15.).truncate().text_color(t.fg).child(name))
-                    .child(div().body(14.5).truncate().text_color(t.muted).child(what)),
-            )
-            .child(state)
+            .child(names(name, what))
+            .child(state.flex_none())
             .child(remove)
-            .on_click(cx.listener(move |this, _, window, cx| {
-                if this.dragged() {
-                    return;
-                }
-                if let Some(title) = this.library.on_silo(&key) {
-                    this.open_title(title, window, cx);
-                    this.state.season = season;
-                    this.changed(cx);
-                }
-            }))
+            .child(self.spot(("copy", k), 12., None, cx, act.clone()))
+            .on_click(cx.listener(move |this, _, window, cx| act(this, window, cx)))
             .into_any_element()
     }
+}
+
+/// What holds the lines of a list.
+fn card() -> Div {
+    div().p(px(8.)).flex().flex_col().rounded(px(18.)).bg(night::card())
+}
+
+/// A line of a list that opens something.
+fn line(id: (&'static str, usize), name: String) -> Stateful<Div> {
+    press(id, name)
+        .relative()
+        .h(px(ROW))
+        .px(px(10.))
+        .flex()
+        .items_center()
+        .gap(px(14.))
+        .rounded(px(12.))
+        .hover(|s| s.bg(night::raised()))
+}
+
+fn folder_row() -> Div {
+    let glyph = icon("folder", 20., night::muted());
+    div().h(px(ROW)).px(px(14.)).flex().items_center().gap(px(16.)).child(glyph)
+}
+
+/// A name, and what is said of it under it.
+fn names(name: impl Into<SharedString>, note: impl Into<SharedString>) -> Div {
+    div()
+        .flex_1()
+        .min_w_0()
+        .child(div().medium(15.).truncate().text_color(night::ink()).child(name.into()))
+        .child(small(note).truncate())
+}
+
+fn small(text: impl Into<SharedString>) -> Div {
+    div().body(13.5).text_color(night::muted()).child(text.into())
 }
 
 /// `41 %`.

@@ -38,11 +38,10 @@ const PLACES: [Item; 6] = [
     ("go-live", To::Live, "live", ("Direct", "Live TV")),
     ("go-sport", To::Sport, "cup", ("Sport", "Sport")),
 ];
-const OTHERS: [Item; 5] = [
+const OTHERS: [Item; 4] = [
     ("go-calendar", To::Page(Page::Calendar), "calendar", ("Calendrier", "Calendar")),
     ("go-collections", To::Page(Page::Collections), "stack", ("Collections", "Collections")),
     ("go-requests", To::Page(Page::Requests), "inbox", ("Demandes", "Requests")),
-    ("go-pc", To::Page(Page::ThisPc), "folder", ("Ce PC", "This PC")),
     ("go-settings", To::Page(Page::Settings), "gear", ("Réglages", "Settings")),
 ];
 

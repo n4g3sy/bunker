@@ -255,12 +255,6 @@ impl Screen {
     pub(super) fn drawer(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let m = &self.motion;
         let t = theme(cx);
-        let page = m.page.alpha();
-        let content = match self.shown {
-            Page::ThisPc if page > 0.02 => Some(self.pc_page(page, window, cx)),
-            Page::Person if page > 0.02 => Some(self.person_page(page, window, cx)),
-            _ => None,
-        };
         // Pages without a heading of their own scroll up to the handle.
         let bare = matches!(self.shown, Page::Home | Page::Person);
         let edge = (bare && self.state.open && m.scroll() > 0.).then(|| {
@@ -293,7 +287,6 @@ impl Screen {
             .rounded_t(px(24.))
             .bg(t.bg)
             .overflow_hidden()
-            .children(content)
             .children(edge)
             .children(nothing)
             .child(

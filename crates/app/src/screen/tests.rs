@@ -207,7 +207,6 @@ fn the_menus_open_every_page(cx: &mut TestAppContext) {
         ("go-shows", Page::Series),
         ("go-collections", Page::Collections),
         ("go-requests", Page::Requests),
-        ("go-pc", Page::ThisPc),
         ("go-calendar", Page::Calendar),
         ("go-settings", Page::Settings),
     ] {
@@ -215,16 +214,6 @@ fn the_menus_open_every_page(cx: &mut TestAppContext) {
         w.at(View::Home, true, page);
         w.home();
     }
-    // The pages that keep the look of before have a menu of their own.
-    w.click("go-pc");
-    w.click("rail-5");
-    w.at(View::Home, true, Page::Requests);
-    w.click("go-pc");
-    w.click("rail-0");
-    assert_eq!(w.get(|s| s.state.view), View::Find);
-    w.keys("escape");
-    w.at(View::Home, true, Page::ThisPc);
-    w.click("rail-1");
     w.click("search");
     w.at(View::Find, false, Page::Home);
     w.keys("escape /");
@@ -692,7 +681,8 @@ fn a_film_is_kept_and_plays_without_the_server(cx: &mut TestAppContext) {
     assert!(w.get(|s| s.playable(&s.library.titles[title])));
     assert_eq!(w.get(|s| s.what(title).unwrap().file), Some(file.clone()));
     w.screen.update(w.cx, |s, _| s.offline = false);
-    w.click("go-pc");
+    w.screen.update_in(w.cx, |s, window, cx| s.go(Page::ThisPc, window, cx));
+    w.pass();
     w.click("pc-tabs-1");
     w.click("copy-0");
     assert_eq!(w.get(|s| (s.state.view, s.state.current)), (View::Title, title));
@@ -720,7 +710,8 @@ fn the_files_of_this_pc_join_the_library(cx: &mut TestAppContext) {
     }
     w.screen.update_in(w.cx, |s, window, cx| s.open_paths(std::slice::from_ref(&folder), window, cx));
     w.until("the files are listed", |s| s.local.names().len() == 2 && !s.local.scanning);
-    w.click("go-pc");
+    w.screen.update_in(w.cx, |s, window, cx| s.go(Page::ThisPc, window, cx));
+    w.pass();
     // The film of the server is the one of this PC.
     let title = w.get(|s| s.library.find(&known.0).unwrap());
     assert_eq!(w.get(|s| s.library.titles[title].file.clone()), Some(film.clone()));
@@ -740,6 +731,27 @@ fn the_files_of_this_pc_join_the_library(cx: &mut TestAppContext) {
     w.get(|s| s.backend.as_ref().unwrap().ask_pc(Ask::Folders(Vec::new())));
     w.until("the list is empty", |s| s.local.names().is_empty());
     assert!(film.exists() && odd.exists());
+}
+
+#[gpui::test]
+fn the_titles_of_somebody_open_and_come_back(cx: &mut TestAppContext) {
+    let mut w = Walk::start(cx);
+    let film = w.get(|s| s.library.titles.iter().position(|t| !t.is_series() && t.silo.is_some()).unwrap());
+    w.screen.update_in(w.cx, |s, window, cx| s.open_title(film, window, cx));
+    w.until("who plays in it is known", |s| !s.page.sheet.cast.is_empty());
+    w.screen.update(w.cx, |s, cx| {
+        let who = s.page.sheet.cast[0].clone();
+        s.open_person(who.id, who.name, who.photo, cx);
+    });
+    w.until("the titles are there", |s| !s.state.starring.is_empty());
+    w.at(View::Home, true, Page::Person);
+    let first = w.get(|s| s.state.starring[0]);
+    w.keys("down enter");
+    assert_eq!(w.get(|s| (s.state.view, s.state.current)), (View::Title, first));
+    w.keys("escape");
+    w.at(View::Home, true, Page::Person);
+    w.click("back");
+    assert_eq!(w.get(|s| (s.state.view, s.state.current)), (View::Title, film));
 }
 
 #[gpui::test]

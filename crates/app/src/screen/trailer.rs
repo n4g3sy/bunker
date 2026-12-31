@@ -2,6 +2,7 @@
 //! is. Without it the trailer opens in the browser.
 
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use gpui::prelude::*;
@@ -22,6 +23,23 @@ const WAIT: u64 = 15;
 /// yt-dlp asks several pages, but not for ever.
 const PATIENCE: Duration = Duration::from_secs(40);
 const BAR: f32 = 70.;
+/// A page that is only passed by asks nothing.
+const STAY: Duration = Duration::from_secs(3);
+/// The addresses work for some hours. This is well under it.
+const FRESH: Duration = Duration::from_secs(3600);
+
+/// YouTube refused to answer without a sign-in since Bunker started: it is not asked twice each time.
+static REFUSED: AtomicBool = AtomicBool::new(false);
+
+type Found = Result<(String, Option<String>), No>;
+
+/// The trailer of the page that is open, looked for before anybody asks.
+pub(super) struct Early {
+    address: String,
+    browser: Option<String>,
+    since: Instant,
+    found: Task<Found>,
+}
 
 pub(super) struct Trailer {
     address: String,
@@ -53,14 +71,20 @@ impl From<std::io::Error> for No {
 
 /// The address of the picture, 1080 lines at most, and the one of the sound when it is apart.
 /// The sign-in of the browser is used only once YouTube refused to answer without it.
-fn find(address: &str, browser: Option<&str>) -> Result<(String, Option<String>), No> {
+fn find(address: &str, browser: Option<&str>) -> Found {
+    if browser.is_some() && REFUSED.load(Ordering::Relaxed) {
+        return ask(address, browser);
+    }
     match (ask(address, None), browser) {
-        (Err(No::SignIn), Some(_)) => ask(address, browser),
+        (Err(No::SignIn), Some(_)) => {
+            REFUSED.store(true, Ordering::Relaxed);
+            ask(address, browser)
+        }
         (found, _) => found,
     }
 }
 
-fn ask(address: &str, browser: Option<&str>) -> Result<(String, Option<String>), No> {
+fn ask(address: &str, browser: Option<&str>) -> Found {
     let mut asked = Command::new("yt-dlp")
         .args(browser.into_iter().flat_map(|b| ["--cookies-from-browser", b]))
         .args(["--ignore-config", "--no-playlist", "--no-warnings", "--socket-timeout", "10"])
@@ -105,22 +129,62 @@ fn why(said: &str) -> No {
 }
 
 impl Screen {
+    /// Looks for the trailer of the open page, once.
+    pub(super) fn prepare_trailer(&mut self, cx: &mut Context<Self>) {
+        let current = self.page.sheet.trailer.as_ref().filter(|_| self.titled());
+        // Left before it was looked for.
+        self.early.retain(|e| Some(&e.address) == current || e.since.elapsed() >= STAY);
+        let here = self.titled() && self.film().is_some_and(|f| f.id == self.page.sheet.id);
+        let Some(address) = self.page.sheet.trailer.clone().filter(|_| here) else { return };
+        if cfg!(test) || self.trailer.is_some() || self.playing.is_some() || self.offline {
+            return;
+        }
+        let browser = self.settings.trailers.as_deref().and_then(crate::browsers::for_ytdlp);
+        if self.early.iter().any(|e| e.address == address && e.browser == browser) {
+            return;
+        }
+        let work = cx.background_executor().clone();
+        let (asked, with) = (address.clone(), browser.clone());
+        let found = cx.background_executor().spawn(async move {
+            work.timer(STAY).await;
+            find(&asked, with.as_deref())
+        });
+        self.early.push(Early { address, browser, since: Instant::now(), found });
+    }
+
     pub(super) fn open_trailer(&mut self, address: String, cx: &mut Context<Self>) {
         // One sound at a time.
         if self.playing.is_some() {
             return cx.open_url(&address);
         }
         self.drop_preview();
-        let asked = address.clone();
+        let (asked, again) = (address.clone(), address.clone());
         let browser = self.settings.trailers.as_deref().and_then(crate::browsers::for_ytdlp);
         let with = browser.clone();
-        let found = cx.background_executor().spawn(async move { find(&asked, with.as_deref()) });
+        let early = self.early.iter().position(|e| e.address == address).map(|k| self.early.swap_remove(k));
+        // One that still waits is not worth more than asking now.
+        let early = early.filter(|e| e.browser == browser && (STAY..FRESH).contains(&e.since.elapsed()));
+        let early = early.map(|e| e.found);
+        let found = cx.background_executor().spawn(async move {
+            match early {
+                Some(early) => match early.await {
+                    Err(No::Other) => find(&asked, with.as_deref()),
+                    found => found,
+                },
+                None => find(&asked, with.as_deref()),
+            }
+        });
         let work = cx.spawn(async move |this, cx| {
             let found = found.await;
             let engine = match &found {
                 Ok(_) => cx.background_executor().spawn(async { Engine::new() }).await.ok(),
                 Err(_) => None,
             };
+            _ = this.update(cx, |this, _| {
+                // For the next time.
+                let found = Task::ready(found.clone());
+                this.early.push(Early { address: again, browser: browser.clone(), since: Instant::now(), found });
+            });
             _ = this.update(cx, |this, cx| match (found, engine) {
                 (Err(no @ (No::SignIn | No::Keyring)), _) => {
                     let text = match browser {
