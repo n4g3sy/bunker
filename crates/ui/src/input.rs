@@ -56,6 +56,12 @@ impl TextField {
         self
     }
 
+    /// The Tab key stops here.
+    pub fn tabbed(mut self) -> Self {
+        self.focus = self.focus.tab_stop(true);
+        self
+    }
+
     pub fn text(&self) -> &SharedString {
         &self.text
     }

@@ -1295,7 +1295,7 @@ impl Screen {
     }
 
     /// Media keys, headsets, and the player of the desktop.
-    fn listen_to_desktop(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn listen_to_desktop(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.desktop.is_some() {
             return;
         }
@@ -1312,6 +1312,9 @@ impl Screen {
     }
 
     pub(super) fn remote(&mut self, remote: Remote, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(live) = self.live.clone().filter(|_| self.live_on) {
+            return live.update(cx, |live, cx| live.remote(remote, window, cx));
+        }
         let end = self.state.view == View::End;
         let Some(p) = &self.playing else { return };
         match remote {

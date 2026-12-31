@@ -14,7 +14,7 @@ use crate::i18n::tr;
 use crate::layout::{self, LEFT, RIGHT};
 use crate::state::{Page, View};
 
-pub(super) const RAIL: [(&str, &str, &str); 8] = [
+pub(super) const RAIL: [(&str, &str, &str); 9] = [
     ("search", "Rechercher", "Search"),
     ("home", "Accueil", "Home"),
     ("film", "Films", "Movies"),
@@ -23,7 +23,10 @@ pub(super) const RAIL: [(&str, &str, &str); 8] = [
     ("inbox", "Demandes", "Requests"),
     ("folder", "Ce PC", "This PC"),
     ("gear", "Réglages", "Settings"),
+    ("live", "Direct", "Live TV"),
 ];
+/// The channels are not a page of the drawer.
+pub(super) const LIVE: usize = 8;
 
 impl Screen {
     /// Reads ahead the picture and the logo of the titles that are likely to come next.
@@ -369,7 +372,7 @@ impl Screen {
             .left(px(m.rail_x.get()))
             .top(px(16.))
             .w(px(width))
-            .h(px(368.))
+            .h(px(412.))
             .rounded(px(18.))
             .bg(t.panel)
             .border_1()
@@ -436,6 +439,7 @@ impl Screen {
                         }
                         match i {
                             0 => this.open_find("", window, cx),
+                            LIVE => this.open_live(window, cx),
                             _ => this.go(Page::from_tab(i), window, cx),
                         }
                     }))

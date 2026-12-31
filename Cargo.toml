@@ -11,6 +11,7 @@ publish = false
 
 [workspace.dependencies]
 artwork = { path = "crates/artwork" }
+feeds = { path = "crates/feeds" }
 library = { path = "crates/library" }
 pc = { path = "crates/pc" }
 silo = { path = "crates/silo" }

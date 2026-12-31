@@ -1,0 +1,734 @@
+//! A channel that plays. One at a time: most providers count the streams of an account, and close the ones too many.
+
+use std::time::{Duration, Instant};
+
+use gpui::prelude::*;
+use gpui::{
+    AnyElement, Context, FontWeight, MouseButton, SharedString, Task, Window, div, linear_color_stop, linear_gradient,
+    px,
+};
+use jiff::Timestamp;
+use player::{EndReason, LoadRequest, PlayerEvent, PlayerStats, Track, TrackKind};
+use ui::theme::Type;
+use ui::{Slider, icon, night};
+
+use super::list::{self, share};
+use super::look::{line, press, square};
+use super::{Live, Told};
+use crate::desktop::Now;
+use crate::engine::Engine;
+use crate::settings::Sight;
+
+/// The controls leave this long after the pointer.
+const CALM: Duration = Duration::from_millis(2800);
+/// A channel that stops is asked for again after these pauses, then not any more. A provider that counts streams needs
+/// a moment to see that the last one is closed.
+const AGAIN: [u64; 7] = [500, 1000, 2000, 4000, 8000, 15000, 30000];
+/// It played this long: the next time it stops, the pauses start again from the first.
+const WELL: Duration = Duration::from_secs(20);
+/// After a longer pause, the channel is opened again rather than going on in the past.
+const PAST: Duration = Duration::from_secs(10);
+/// One step of the volume, in percent.
+const STEP: i32 = 5;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Stage {
+    /// Asked for, and nothing came yet.
+    Opening,
+    Playing,
+    /// It stopped, and is asked for again.
+    Again,
+    /// It was asked for too many times.
+    Lost,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Panel {
+    Tracks,
+    Facts,
+}
+
+pub struct Watch {
+    pub channel: usize,
+    stage: Stage,
+    since: Instant,
+    tries: usize,
+    /// Pictures up to this one are of the channel before.
+    before: u64,
+    /// Width over height.
+    aspect: f32,
+    size: (u32, u32),
+    dressed: Vec<(&'static str, String)>,
+    paused: Option<Instant>,
+    tracks: Vec<Track>,
+    pub panel: Option<Panel>,
+    stats: PlayerStats,
+    moved: Instant,
+    pub full: bool,
+    again: Task<()>,
+}
+
+/// How long to wait before the channel is asked for again.
+fn pause(tries: usize) -> Option<Duration> {
+    AGAIN.get(tries).copied().map(Duration::from_millis)
+}
+
+fn track(track: &Track) -> String {
+    let language = track.lang.as_deref().map(crate::data::language);
+    let name = track.title.clone().filter(|t| !t.is_empty());
+    match (language, name) {
+        (Some(language), Some(name)) => format!("{language}, {name}"),
+        (Some(one), None) | (None, Some(one)) => one,
+        (None, None) => format!("Track {}", track.id),
+    }
+}
+
+impl Live {
+    pub(super) fn watch(&mut self, channel: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if self.list.channels.get(channel).is_none() {
+            return;
+        }
+        let full = self.watch.as_ref().is_some_and(|w| w.full);
+        self.watch = Some(Watch {
+            channel,
+            stage: Stage::Opening,
+            since: Instant::now(),
+            tries: 0,
+            before: 0,
+            aspect: 16. / 9.,
+            size: (0, 0),
+            dressed: Vec::new(),
+            paused: None,
+            tracks: Vec::new(),
+            panel: None,
+            stats: PlayerStats::default(),
+            moved: Instant::now(),
+            full,
+            again: Task::ready(()),
+        });
+        self.hot = self.shown.iter().position(|k| *k == channel);
+        window.focus(&self.focus, cx);
+        self.load(cx);
+    }
+
+    /// Asks for the channel, with a new player if there is none yet.
+    fn load(&mut self, cx: &mut Context<Self>) {
+        let Some(watch) = &mut self.watch else { return };
+        let Some(engine) = &self.engine else {
+            if !std::mem::replace(&mut self.starting, true) {
+                let made = cx.background_executor().spawn(async { Engine::new() });
+                cx.spawn(async move |this, cx| {
+                    let made = made.await;
+                    _ = this.update(cx, |this, cx| {
+                        this.starting = false;
+                        match made {
+                            Ok(engine) => {
+                                this.listen(&engine, cx);
+                                this.engine = Some(engine);
+                                this.load(cx);
+                            }
+                            Err(error) => {
+                                log::error!("no player: {error}");
+                                if let Some(watch) = &mut this.watch {
+                                    watch.stage = Stage::Lost;
+                                }
+                            }
+                        }
+                        cx.notify();
+                    });
+                })
+                .detach();
+            }
+            return;
+        };
+        let Some(channel) = self.list.channels.get(watch.channel) else { return };
+        let mut request = LoadRequest::new(channel.address.reveal());
+        request.headers = channel.headers.iter().map(|(name, value)| (name.clone(), value.reveal().into())).collect();
+        request.without_subtitles = true;
+        // While it is asked for again, its last picture stays.
+        if watch.stage == Stage::Opening {
+            watch.before = engine.film().and_then(|f| f.picture()).map_or(0, |p| p.sequence());
+        }
+        (watch.paused, watch.since) = (None, Instant::now());
+        let sound = !self.mute;
+        engine.tell(|p| p.set_mute(!sound));
+        engine.tell(|p| p.load(&request));
+        self.tell_desktop(cx);
+        cx.notify();
+    }
+
+    fn listen(&mut self, engine: &Engine, cx: &mut Context<Self>) {
+        let (frames, events) = (engine.frames.clone(), engine.events.clone());
+        let frames = cx.spawn(async move |this, cx| {
+            while frames.recv_async().await.is_ok() {
+                if this.update(cx, |_, cx| cx.notify()).is_err() {
+                    break;
+                }
+            }
+        });
+        let events = cx.spawn(async move |this, cx| {
+            while let Ok(event) = events.recv_async().await {
+                if this.update(cx, |this, cx| this.player_said(event, cx)).is_err() {
+                    break;
+                }
+            }
+        });
+        self.listening = vec![frames, events];
+    }
+
+    fn player_said(&mut self, event: PlayerEvent, cx: &mut Context<Self>) {
+        let Some(watch) = &mut self.watch else { return };
+        match event {
+            PlayerEvent::VideoSize(w, h) if w > 0 && h > 0 => watch.aspect = w as f32 / h as f32,
+            PlayerEvent::Tracks(tracks) => watch.tracks = tracks,
+            PlayerEvent::Restarted => {
+                log::info!("the channel plays after {:?}", watch.since.elapsed());
+                (watch.stage, watch.since, watch.moved) = (Stage::Playing, Instant::now(), Instant::now());
+                self.tell_desktop(cx);
+            }
+            PlayerEvent::Ended(EndReason::Eof) => self.lost("it ended", cx),
+            PlayerEvent::Failed(error) => self.lost(&error, cx),
+            _ => return,
+        }
+        cx.notify();
+    }
+
+    /// A channel has no end: when it stops, it is asked for again.
+    fn lost(&mut self, why: &str, cx: &mut Context<Self>) {
+        let Some(watch) = &mut self.watch else { return };
+        if watch.stage == Stage::Playing && watch.since.elapsed() > WELL {
+            watch.tries = 0;
+        }
+        log::info!("the channel stopped, try {}: {}", watch.tries, tv_safe(why));
+        let Some(wait) = pause(watch.tries) else {
+            watch.stage = Stage::Lost;
+            return self.tell_desktop(cx);
+        };
+        watch.tries += 1;
+        if watch.stage != Stage::Opening {
+            watch.stage = Stage::Again;
+        }
+        watch.again = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(wait).await;
+            _ = this.update(cx, |this, cx| this.load(cx));
+        });
+    }
+
+    /// Asked by the user, after the app gave up.
+    fn insist(&mut self, cx: &mut Context<Self>) {
+        if let Some(watch) = &mut self.watch {
+            (watch.tries, watch.stage) = (0, Stage::Again);
+        }
+        self.load(cx);
+    }
+
+    /// Closes the stream at once: the account may have only one.
+    pub(super) fn stop_watching(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(watch) = self.watch.take() else { return };
+        if watch.full && window.is_fullscreen() {
+            window.toggle_fullscreen();
+        }
+        if let Some(engine) = &self.engine {
+            engine.tell(|p| p.stop());
+        }
+        self.idle = Instant::now();
+        self.tell_desktop(cx);
+        window.focus(&self.focus, cx);
+        cx.notify();
+    }
+
+    pub(super) fn pause_or_go_on(&mut self, cx: &mut Context<Self>) {
+        let Some(watch) = &mut self.watch else { return };
+        watch.moved = Instant::now();
+        match (watch.stage, watch.paused) {
+            (Stage::Lost, _) => return self.insist(cx),
+            (Stage::Playing, None) => {
+                watch.paused = Some(Instant::now());
+                if let Some(engine) = &self.engine {
+                    engine.tell(|p| p.pause());
+                }
+            }
+            (_, Some(since)) if since.elapsed() > PAST => {
+                watch.stage = Stage::Again;
+                return self.load(cx);
+            }
+            (_, Some(_)) => {
+                watch.paused = None;
+                if let Some(engine) = &self.engine {
+                    engine.tell(|p| p.play());
+                }
+            }
+            _ => {}
+        }
+        self.tell_desktop(cx);
+        cx.notify();
+    }
+
+    /// The next channel of the list on screen, or the one before.
+    pub(super) fn zap(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let count = self.shown.len();
+        let Some(at) = self.watch.as_ref().and_then(|w| self.shown.iter().position(|k| *k == w.channel)) else {
+            return;
+        };
+        let to = if forward { (at + 1) % count } else { (at + count - 1) % count };
+        if to != at {
+            self.watch(self.shown[to], window, cx);
+        }
+    }
+
+    pub(super) fn set_volume(&mut self, volume: u8, cx: &mut Context<Self>) {
+        self.settings.volume = volume.min(100);
+        self.mute = false;
+        self.tell_sound(cx);
+    }
+
+    fn turn_volume(&mut self, by: i32, cx: &mut Context<Self>) {
+        let volume = (i32::from(self.settings.volume) + by).clamp(0, 100);
+        self.set_volume(volume as u8, cx);
+    }
+
+    fn turn_mute(&mut self, cx: &mut Context<Self>) {
+        self.mute = !self.mute;
+        self.tell_sound(cx);
+    }
+
+    fn tell_sound(&mut self, cx: &mut Context<Self>) {
+        if let Some(watch) = &mut self.watch {
+            watch.moved = Instant::now();
+        }
+        if let Some(engine) = &self.engine {
+            let (volume, mute) = (self.settings.volume, self.mute);
+            engine.tell(|p| p.set_option("volume", &volume.to_string()).map(drop));
+            engine.tell(|p| p.set_mute(mute));
+        }
+        cx.emit(Told::Volume(self.settings.volume));
+        cx.notify();
+    }
+
+    fn toggle_full(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(watch) = &mut self.watch {
+            watch.full = !window.is_fullscreen();
+            watch.moved = Instant::now();
+        }
+        window.toggle_fullscreen();
+        cx.notify();
+    }
+
+    fn toggle_panel(&mut self, panel: Panel, cx: &mut Context<Self>) {
+        if let Some(watch) = &mut self.watch {
+            watch.panel = (watch.panel != Some(panel)).then_some(panel);
+            watch.moved = Instant::now();
+        }
+        self.read_stats();
+        cx.notify();
+    }
+
+    fn read_stats(&mut self) {
+        if let Some(watch) = self.watch.as_mut().filter(|w| w.panel == Some(Panel::Facts))
+            && let Some(player) = self.engine.as_ref().and_then(|e| e.player())
+        {
+            watch.stats = player.stats();
+        }
+    }
+
+    /// Twice a second while a channel plays: the controls leave, and the numbers follow.
+    pub(super) fn follow_watch(&mut self, cx: &mut Context<Self>) {
+        self.read_stats();
+        if self.watch.is_some() {
+            cx.notify();
+        }
+    }
+
+    fn tell_desktop(&self, cx: &mut Context<Self>) {
+        let now = self.watch.as_ref().and_then(|w| {
+            let playing = w.paused.is_none() && w.stage != Stage::Lost;
+            let title = self.list.channels.get(w.channel)?.name.to_string();
+            Some(Now { title, length: 0., position: 0., playing })
+        });
+        cx.emit(Told::Showing(now));
+    }
+
+    /// Returns whether the key means something.
+    pub(super) fn watch_key(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        match key {
+            "escape" if self.watch.as_ref().is_some_and(|w| w.panel.is_some()) => {
+                if let Some(watch) = &mut self.watch {
+                    watch.panel = None;
+                }
+                cx.notify();
+            }
+            "escape" if window.is_fullscreen() => self.toggle_full(window, cx),
+            "escape" | "backspace" => self.stop_watching(window, cx),
+            "space" => self.pause_or_go_on(cx),
+            "f" => self.toggle_full(window, cx),
+            "m" => self.turn_mute(cx),
+            "+" | "=" | "add" => self.turn_volume(STEP, cx),
+            "-" | "subtract" => self.turn_volume(-STEP, cx),
+            "up" | "pageup" => self.zap(false, window, cx),
+            "down" | "pagedown" => self.zap(true, window, cx),
+            "c" => self.toggle_panel(Panel::Tracks, cx),
+            "i" => self.toggle_panel(Panel::Facts, cx),
+            _ => return false,
+        }
+        true
+    }
+
+    pub(super) fn watch_page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let view = window.viewport_size();
+        let (vw, vh) = (f32::from(view.width), f32::from(view.height));
+        let watch = self.watch.as_mut()?;
+        let (w, h) = if vw / vh > watch.aspect { (vh * watch.aspect, vh) } else { (vw, vw / watch.aspect) };
+        let scale = window.scale_factor();
+        let size = ((w * scale).round() as u32, (h * scale).round() as u32);
+        if let Some(engine) = &self.engine
+            && (size != watch.size || watch.dressed.is_empty())
+        {
+            watch.size = size;
+            if let Some(film) = engine.film() {
+                film.set_size(size.0, size.1);
+            }
+            if let Some(player) = engine.player() {
+                self.settings.apply(player, Sight { window: vh, picture: h, covered: 0. }, &mut watch.dressed);
+            }
+        }
+        let before = watch.before;
+        let picture = self.engine.as_ref().and_then(|e| e.film()?.picture()).filter(|p| p.sequence() > before);
+        let shown = picture.is_some();
+        let film = picture.map(|picture| {
+            div().absolute().left(px((vw - w) / 2.)).top(px((vh - h) / 2.)).w(px(w)).h(px(h)).child(stage::film(
+                picture,
+                stage::Fit::Cover,
+                px(0.),
+            ))
+        });
+        let up = watch.stage != Stage::Playing
+            || watch.paused.is_some()
+            || watch.panel.is_some()
+            || watch.moved.elapsed() < CALM;
+        if !up {
+            cx.hide_cursor_until_mouse_moves();
+        }
+        let watch = self.watch.as_ref()?;
+        let page = div()
+            .id("watch")
+            .absolute()
+            .inset_0()
+            .bg(gpui::black())
+            .on_mouse_move(cx.listener(|this, _, _, cx| {
+                if let Some(watch) = &mut this.watch {
+                    watch.moved = Instant::now();
+                    cx.notify();
+                }
+            }))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, event: &gpui::MouseDownEvent, window, cx| {
+                    window.focus(&this.focus, cx);
+                    let Some(watch) = &mut this.watch else { return };
+                    if watch.panel.take().is_none() && event.click_count == 2 {
+                        this.toggle_full(window, cx);
+                    }
+                    cx.notify();
+                }),
+            )
+            .on_scroll(cx.listener(|this, event: &gpui::ScrollEvent, _, cx| {
+                let by = f32::from(event.delta.pixel_delta(px(20.)).y);
+                if by.abs() >= 1. {
+                    this.turn_volume(if by > 0. { STEP } else { -STEP }, cx);
+                }
+            }))
+            .children(film)
+            .children(self.waiting(watch, shown, cx));
+        Some(page.when(up, |d| d.child(self.watch_controls(watch, cx))).into_any_element())
+    }
+
+    /// In the middle, while there is nothing to look at.
+    fn waiting(&self, watch: &Watch, shown: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let text = match watch.stage {
+            Stage::Playing if shown => return None,
+            // Sound without a picture: a radio.
+            Stage::Playing => "Sound only",
+            Stage::Opening if watch.tries == 0 => "Opening the channel…",
+            Stage::Opening | Stage::Again => "The channel stopped. Trying again…",
+            Stage::Lost => "This channel is not answering.",
+        };
+        let again = (watch.stage == Stage::Lost).then(|| {
+            super::look::action("again", "Try again", false).on_click(cx.listener(|this, _, _, cx| this.insist(cx)))
+        });
+        let panel = div()
+            .flex()
+            .items_center()
+            .gap(px(16.))
+            .px(px(20.))
+            .py(px(14.))
+            .rounded(px(16.))
+            .bg(night::glass())
+            .medium(15.)
+            .text_color(night::ink())
+            .child(text)
+            .children(again);
+        Some(div().absolute().inset_0().flex().items_center().justify_center().child(panel).into_any_element())
+    }
+
+    fn watch_controls(&self, watch: &Watch, cx: &mut Context<Self>) -> AnyElement {
+        let glass = (night::glass(), night::control(), night::ink());
+        let now = Timestamp::now();
+        let programme = self.list.on(watch.channel, &self.on);
+        let name = self.list.channels.get(watch.channel).map(|c| c.name.clone()).unwrap_or_default();
+        let (title, below): (SharedString, SharedString) = match programme {
+            Some(p) => (p.title.clone().into(), name),
+            None => (name, "Live".into()),
+        };
+        let clear = night::shade(0.);
+        let head = div()
+            .absolute()
+            .left_0()
+            .right_0()
+            .top_0()
+            .h(px(150.))
+            .bg(linear_gradient(180., linear_color_stop(night::shade(0.7), 0.), linear_color_stop(clear, 1.)))
+            .child(
+                div()
+                    .absolute()
+                    .left(px(24.))
+                    .right(px(24.))
+                    .top(px(22.))
+                    .flex()
+                    .items_center()
+                    .gap(px(14.))
+                    .child(
+                        square("watch-back", "Back", "left", 44., glass)
+                            .on_click(cx.listener(|this, _, window, cx| this.stop_watching(window, cx))),
+                    )
+                    .child(
+                        div()
+                            .min_w_0()
+                            .child(div().medium(18.).font_weight(FontWeight::BOLD).truncate().child(title))
+                            .child(div().body(13.5).text_color(night::muted()).truncate().child(below)),
+                    ),
+            );
+        let time = programme.map(|p| {
+            let clock = |at: Timestamp| at.to_zoned(jiff::tz::TimeZone::system()).strftime("%-I:%M %P").to_string();
+            div()
+                .flex()
+                .items_center()
+                .gap(px(14.))
+                .medium(14.)
+                .child(clock(p.start))
+                .child(div().flex_1().child(line(share(p, now), 5., night::track(), night::ink())))
+                .child(clock(p.stop))
+        });
+        let white = (night::ink(), night::muted(), night::bg());
+        let on = watch.paused.is_none() && watch.stage != Stage::Lost;
+        let panel_button = |panel, id, name, glyph, cx: &mut Context<Self>| {
+            let colors =
+                if watch.panel == Some(panel) { (night::control(), night::control(), night::ink()) } else { glass };
+            square(id, name, glyph, 48., colors)
+                .on_click(cx.listener(move |this, _, _, cx| this.toggle_panel(panel, cx)))
+        };
+        let level = if self.mute { 0 } else { self.settings.volume };
+        let live = cx.entity().downgrade();
+        let slider = Slider::new("live-volume", "Volume", f32::from(level) / 100., move |share, _, cx| {
+            _ = live.update(cx, |this, cx| this.set_volume((share * 100.).round() as u8, cx));
+        });
+        let buttons = div()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .child(
+                square("watch-play", if on { "Pause" } else { "Play" }, if on { "pause" } else { "play" }, 48., white)
+                    .on_click(cx.listener(|this, _, _, cx| this.pause_or_go_on(cx))),
+            )
+            .child(
+                square("watch-prev", "Previous channel", "prev", 48., glass)
+                    .on_click(cx.listener(|this, _, window, cx| this.zap(false, window, cx))),
+            )
+            .child(
+                square("watch-next", "Next channel", "next", 48., glass)
+                    .on_click(cx.listener(|this, _, window, cx| this.zap(true, window, cx))),
+            )
+            .child(
+                square("watch-mute", "Mute", if level == 0 { "mute" } else { "vol" }, 48., glass)
+                    .on_click(cx.listener(|this, _, _, cx| this.turn_mute(cx))),
+            )
+            .child(slider.width(110.).over_film())
+            .child(live_mark(watch.stage == Stage::Playing && watch.paused.is_none()))
+            .child(div().flex_1())
+            .child(panel_button(Panel::Facts, "watch-facts", "Stream details", "info", cx))
+            .child(panel_button(Panel::Tracks, "watch-tracks", "Audio and subtitles", "cc", cx))
+            .child(
+                square("watch-full", "Full screen", if watch.full { "min" } else { "max" }, 48., glass)
+                    .on_click(cx.listener(|this, _, window, cx| this.toggle_full(window, cx))),
+            );
+        let foot = div()
+            .absolute()
+            .left_0()
+            .right_0()
+            .bottom_0()
+            .pt(px(110.))
+            .pb(px(22.))
+            .px(px(24.))
+            .flex()
+            .flex_col()
+            .gap(px(14.))
+            .bg(linear_gradient(0., linear_color_stop(night::shade(0.88), 0.), linear_color_stop(clear, 1.)))
+            .children(time)
+            .child(buttons);
+        let panel = watch.panel.map(|panel| match panel {
+            Panel::Tracks => self.tracks_panel(watch, cx),
+            Panel::Facts => facts_panel(&watch.stats),
+        });
+        div()
+            .absolute()
+            .inset_0()
+            .text_color(night::ink())
+            .child(head)
+            .child(foot)
+            .children(panel.map(|panel| {
+                div()
+                    .absolute()
+                    .right(px(24.))
+                    .bottom(px(124.))
+                    .p(px(18.))
+                    .rounded(px(20.))
+                    .bg(night::sheet())
+                    .occlude()
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .child(panel)
+            }))
+            .into_any_element()
+    }
+
+    fn tracks_panel(&self, watch: &Watch, cx: &mut Context<Self>) -> AnyElement {
+        let line = |id: SharedString, label: String, on: bool| {
+            press(id, label.clone())
+                .h(px(40.))
+                .px(px(12.))
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(8.))
+                .rounded(px(10.))
+                .when(on, |d| d.bg(night::control()))
+                .hover(|s| s.bg(night::raised()))
+                .medium(14.)
+                .child(div().min_w_0().truncate().child(label))
+                .children(on.then(|| icon("check", 16., night::ink())))
+        };
+        let column = |name: &'static str, kind: TrackKind, cx: &mut Context<Self>| {
+            let of: Vec<_> = watch.tracks.iter().filter(|t| t.kind == kind).collect();
+            let off = (kind == TrackKind::Subtitle).then(|| {
+                line("sub-off".into(), "Off".into(), !of.iter().any(|t| t.selected))
+                    .on_click(cx.listener(move |this, _, _, cx| this.choose_track(kind, None, cx)))
+            });
+            let none = (of.is_empty() && kind != TrackKind::Subtitle)
+                .then(|| div().px(px(12.)).body(14.).text_color(night::muted()).child("None"));
+            let lines: Vec<_> = of
+                .iter()
+                .map(|t| {
+                    let id = t.id;
+                    line(format!("{name}-{id}").into(), track(t), t.selected)
+                        .on_click(cx.listener(move |this, _, _, cx| this.choose_track(kind, Some(id), cx)))
+                })
+                .collect();
+            div()
+                .w(px(185.))
+                .child(
+                    div()
+                        .pl(px(12.))
+                        .pb(px(8.))
+                        .medium(14.)
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(night::muted())
+                        .child(name),
+                )
+                .children(off)
+                .children(none)
+                .children(lines)
+        };
+        div()
+            .flex()
+            .gap(px(14.))
+            .child(column("Audio", TrackKind::Audio, cx))
+            .child(column("Subtitles", TrackKind::Subtitle, cx))
+            .into_any_element()
+    }
+
+    fn choose_track(&mut self, kind: TrackKind, id: Option<i64>, cx: &mut Context<Self>) {
+        if let Some(engine) = &self.engine {
+            engine.tell(|p| if kind == TrackKind::Subtitle { p.select_subtitle(id) } else { p.select_audio(id) });
+        }
+        cx.notify();
+    }
+}
+
+fn live_mark(on: bool) -> impl IntoElement {
+    div()
+        .ml(px(10.))
+        .h(px(24.))
+        .px(px(9.))
+        .flex()
+        .items_center()
+        .rounded(px(7.))
+        .bg(if on { night::live() } else { night::control() })
+        .medium(12.5)
+        .font_weight(FontWeight::BOLD)
+        .child("Live")
+}
+
+fn facts_panel(stats: &PlayerStats) -> AnyElement {
+    let or = |text: Option<String>| text.unwrap_or_else(|| "Unknown".into());
+    let size = stats.width.zip(stats.height).map(|(w, h)| format!("{w} × {h}"));
+    let decoder = match stats.hwdec.as_deref() {
+        None | Some("no") => "Processor".to_owned(),
+        Some(name) => format!("Graphics card ({name})"),
+    };
+    let lost = stats.dropped_output.unwrap_or(0) + stats.dropped_decoder.unwrap_or(0);
+    let facts = [
+        ("Picture", or(size)),
+        // `H.264 / AVC / MPEG-4 AVC / MPEG-4 part 10`: its first name is enough.
+        ("Video", or(stats.video_codec.as_ref().and_then(|c| c.split(" / ").next()).map(str::to_owned))),
+        ("Frame rate", or(stats.container_fps.map(|f| format!("{f:.0} fps")))),
+        ("Decoded by", decoder),
+        ("Lost frames", lost.to_string()),
+        ("Sound", or(stats.audio_codec.clone())),
+        ("Read ahead", or(stats.cache_secs.map(|s| format!("{s:.0} s")))),
+    ];
+    let lines = facts.map(|(name, value)| {
+        div()
+            .flex()
+            .justify_between()
+            .gap(px(20.))
+            .child(div().flex_none().text_color(night::muted()).child(name))
+            .child(div().min_w_0().truncate().child(value))
+    });
+    div().w(px(384.)).flex().flex_col().gap(px(10.)).medium(14.).children(lines).into_any_element()
+}
+
+/// What the player says can repeat the address, and the login in it.
+fn tv_safe(text: &str) -> &str {
+    if text.contains("://") { "it cannot be opened" } else { text }
+}
+
+/// For the page of the channels.
+pub(super) fn on_card(programme: &tv::guide::Programme, now: Timestamp) -> (String, f32) {
+    (list::left(programme, now), share(programme, now))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_channel_that_stops_is_asked_for_less_and_less_often() {
+        let pauses: Vec<_> = (0..).map_while(pause).collect();
+        assert_eq!(pauses.len(), AGAIN.len());
+        assert!(pauses.is_sorted());
+    }
+
+    #[test]
+    fn the_log_never_holds_an_address() {
+        assert_eq!(tv_safe("Failed to open http://h/user/password/1.ts."), "it cannot be opened");
+        assert_eq!(tv_safe("loading failed"), "loading failed");
+    }
+}

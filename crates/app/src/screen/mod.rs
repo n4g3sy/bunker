@@ -51,6 +51,7 @@ use crate::engine;
 use crate::files::Ask;
 use crate::i18n::tr;
 use crate::layout::{self, Frame, resist};
+use crate::live::{self, Live};
 use crate::meter;
 use crate::motion::Motion;
 use crate::pad;
@@ -116,6 +117,9 @@ pub struct Screen {
     playing: Option<film::Playing>,
     /// Media keys, and the screen that stays on. From the first film.
     desktop: Option<Desktop>,
+    /// The channels, once they were asked for, and whether the window shows them.
+    live: Option<Entity<Live>>,
+    live_on: bool,
     /// The film that runs behind the picture.
     preview: preview::Preview,
     /// Pixels of the screen for one of the layout.
@@ -223,14 +227,17 @@ impl Screen {
                 }
             }),
             // What had the keyboard is gone, a button for one: the arrows still have to work.
-            cx.on_focus_lost(window, |this: &mut Self, window, cx| window.focus(&this.focus, cx)),
+            cx.on_focus_lost(window, |this: &mut Self, window, cx| {
+                let focus = this.live.as_ref().filter(|_| this.live_on).map(|live| live.focus_handle(cx));
+                window.focus(&focus.unwrap_or_else(|| this.focus.clone()), cx);
+            }),
             cx.observe_window_bounds(window, |_, _, cx| cx.notify()),
             cx.observe_window_activation(window, |this: &mut Self, window, cx| {
                 this.preview.away = (!window.is_window_active()).then(Instant::now);
                 this.aim_preview(cx);
             }),
-            cx.on_app_quit(|this, _| {
-                this.end_film();
+            cx.on_app_quit(|this, cx| {
+                this.end_film(cx);
                 async {}
             }),
         ];
@@ -255,7 +262,7 @@ impl Screen {
         // Closing the window drops the screen before the app quits, and the graphics device with it.
         let this = cx.weak_entity();
         window.on_window_should_close(cx, move |_, cx| {
-            _ = this.update(cx, |this, _| this.end_film());
+            _ = this.update(cx, |this, cx| this.end_film(cx));
             true
         });
         let mut screen = Self {
@@ -289,6 +296,8 @@ impl Screen {
             spots: walk::Spots::default(),
             playing: None,
             desktop: None,
+            live: None,
+            live_on: false,
             preview: preview::Preview::default(),
             scale: 1.,
             aspect: None,
@@ -328,12 +337,15 @@ impl Screen {
     }
 
     /// The app closes: the server is told where the film was left.
-    fn end_film(&mut self) {
+    fn end_film(&mut self, cx: &mut Context<Self>) {
         self.together.party = None;
         self.playing = None;
         self.preview.take_engine();
         self.preview.ahead = None;
         self.leaving = None;
+        if let Some(live) = &self.live {
+            live.update(cx, |live, _| live.close_player());
+        }
         if let Some(backend) = &mut self.backend {
             backend.say_goodbye();
         }
@@ -549,6 +561,57 @@ impl Screen {
             _ => {}
         }
         self.changed(cx);
+    }
+
+    /// The channels instead of the pages of the library. A film that plays is left: nothing else plays with a channel.
+    pub(super) fn open_live(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((handle, file)) = self.backend.as_ref().and_then(|b| Some((b.handle()?, b.channels_file()))) else {
+            return;
+        };
+        if self.playing.is_some() {
+            self.close_film(window, cx);
+        }
+        let live = match &self.live {
+            Some(live) => live.clone(),
+            None => {
+                let live = cx.new(|cx| Live::new(handle, file, cx));
+                self._subscriptions.push(cx.subscribe_in(&live, window, |this, _, told, window, cx| match told {
+                    live::Told::Go(page) => this.leave_live(*page, window, cx),
+                    live::Told::Volume(volume) => {
+                        let volume = *volume;
+                        this.set(|s| s.volume = volume, window, cx);
+                    }
+                    live::Told::Showing(now) => {
+                        this.listen_to_desktop(window, cx);
+                        if let Some(desktop) = &this.desktop {
+                            desktop.show(now.clone());
+                        }
+                    }
+                }));
+                self.live = Some(live.clone());
+                live
+            }
+        };
+        (self.live_on, self.state.rail_open) = (true, false);
+        let settings = self.settings.clone();
+        live.update(cx, |live, cx| live.enter(settings, window, cx));
+        self.changed(cx);
+    }
+
+    fn leave_live(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
+        self.live_on = false;
+        if let Some(live) = self.live.clone() {
+            live.update(cx, |live, cx| live.leave(window, cx));
+        }
+        window.focus(&self.focus, cx);
+        match page {
+            Page::Home => {
+                self.state.go(Page::Home);
+                self.close(window, cx);
+            }
+            Page::Calendar | Page::History => self.open_dated(page, window, cx),
+            _ => self.go(page, window, cx),
+        }
     }
 
     fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1334,6 +1397,9 @@ impl Render for Screen {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let started = Instant::now();
         ui::anim::start_frame(cx);
+        if let Some(live) = self.live.clone().filter(|_| self.live_on) {
+            return live.into_any_element();
+        }
         self.spots.start_frame();
         let now = ui::anim::now(cx);
         let reduced = cx.reduce_motion();
@@ -1439,6 +1505,6 @@ impl Render for Screen {
         self.expect_titles(window, cx);
         ui::art::end_frame(window, cx);
         ui::line::start_frame(cx);
-        root
+        root.into_any_element()
     }
 }

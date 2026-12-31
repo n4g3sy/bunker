@@ -235,6 +235,7 @@ impl Backend {
             dir: paths.cache.join("art"),
             handle: runtime.handle().clone(),
             client: Mutex::default(),
+            web: feeds::fetch::client().map_err(|error| log::error!("no logo of a channel: {error}")).ok(),
         });
         let device = Device { id: device(&paths.data)?, name: machine_name() };
         let pc = Service::start(paths.data.join("files.json"), runtime.handle().clone());
@@ -287,8 +288,18 @@ impl Backend {
         move |art| match art {
             Art::File(path) => Ok(std::fs::read(path)?),
             Art::Silo(address) | Art::Part(address, _) => images.get(address),
+            Art::Web(address) => images.logo(address),
             Art::Welcome => Ok(WELCOME.to_vec()),
         }
+    }
+
+    /// Where the work of the channels runs. They have a database of their own, and need no server.
+    pub fn handle(&self) -> Option<tokio::runtime::Handle> {
+        self.runtime.as_ref().map(|runtime| runtime.handle().clone())
+    }
+
+    pub fn channels_file(&self) -> PathBuf {
+        self.paths.data.join("channels.db")
     }
 
     pub fn ask_pc(&self, ask: Ask) {
@@ -887,6 +898,8 @@ struct Images {
     dir: PathBuf,
     handle: tokio::runtime::Handle,
     client: Mutex<Option<Client>>,
+    /// For the logos of channels. It knows nothing of the session.
+    web: Option<feeds::fetch::Client>,
 }
 
 impl Images {
@@ -912,14 +925,33 @@ impl Images {
             log::debug!("image: {error}");
             artwork::Error::Missing
         })?;
-        // Written aside, then moved: a cut leaves no half image.
+        self.keep(&file, &bytes);
+        Ok(bytes)
+    }
+
+    /// Written aside, then moved: a cut leaves no half image.
+    fn keep(&self, file: &Path, bytes: &[u8]) {
         let part = file.with_extension(format!("part{:?}", std::thread::current().id()));
         let written = std::fs::create_dir_all(&self.dir)
-            .and_then(|()| std::fs::write(&part, &bytes))
-            .and_then(|()| std::fs::rename(&part, &file));
+            .and_then(|()| std::fs::write(&part, bytes))
+            .and_then(|()| std::fs::rename(&part, file));
         if let Err(error) = written {
             log::warn!("an image cannot be kept: {error}");
         }
+    }
+
+    /// The logo of a channel. What follows the `?` can be what names the picture, so all of the address counts.
+    fn logo(&self, address: &str) -> Result<Vec<u8>, artwork::Error> {
+        let file = self.dir.join(file_name(address));
+        if let Ok(bytes) = std::fs::read(&file) {
+            return Ok(bytes);
+        }
+        let client = self.web.as_ref().ok_or(artwork::Error::Missing)?;
+        let bytes = self.handle.block_on(feeds::fetch::picture(client, address)).map_err(|error| {
+            log::debug!("logo: {error}");
+            artwork::Error::Missing
+        })?;
+        self.keep(&file, &bytes);
         Ok(bytes)
     }
 

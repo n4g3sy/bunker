@@ -14,7 +14,7 @@ use ui::theme::{Type, theme};
 use ui::{TextField, art, icon};
 
 use super::Screen;
-use super::parts::RAIL;
+use super::parts::{LIVE, RAIL};
 use crate::data;
 use crate::i18n::{count, tr};
 use crate::layout::{FIND_INPUT, FIND_ROW, FIND_TOP, FIND_W};
@@ -411,6 +411,7 @@ impl Screen {
                 self.open_wall(only, window, cx);
             }
             What::Random => self.open_random(Kind::Film, window, cx),
+            What::Page(LIVE) => self.open_live(window, cx),
             What::Page(i) => self.go(Page::from_tab(i), window, cx),
             What::Dated(page) => self.open_dated(page, window, cx),
             What::Theme => self.set(|s| s.light = !s.light, window, cx),

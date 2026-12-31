@@ -824,6 +824,7 @@ dependencies = [
  "ashpd 0.14.3",
  "async-io",
  "env_logger",
+ "feeds",
  "flume",
  "futures-lite",
  "gilrs",
@@ -841,6 +842,7 @@ dependencies = [
  "silo",
  "stage",
  "tokio",
+ "tv",
  "ui",
 ]
 
