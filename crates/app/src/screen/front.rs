@@ -12,9 +12,9 @@ use gpui::{
     SharedString, UniformListScrollHandle, Window, canvas, div, linear_color_stop, linear_gradient, point, px, rgba,
     uniform_list,
 };
+use library::Art;
 use library::db::Mark;
-use library::model::{Kind, Only, Sort};
-use library::{Art, Title};
+use library::model::{Only, Sort};
 use ui::theme::{Theme, Type};
 use ui::{art, icon, night};
 
@@ -96,7 +96,7 @@ impl Screen {
             view => view,
         };
         view == View::Home
-            && matches!(self.state.page, Page::Home | Page::Films | Page::Series)
+            && matches!(self.state.page, Page::Home | Page::Films | Page::Series | Page::Anime | Page::Settings)
             && (self.playing.is_none() || self.state.mini)
             && self.under.is_none()
     }
@@ -116,7 +116,7 @@ impl Screen {
     }
 
     /// Goes where the main menu says.
-    fn go_to(&mut self, to: To, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn go_to(&mut self, to: To, window: &mut Window, cx: &mut Context<Self>) {
         if self.state.view == View::Find {
             self.close_find(window, cx);
         }
@@ -173,6 +173,8 @@ impl Screen {
             "escape" => self.close(window, cx),
             "/" => self.open_find("", window, cx),
             "menu" => self.quick_from_keys(window, cx),
+            "right" | "left" if self.state.page == Page::Settings => self.next_section(key == "right", cx),
+            "down" | "up" if self.state.page == Page::Settings => self.scroll_settings(key == "down"),
             "right" | "left" | "down" | "up" | "enter" if !wall => self.walk_home(key, window, cx),
             "right" | "left" | "down" | "up" | "enter" | "pageup" | "pagedown" | "home" | "end" if wall => {
                 self.walk_wall(key, window, cx);
@@ -186,7 +188,11 @@ impl Screen {
 
     /// What scrolls by itself on the page that shows.
     pub(super) fn scroller(&self) -> &ScrollHandle {
-        if self.titled() { &self.page.scroll } else { &self.front.home }
+        match self.state.page {
+            _ if self.titled() => &self.page.scroll,
+            Page::Settings => &self.settings_page.scroll,
+            _ => &self.front.home,
+        }
     }
 
     pub(super) fn page_by(&self, key: &str) {
@@ -235,13 +241,20 @@ impl Screen {
             false => connected.then(|| Server { text: tr("Silo connecté", "Silo connected"), color: night::good() }),
         };
         let screen = cx.entity().downgrade();
-        let menu = menu(here, words, server, move |to, window, cx| {
-            _ = screen.update(cx, |this, cx| this.go_to(to, window, cx));
-        });
+        let menu = menu(
+            here,
+            words,
+            server,
+            move |to, window, cx| {
+                _ = screen.update(cx, |this, cx| this.go_to(to, window, cx));
+            },
+            cx,
+        );
         let room = self.motion.frame.w - if words { menu::WIDE } else { menu::NARROW } - 2. * EDGE;
         let main = match self.state.page.is_wall() {
             _ if self.titled() => self.title_page(room, window, cx),
             true => self.wall_page(room, cx),
+            false if self.state.page == Page::Settings => self.settings(room, window, cx),
             false => self.home_front(room, window, cx),
         };
         div()
@@ -331,12 +344,13 @@ impl Screen {
                 .child(div().flex_none().flex().flex_wrap().gap_x(px(SCENE_GAP)).gap_y(px(18.)).children(cards));
         }
         let fit = (((room + SMALL_GAP) / (SMALL.0 + SMALL_GAP)) as usize).max(1);
-        for (group, all, name, kind, to) in [
-            ("movies", "movies-all", tr("Films ajoutés récemment", "Recently added movies"), Kind::Film, Page::Films),
-            ("shows", "shows-all", tr("Séries ajoutées récemment", "Recently added shows"), Kind::Series, Page::Series),
+        for (group, all, name, to) in [
+            ("movies", "movies-all", tr("Films ajoutés récemment", "Recently added movies"), Page::Films),
+            ("shows", "shows-all", tr("Séries ajoutées récemment", "Recently added shows"), Page::Series),
+            ("anime", "anime-all", tr("Animés ajoutés récemment", "Recently added anime"), Page::Anime),
         ] {
-            let titles = self.library.titles.iter().enumerate().filter(|(_, t)| t.kind == kind);
-            let titles: Vec<_> = titles.map(|(k, _)| k).take(fit).collect();
+            let titles = (0..self.library.titles.len()).filter(|k| Some(self.library.section(*k)) == to.section());
+            let titles: Vec<_> = titles.take(fit).collect();
             if titles.is_empty() {
                 continue;
             }
@@ -738,7 +752,7 @@ impl Screen {
     /// The list that is open under the buttons.
     fn choices(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let choice = self.front.choice?;
-        let kind = if self.state.page == Page::Films { Kind::Film } else { Kind::Series };
+        let section = self.state.page.section().unwrap_or_default();
         let only = self.chosen();
         type Set = Box<dyn Fn(&mut Screen, &mut Context<Screen>)>;
         let narrowed = |only: Only| -> Set { Box::new(move |this, cx| this.narrow(only.clone(), cx)) };
@@ -746,15 +760,16 @@ impl Screen {
             Choice::Genre => {
                 let all = Only { genre: None, ..only.clone() };
                 let first = (tr("Tous les genres", "All genres").to_owned(), only.genre.is_none(), narrowed(all));
-                let genres = self.library.genres(kind).into_iter().map(|(name, _)| {
+                let genres = self.library.genres(section).into_iter().map(|(name, _)| {
                     let on = only.genre.as_ref() == Some(&name);
                     (data::genre(&name).to_owned(), on, narrowed(Only { genre: Some(name), ..only.clone() }))
                 });
                 std::iter::once(first).chain(genres).collect()
             }
             Choice::Years => {
-                let of_kind = |t: &&Title| t.kind == kind && t.year > 0;
-                let known: BTreeSet<u32> = self.library.titles.iter().filter(of_kind).map(|t| decade(t.year)).collect();
+                let titles = self.library.titles.iter().enumerate();
+                let here = titles.filter(|(k, t)| self.library.section(*k) == section && t.year > 0);
+                let known: BTreeSet<u32> = here.map(|(_, t)| decade(t.year)).collect();
                 let all = Only { decade: None, ..only.clone() };
                 let first = (tr("Toutes les années", "Any year").to_owned(), only.decade.is_none(), narrowed(all));
                 let decades = known.into_iter().rev().map(|from| {

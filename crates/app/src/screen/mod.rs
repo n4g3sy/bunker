@@ -44,7 +44,7 @@ use ui::anim::Entrance;
 use ui::input::Changed;
 use ui::theme;
 
-use crate::backend::{Backend, Content, News, Told};
+use crate::backend::{Asked, Backend, Content, News, Told};
 use crate::data;
 use crate::data::Home;
 use crate::desktop::{self, Desktop};
@@ -53,6 +53,7 @@ use crate::files::Ask;
 use crate::i18n::tr;
 use crate::layout::{self, Frame, resist};
 use crate::live::{self, Live};
+use crate::menu::Sections;
 use crate::meter;
 use crate::motion::Motion;
 use crate::pad;
@@ -107,6 +108,9 @@ pub struct Screen {
     lines: HashMap<&'static str, f32>,
     front: front::Front,
     trailer: Option<trailer::Trailer>,
+    /// What the home page was made from, to make it again.
+    shelves_told: Vec<library::sync::Collection>,
+    asked: Asked,
     calendar: calendar::Calendar,
     history: history::History,
     focus: FocusHandle,
@@ -267,6 +271,8 @@ impl Screen {
             lines: HashMap::new(),
             front: front::Front::default(),
             trailer: None,
+            shelves_told: Vec::new(),
+            asked: Asked::default(),
             calendar: calendar::Calendar::default(),
             history: history::History::default(),
             focus,
@@ -354,6 +360,7 @@ impl Screen {
             News::Habits(asked, habits) => self.hear_habits(asked, &habits, cx),
             News::Requests(asked) => {
                 self.home.hear_requests(&self.library, &asked);
+                self.asked = asked;
                 self.follow_opened(cx);
                 self.changed(cx);
             }
@@ -397,10 +404,14 @@ impl Screen {
         let alone = self.backend.as_ref().is_some_and(|b| b.account.as_ref().is_some_and(|a| a.server.is_none()));
         self.whole = content.whole || alone;
         self.keeps = content.keeps;
-        let before = std::mem::replace(&mut self.library, content.library);
+        let mut library = content.library;
+        library.arrange(&self.settings.libraries);
+        cx.set_global(Sections(library.shown.clone()));
+        let before = std::mem::replace(&mut self.library, library);
+        (self.shelves_told, self.asked) = (content.collections, content.requests);
 
         let chosen = self.home.collections.get(self.state.collection).map(|c| c.key.clone());
-        self.home = Home::new(&self.library, &content.collections, &content.requests);
+        self.home = Home::new(&self.library, &self.shelves_told, &self.asked);
         let chosen = chosen.and_then(|key| self.home.collections.iter().position(|c| c.key == key));
         self.state.collection = chosen.unwrap_or(0);
         let to = |old: usize| self.library.find(&before.titles.get(old)?.id);
@@ -429,6 +440,16 @@ impl Screen {
             let (k, count) = (self.state.focus, self.state.row.len());
             self.state.sx = layout::row_follow(self.state.sx, k, count, self.state.mini, self.motion.frame);
         }
+        self.changed(cx);
+    }
+
+    /// The user chose where the libraries go.
+    pub(super) fn arrange(&mut self, cx: &mut Context<Self>) {
+        self.library.arrange(&self.settings.libraries);
+        cx.set_global(Sections(self.library.shown.clone()));
+        self.home = Home::new(&self.library, &self.shelves_told, &self.asked);
+        self.state.renumber(Some, self.home.row());
+        self.state.collection = 0;
         self.changed(cx);
     }
 
@@ -655,10 +676,22 @@ impl Screen {
         if !matches!(self.state.view, View::Home | View::Title) {
             return;
         }
-        let tab = if self.state.open { self.state.page.tab() } else { Page::Home.tab() };
-        let to = if forward { tab + 1 } else { tab.saturating_sub(1) };
-        if (Page::Home.tab()..=Page::Settings.tab()).contains(&to) {
-            self.go(Page::from_tab(to), window, cx);
+        const ORDER: [Page; 8] = [
+            Page::Home,
+            Page::Films,
+            Page::Series,
+            Page::Anime,
+            Page::Collections,
+            Page::Requests,
+            Page::ThisPc,
+            Page::Settings,
+        ];
+        let here = if self.state.open { self.state.page } else { Page::Home };
+        let pages: Vec<Page> = ORDER.into_iter().filter(|page| Sections::has(*page, cx)).collect();
+        let at = pages.iter().position(|page| *page == here).unwrap_or(0);
+        let to = if forward { Some(at + 1) } else { at.checked_sub(1) };
+        if let Some(page) = to.and_then(|to| pages.get(to)) {
+            self.go(*page, window, cx);
         }
     }
 
@@ -666,11 +699,10 @@ impl Screen {
         let f = self.motion.frame;
         match self.state.page {
             // These scroll by themselves: see `front.rs`.
-            Page::Home | Page::Films | Page::Series => 0.,
+            Page::Home | Page::Films | Page::Series | Page::Anime | Page::Settings => 0.,
             Page::Person => layout::shelf_max(Page::Person, self.state.starring.len(), f),
             Page::Collections => layout::shelf_max(Page::Collections, self.state.shelf.len(), f),
             Page::Requests => self.asks.arranged(f).max(f),
-            Page::Settings => layout::drawer_max(Page::Settings, self.settings_height(), f),
             Page::ThisPc => layout::drawer_max(Page::ThisPc, self.local_height(), f),
             Page::Calendar | Page::History => self.days(self.state.page).max(f),
         }
@@ -1154,10 +1186,6 @@ impl Screen {
             }
             (View::Home, key @ ("right" | "left" | "down" | "up" | "enter"))
                 if self.walks() && self.walk_page(key, window, cx) => {}
-            (View::Home, "down") if self.state.page == Page::Settings => self.open_section(self.state.section + 1, cx),
-            (View::Home, "up") if open && self.state.page == Page::Settings => {
-                self.open_section(self.state.section.saturating_sub(1), cx);
-            }
             (View::Home, "down") => self.scroll_by(200., cx),
             (View::Home, "up") if open && self.state.sy > 0. => self.scroll_by(-200., cx),
             (View::Home, "up") if open => self.close(window, cx),
@@ -1255,7 +1283,7 @@ impl Render for Screen {
         let moving = self.motion.step(&self.state, now, reduced) | self.picture.step(reduced, window, cx);
         let moving = moving | self.step_film(reduced, cx) | self.preview.fading();
         let moving = moving | (!reduced && ui::anim::since(self.ours.1) < film::FADE);
-        let shown = [self.asks.entered, self.find.entered, self.settings_page.entered];
+        let shown = [self.asks.entered, self.find.entered];
         let still = self.title_in.done(600)
             && self.page_in.done(1300)
             && shown.iter().all(|e| e.done(1000))
@@ -1316,7 +1344,6 @@ impl Render for Screen {
             .children(self.open_actions(cx))
             .child(self.drawer(window, cx))
             .child(self.posters(window, cx))
-            .children(self.sample(window, cx))
             .children(self.cards(window, cx))
             .children(self.flying_card(window, cx))
             .children(over)

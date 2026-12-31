@@ -32,13 +32,13 @@ const SHORT: f32 = 105.;
 
 impl Home {
     pub fn new(library: &Library, shelves: &[sync::Collection], asked: &Asked) -> Self {
-        let all = || library.titles.iter().enumerate().filter(|(_, t)| t.kind != Kind::Video);
+        let all = || library.titles.iter().enumerate().filter(|(i, t)| t.kind != Kind::Video && !library.left_out(*i));
         let pick = |test: &dyn Fn(&Title) -> bool, n: usize| {
             all().filter(|(_, t)| test(t)).map(|(i, _)| i).take(n).collect::<Vec<_>>()
         };
         let (requests, hidden) = read_requests(library, asked);
         Self {
-            resume: library.resume.iter().copied().take(24).collect(),
+            resume: library.resume.iter().copied().filter(|i| !library.left_out(*i)).take(24).collect(),
             recent: pick(&|t| t.progress == 0., 24),
             collections: collections(library, shelves),
             requests,

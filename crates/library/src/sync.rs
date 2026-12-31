@@ -10,6 +10,7 @@ use silo::types::{
 
 use crate::db::{self, Db, Mark};
 use crate::diary;
+use crate::folder::Folder;
 use crate::model::Kind;
 use crate::sheet::{SeasonState, seasons_note, similar_note, tiles_note};
 
@@ -30,6 +31,7 @@ pub const REQUESTS: &str = "requests";
 pub const HIDDEN: &str = "requests:hidden";
 pub const CALENDAR: &str = "calendar";
 pub const COLLECTIONS: &str = "collections";
+pub const FOLDERS: &str = "libraries";
 const ROUND: &str = "round";
 /// How far ahead the calendar looks. The server refuses a longer range.
 const AHEAD_DAYS: i64 = 30;
@@ -80,6 +82,43 @@ pub async fn latest(client: &Client, db: &Db) -> Result<()> {
         if gone > 0 {
             log::info!("{gone} titles are no longer on the server");
         }
+    }
+    Ok(())
+}
+
+/// The libraries of the server. Which one a title is in is only asked when several hold the same kind. `whole` reads
+/// their lists to the end, otherwise what came lately is added.
+pub async fn folders(client: &Client, db: &Db, whole: bool) -> Result<()> {
+    let before: Vec<Folder> = db.note(FOLDERS)?.unwrap_or_default();
+    let mut all: Vec<Folder> = Vec::new();
+    for library in client.libraries().await? {
+        let id = library.id.as_str().map_or_else(|| library.id.to_string(), str::to_owned);
+        all.push(Folder { id, name: library.name, kind: library.r#type.to_lowercase(), titles: Vec::new() });
+    }
+    for (name, kind) in [("movie", Kind::Film), ("series", Kind::Series)] {
+        if all.iter().filter(|f| f.holds(kind)).count() < 2 {
+            continue;
+        }
+        for folder in all.iter_mut().filter(|f| f.holds(kind)) {
+            let known = before.iter().find(|f| f.id == folder.id).filter(|f| !whole && !f.titles.is_empty());
+            let mut cursor: Option<String> = None;
+            loop {
+                let page = client.catalog_of(&folder.id, name, cursor.as_deref()).await?;
+                folder.titles.extend(page.items.iter().map(|c| c.content_id.clone()));
+                cursor = page.next().map(str::to_owned).filter(|_| known.is_none());
+                if cursor.is_none() {
+                    break;
+                }
+            }
+            folder.titles.extend(known.into_iter().flat_map(|f| f.titles.iter().cloned()));
+        }
+    }
+    for folder in &mut all {
+        folder.titles.sort();
+        folder.titles.dedup();
+    }
+    if all != before {
+        db.set_note(FOLDERS, &all)?;
     }
     Ok(())
 }

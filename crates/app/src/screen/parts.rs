@@ -257,7 +257,6 @@ impl Screen {
         let t = theme(cx);
         let page = m.page.alpha();
         let content = match self.shown {
-            Page::Settings if page > 0.02 => Some(self.settings(page, window, cx)),
             Page::Collections if page > 0.02 => Some(self.collections_page(page, window, cx)),
             Page::ThisPc if page > 0.02 => Some(self.pc_page(page, window, cx)),
             Page::Requests if page > 0.02 => Some(self.requests_page(page, window, cx)),

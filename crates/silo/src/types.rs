@@ -118,6 +118,16 @@ pub struct CatalogItem {
     pub content_rating: Option<String>,
 }
 
+/// A library of the server that the profile may see.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct UserLibrary {
+    pub id: serde_json::Value,
+    pub name: String,
+    /// `movies`, `series` or `mixed`.
+    pub r#type: String,
+}
+
 #[derive(Debug, Deserialize)]
 pub struct Section {
     pub section_type: String,

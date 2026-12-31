@@ -151,6 +151,11 @@ impl Screen {
         Some((title.id.clone(), source, from))
     }
 
+    /// Leaves the sound card, the network and the graphics card to something else.
+    pub(super) fn drop_preview(&mut self) {
+        self.preview.take_engine();
+    }
+
     /// Follows the title in the picture.
     pub(super) fn aim_preview(&mut self, cx: &mut Context<Self>) {
         let wanted = self.to_preview(cx);

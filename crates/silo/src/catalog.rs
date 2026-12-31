@@ -4,7 +4,7 @@ use crate::client::Client;
 use crate::error::{Error, Result};
 use crate::types::{
     Calendar, CalendarEvent, CatalogItem, Episode, HistoryCard, List, MediaRequest, PersonalCollection, ProgressEntry,
-    Season, Section, SectionCollection, ServerCollectionsOutputBody, WatchTrickplay,
+    Season, Section, SectionCollection, ServerCollectionsOutputBody, UserLibrary, WatchTrickplay,
 };
 
 /// Artwork widths, in device pixels: a poster is 200 px wide at most on screen, twice that on a dense one.
@@ -33,6 +33,19 @@ impl Client {
         query.extend(SIZES);
         query.extend(cursor.map(|c| ("cursor", c)));
         self.get("/catalog", &query).await
+    }
+
+    /// The same, of one library.
+    pub async fn catalog_of(&self, library: &str, kind: &str, cursor: Option<&str>) -> Result<List<CatalogItem>> {
+        let mut query = vec![("library_id", library), ("type", kind), ("sort", "-added_at")];
+        query.extend([("limit", PAGE), ("skip_total", "true")]);
+        query.extend(SIZES);
+        query.extend(cursor.map(|c| ("cursor", c)));
+        self.get("/catalog", &query).await
+    }
+
+    pub async fn libraries(&self) -> Result<Vec<UserLibrary>> {
+        Ok(self.get::<List<UserLibrary>>("/user/libraries", &[]).await?.items)
     }
 
     /// The whole answer, an `ItemDetail`: it is kept as it is for the title page.

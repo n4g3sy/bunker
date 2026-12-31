@@ -61,6 +61,7 @@ impl Screen {
         if self.playing.is_some() {
             return cx.open_url(&address);
         }
+        self.drop_preview();
         let asked = address.clone();
         let found = cx.background_executor().spawn(async move { find(&asked) });
         let work = cx.spawn(async move |this, cx| {
@@ -84,10 +85,14 @@ impl Screen {
 
     fn start_trailer(&mut self, (url, sound): (String, Option<String>), engine: Engine, cx: &mut Context<Self>) {
         let volume = f64::from(self.settings.volume);
-        let Some(trailer) = &mut self.trailer else { return };
         let (frames, events) = (engine.frames.clone(), engine.events.clone());
+        if let Some(film) = engine.film() {
+            let (wide, scale) = (self.trailer_width(), self.scale);
+            film.set_size((wide * scale).round() as u32, (wide * 9. / 16. * scale).round() as u32);
+        }
         engine.tell(|p| p.set_volume(volume));
         engine.tell(|p| p.load(&LoadRequest { url, sound, without_subtitles: true, ..LoadRequest::default() }));
+        let Some(trailer) = &mut self.trailer else { return };
         trailer.engine = Some(engine);
         // The task that is ending now is among those that are replaced: it has nothing left to do.
         trailer._work.push(cx.spawn(async move |this, cx| {
@@ -105,6 +110,11 @@ impl Screen {
             }
         }));
         cx.notify();
+    }
+
+    fn trailer_width(&self) -> f32 {
+        let f = self.motion.frame;
+        (f.w - 80.).min((f.h - 80. - BAR) * 16. / 9.).clamp(320., 1200.)
     }
 
     fn trailer_said(&mut self, event: PlayerEvent, cx: &mut Context<Self>) {
@@ -145,8 +155,7 @@ impl Screen {
 
     pub(super) fn trailer_panel(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let trailer = self.trailer.as_ref()?;
-        let f = self.motion.frame;
-        let wide = (f.w - 80.).min((f.h - 80. - BAR) * 16. / 9.).min(1200.).max(320.);
+        let wide = self.trailer_width();
         let picture = trailer.engine.as_ref().and_then(|e| e.film()).and_then(|f| f.picture());
         let picture = picture.filter(|_| trailer.shown.is_some());
         let coming = picture.is_none().then(|| {

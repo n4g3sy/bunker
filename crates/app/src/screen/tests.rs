@@ -225,15 +225,15 @@ fn the_menus_open_every_page(cx: &mut TestAppContext) {
         w.home();
     }
     // The pages that keep the look of before have a menu of their own.
-    w.click("go-settings");
-    for tab in 4..8 {
+    w.click("go-pc");
+    for tab in 4..7 {
         w.click(&format!("rail-{tab}"));
         w.at(View::Home, true, Page::from_tab(tab));
     }
     w.click("rail-0");
     assert_eq!(w.get(|s| s.state.view), View::Find);
     w.keys("escape");
-    w.at(View::Home, true, Page::Settings);
+    w.at(View::Home, true, Page::ThisPc);
     w.click("rail-1");
     w.click("search");
     w.at(View::Find, false, Page::Home);
@@ -567,10 +567,6 @@ fn the_search_goes_everywhere(cx: &mut TestAppContext) {
     w.keys("d e m a n d e s enter");
     w.at(View::Home, true, Page::Requests);
     w.keys("escape");
-    let light = w.get(|s| s.settings.light);
-    w.keys("c l a i r");
-    w.click("hit-0");
-    assert_eq!(w.get(|s| s.settings.light), !light);
     w.keys("z z q q enter");
     w.at(View::Home, true, Page::Requests);
     w.until("the search is about it", |s| s.asks.count() == 0);
@@ -580,7 +576,7 @@ fn the_search_goes_everywhere(cx: &mut TestAppContext) {
     w.at(View::Title, false, Page::Home);
     w.keys("escape");
     // The name of a director leads to what they made.
-    let maker = w.get(|s| s.library.makers(library::Kind::Film)[0].0.clone());
+    let maker = w.get(|s| s.library.makers(library::Section::Films)[0].0.clone());
     w.keys("ctrl-k");
     w.cx.simulate_input(&maker);
     w.pass();
@@ -626,7 +622,6 @@ fn every_setting_does_something(cx: &mut TestAppContext) {
     w.until("the server knows the subtitles", |s| s.settings_page.settled());
     assert_eq!(w.known(SUBTITLE_MODE), Show::ALL[2].mode());
     w.click("section-5");
-    w.choices("theme", 2, |s| s.light);
     // Last on the reduced ones, without which this test would wait for springs.
     w.choices("motion", 2, |s| s.reduced);
     w.choices("zoom", 3, |s| s.size);

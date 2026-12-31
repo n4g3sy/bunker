@@ -3,12 +3,14 @@ use std::path::PathBuf;
 
 use silo::types::WatchTrickplay;
 
+use crate::folder::{Folder, Section};
 use crate::offline::Kept;
 use crate::sheet::{Person, Sheet};
 use crate::text::fold;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Kind {
+    #[default]
     Film,
     Series,
     /// A file of this PC that nobody knows: a video of a holiday, or a name that says nothing. In no wall.
@@ -60,7 +62,7 @@ pub struct Scene {
     pub at: f32,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct Title {
     /// Stable across launches: `tmdb:movie:603`, or the identifier of its only copy.
     pub id: String,
@@ -145,6 +147,11 @@ pub struct Library {
     pub files: HashMap<String, PathBuf>,
     /// The title of each video file of this PC, by key.
     pub paths: HashMap<PathBuf, String>,
+    /// The libraries of the server.
+    pub folders: Vec<Folder>,
+    /// The section of each title, and the sections there are. See [`Library::arrange`].
+    pub sections: Vec<Section>,
+    pub shown: Vec<Section>,
     index: HashMap<String, usize>,
     copies: HashMap<String, usize>,
 }
@@ -202,12 +209,12 @@ impl Library {
     }
 
     /// The titles of one kind whose title or director contains `query`. Titles are stored most recent first.
-    pub fn wall(&self, kind: Kind, query: &str, only: &Only, sort: Sort) -> Vec<usize> {
+    pub fn wall(&self, section: Section, query: &str, only: &Only, sort: Sort) -> Vec<usize> {
         let query = fold(query.trim());
         let mut found: Vec<usize> = (0..self.titles.len())
             .filter(|&i| {
                 let title = &self.titles[i];
-                title.kind == kind && title.folded.contains(&query) && only.keeps(title)
+                self.section(i) == section && title.folded.contains(&query) && only.keeps(title)
             })
             .collect();
         match sort {
@@ -220,19 +227,23 @@ impl Library {
     }
 
     /// The genres of one kind and their titles, those with the most titles first.
-    pub fn genres(&self, kind: Kind) -> Vec<(String, Vec<usize>)> {
-        self.gathered(kind, |title| title.genres.iter().map(String::as_str).collect())
+    pub fn genres(&self, section: Section) -> Vec<(String, Vec<usize>)> {
+        self.gathered(section, |title| title.genres.iter().map(String::as_str).collect())
     }
 
     /// The directors, or creators, of one kind and their titles. Same order.
-    pub fn makers(&self, kind: Kind) -> Vec<(String, Vec<usize>)> {
-        self.gathered(kind, |title| title.makers().collect())
+    pub fn makers(&self, section: Section) -> Vec<(String, Vec<usize>)> {
+        self.gathered(section, |title| title.makers().collect())
     }
 
-    fn gathered<'a>(&'a self, kind: Kind, names: impl Fn(&'a Title) -> Vec<&'a str>) -> Vec<(String, Vec<usize>)> {
+    fn gathered<'a>(
+        &'a self,
+        section: Section,
+        names: impl Fn(&'a Title) -> Vec<&'a str>,
+    ) -> Vec<(String, Vec<usize>)> {
         let mut places: HashMap<&str, usize> = HashMap::new();
         let mut found: Vec<(String, Vec<usize>)> = Vec::new();
-        for (i, title) in self.titles.iter().enumerate().filter(|(_, t)| t.kind == kind) {
+        for (i, title) in self.titles.iter().enumerate().filter(|(i, _)| self.section(*i) == section) {
             for name in names(title) {
                 let place = *places.entry(name).or_insert_with(|| {
                     found.push((name.to_owned(), Vec::new()));
