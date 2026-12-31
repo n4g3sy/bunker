@@ -561,6 +561,7 @@ impl Screen {
             theirs.filter(other).take(fit).collect()
         });
         let mut close = div().flex().flex_col().gap(px(30.)).w(px(left)).min_w_0();
+        let similar_empty = similar.is_empty() && of_maker.is_empty();
         let by = format!("{} {}", tr("De", "By"), maker.unwrap_or_default());
         let like = tr("Dans le même esprit", "More like this").to_owned();
         for (group, name, titles) in [("similar", like, similar), ("same-maker", by, of_maker)] {
@@ -571,6 +572,7 @@ impl Screen {
                 titles.into_iter().map(|title| self.front_poster(group, title, CLOSE, window, cx)).collect();
             close = close.child(div().child(heading(name)).child(div().flex().gap(px(CLOSE_GAP)).children(posters)));
         }
+        let mut some = !similar_empty;
         let within = self.home.collections.iter().enumerate().filter(|(_, c)| c.titles.contains(&self.state.current));
         let within: Vec<_> = within
             .map(|(k, c)| {
@@ -594,6 +596,7 @@ impl Screen {
             })
             .collect();
         if !within.is_empty() {
+            some = true;
             let all = div().flex().flex_wrap().gap(px(8.)).children(within);
             close = close.child(div().child(heading("Collections")).child(all));
         }
@@ -608,12 +611,20 @@ impl Screen {
                 .child(div().mt(px(2.)).medium(14.5).text_color(night::ink()).child(value))
         });
         let facts: Vec<_> = facts.collect();
+        // Alone, the facts take the whole line.
+        let alone = !some;
         let facts = div()
             .flex_none()
-            .w(px(FACTS))
+            .w(px(if alone { room } else { FACTS }))
             .child(heading(tr("Détails", "Details")))
             .child(div().flex().flex_wrap().gap_x(px(20.)).gap_y(px(16.)).children(facts));
-        div().flex().when(!beside, |d| d.flex_col()).gap(px(40.)).child(close).child(facts).into_any_element()
+        div()
+            .flex()
+            .when(!beside, |d| d.flex_col())
+            .gap(px(40.))
+            .when(some, |d| d.child(close))
+            .child(facts)
+            .into_any_element()
     }
 }
 

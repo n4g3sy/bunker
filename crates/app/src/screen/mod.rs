@@ -201,7 +201,8 @@ impl Screen {
                 }
             }
         });
-        let mut state = State { row: home.row(), fill: settings.fill, ..Default::default() };
+        let row = home.row();
+        let mut state = State { row, fill: settings.fill, section: settings::SOURCES, ..Default::default() };
         state.focus(0);
         let size = window.viewport_size();
         let frame = Frame { w: size.width.into(), h: size.height.into() };
