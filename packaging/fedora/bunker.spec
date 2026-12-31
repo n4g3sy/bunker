@@ -12,6 +12,7 @@ URL:            https://github.com/n4g3sy/bunker
 ExclusiveArch:  x86_64
 # The libraries it is linked to are found by rpmbuild. These are opened while it runs.
 Requires:       hicolor-icon-theme
+Requires:       mpv-libs%{?_isa} >= 0.38
 Requires:       libglvnd-egl%{?_isa}
 Requires:       libwayland-client%{?_isa}
 Requires:       vulkan-loader%{?_isa}

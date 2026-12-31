@@ -662,7 +662,7 @@ impl Screen {
                 (
                     44.,
                     Button::new("hello-pc", Look::Tile)
-                        .label(tr("Seulement les vidéos de ce PC", "Only the videos of this PC"))
+                        .label(tr("Continuer sans serveur", "Continue without a server"))
                         .wide()
                         // Leaving the server while the session ends would leave the session in the keyring.
                         .disabled(busy)

@@ -2,6 +2,7 @@
 # The .deb of a binary that is built already: `packaging/debian/build target/release/bunker <folder>`.
 # Made on Debian 13, it also installs on newer Debian and Ubuntu releases.
 set -euo pipefail
+umask 022
 bin=$(realpath "$1") out=$(realpath "$2") here=$(realpath "$(dirname "$0")")
 version=$("$here/../version")
 work=$(mktemp -d)
@@ -25,7 +26,7 @@ Version: $version
 Architecture: amd64
 Maintainer: n4g3sy <349240751+n4g3sy@users.noreply.github.com>
 Installed-Size: $(du -sk "$root/usr" | cut -f1)
-Depends: $libraries, libegl1, libvulkan1, libwayland-client0, mesa-vulkan-drivers | vulkan-icd, hicolor-icon-theme
+Depends: $libraries, libmpv2 (>= 0.38), libvulkan1, libwayland-client0, mesa-vulkan-drivers | vulkan-icd, hicolor-icon-theme
 Recommends: gnome-keyring | org.freedesktop.secrets, xdg-desktop-portal, yt-dlp, mesa-va-drivers | va-driver
 Suggests: python3-secretstorage
 Section: video
