@@ -265,10 +265,7 @@ impl Matches {
                 "AND EXISTS (SELECT 1 FROM followed f WHERE f.active AND f.id IN (m.league, m.home, m.away))"
             }
         };
-        let sql = format!(
-            "{} WHERE m.start < ?2 AND m.stop > ?1 {followed} ORDER BY m.start, l.name, h.name",
-            games()
-        );
+        let sql = format!("{} WHERE m.start < ?2 AND m.stop > ?1 {followed} ORDER BY m.start, l.name, h.name", games());
         let mut all = self.0.prepare_cached(&sql)?;
         let rows = all.query_map(params![window.from.as_second(), window.to.as_second()], game)?;
         rows.collect::<rusqlite::Result<_>>().map_err(Error::from)
@@ -510,12 +507,13 @@ pub async fn refresh_ahead(client: &Client, store: &Path, now: Timestamp) -> Res
     Ok(asked)
 }
 
-/// This month and the next one, then as far as the first match.
+/// This month and the next one, then on until there is a round or two: a season is often announced by a
+/// few friendlies, long before its first match.
 async fn coming(client: &Client, league: &League, now: Timestamp) -> Result<Vec<Match>> {
     let first = Offset::constant(-5).to_datetime(now).date().first_of_month();
     let mut coming = Vec::new();
     for k in 0..AHEAD {
-        if k > 1 && !coming.is_empty() {
+        if k > 1 && coming.len() >= 16 {
             break;
         }
         let Ok(month) = first.checked_add(k.months()) else { break };

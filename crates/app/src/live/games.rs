@@ -157,6 +157,18 @@ pub enum Filter {
     All,
     Followed,
     League(String),
+    Team(String),
+}
+
+impl Filter {
+    fn holds(&self, game: &Match, followed: &HashSet<String>) -> bool {
+        match self {
+            Self::All => true,
+            Self::Followed => is_followed(game, followed),
+            Self::League(id) => game.league.id == *id,
+            Self::Team(id) => [&game.home.id, &game.away.id].contains(&id),
+        }
+    }
 }
 
 /// A line of the page. The numbers are places in the matches of the day.
@@ -169,17 +181,19 @@ pub enum Row {
 }
 
 /// What the page shows, from top to bottom: what is on, what comes, what is over. What is followed comes first.
-pub fn rows(games: &[Match], filter: &Filter, followed: &HashSet<String>, now: Timestamp, today: bool) -> Vec<Row> {
+/// The first `of_day` matches are those of the day on screen, the others come later.
+pub fn rows(
+    games: &[Match],
+    of_day: usize,
+    filter: &Filter,
+    followed: &HashSet<String>,
+    now: Timestamp,
+    today: bool,
+) -> Vec<Row> {
+    let (of_day, ahead) = games.split_at(of_day.min(games.len()));
     let mut phases = [Vec::new(), Vec::new(), Vec::new()];
-    for (k, game) in games.iter().enumerate() {
-        let wanted = match filter {
-            Filter::All => true,
-            Filter::Followed => is_followed(game, followed),
-            Filter::League(id) => game.league.id == *id,
-        };
-        if wanted {
-            phases[phase(game, now) as usize].push(k);
-        }
+    for (k, game) in of_day.iter().enumerate().filter(|(_, game)| filter.holds(game, followed)) {
+        phases[phase(game, now) as usize].push(k);
     }
     for some in &mut phases {
         some.sort_by_key(|k| (!is_followed(&games[*k], followed), games[*k].fixture.start));
@@ -189,12 +203,15 @@ pub fn rows(games: &[Match], filter: &Filter, followed: &HashSet<String>, now: T
     phases[2].reverse();
     phases[2].sort_by_key(|k| (!is_followed(&games[*k], followed), known(&games[*k].league.id) == KNOWN.len()));
     let [live, next, over] = phases;
+    let coming = ahead.iter().enumerate().filter(|(_, game)| *filter != Filter::All && filter.holds(game, followed));
+    let coming: Vec<_> = coming.map(|(k, _)| of_day.len() + k).collect();
     let mut rows = Vec::new();
     if !live.is_empty() {
         rows.push(Row::Title("Live now"));
         rows.extend(live.chunks(2).map(|pair| Row::Live(pair[0], pair.get(1).copied())));
     }
-    for (title, some) in [(if today { "Later today" } else { "Coming up" }, next), ("Finished", over)] {
+    let next_title = if today { "Later today" } else { "Matches" };
+    for (title, some) in [(next_title, next), ("Coming up", coming), ("Finished", over)] {
         if !some.is_empty() {
             rows.push(Row::Title(title));
             rows.extend(some.into_iter().map(Row::Game));
@@ -363,7 +380,7 @@ http://h/4
         ];
         let now = at("2026-12-21T09:30:00Z");
         let followed = HashSet::from(["B".to_owned(), "f".to_owned()]);
-        let all = rows(&games, &Filter::All, &followed, now, true);
+        let all = rows(&games, 5, &Filter::All, &followed, now, true);
         assert_eq!(
             all,
             [
@@ -376,9 +393,13 @@ http://h/4
                 Row::Game(0)
             ]
         );
-        let mine = rows(&games, &Filter::Followed, &followed, now, true);
+        let mine = rows(&games, 5, &Filter::Followed, &followed, now, true);
         assert_eq!(mine, [Row::Title("Live now"), Row::Live(2, None), Row::Title("Later today"), Row::Game(4)]);
-        assert_eq!(rows(&games, &Filter::League("B".into()), &followed, now, false).len(), 2);
+        assert_eq!(rows(&games, 5, &Filter::League("B".into()), &followed, now, false).len(), 2);
+        // The last one is on another day.
+        assert_eq!(rows(&games, 4, &Filter::All, &followed, now, true).len(), 6);
+        let team = rows(&games, 4, &Filter::Team("j".into()), &followed, now, true);
+        assert_eq!(team, [Row::Title("Coming up"), Row::Game(4)]);
     }
 
     #[test]
