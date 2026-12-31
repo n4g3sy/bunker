@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use feeds::Store;
 use feeds::espn::BOARDS;
-use feeds::matches::{Match, Matches, State, Team, Which, refresh_matches};
+use feeds::matches::{Followed, League, Match, Matches, State, Team, Which, refresh_ahead, refresh_matches};
 use gpui::prelude::*;
 use gpui::{
     AnyElement, Context, Div, FontWeight, ListAlignment, ListState, Rgba, SharedString, Stateful, Window, div,
@@ -15,8 +15,9 @@ use gpui::{
 };
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
-use jiff::{Timestamp, ToSpan};
+use jiff::{SignedDuration, Timestamp, ToSpan};
 use library::Art;
+use tv::guide::Window as Hours;
 use ui::theme::{Type, mix};
 use ui::{icon, night};
 
@@ -29,8 +30,11 @@ const ASK: Duration = Duration::from_secs(20);
 const DAYS: i64 = 7;
 /// Leagues offered above the matches.
 const CHIPS: usize = 8;
+/// Matches to come, of each league and team that is followed.
+const NEXT: usize = 5;
 const CARD_H: f32 = 152.;
 const LINE_H: f32 = 62.;
+const CHIP_H: f32 = 36.;
 
 fn on_now() -> Rgba {
     rgb(0xff7c9f)
@@ -40,7 +44,11 @@ fn on_now() -> Rgba {
 pub struct Fixtures {
     file: PathBuf,
     day: Date,
+    /// Those of the day, then those that come later of what is followed.
     games: Arc<Vec<Match>>,
+    of_day: usize,
+    /// To filter with.
+    favourites: Followed,
     rows: Vec<Row>,
     scroll: ListState,
     /// Leagues and teams that are switched on.
@@ -63,7 +71,16 @@ pub struct Fixtures {
 }
 
 fn today() -> Date {
-    Timestamp::now().to_zoned(TimeZone::system()).date()
+    date(Timestamp::now())
+}
+
+fn date(at: Timestamp) -> Date {
+    at.to_zoned(TimeZone::system()).date()
+}
+
+/// "Sat 2 Jan"
+fn day_name(day: Date) -> String {
+    day.strftime("%a %-d %b").to_string()
 }
 
 fn clock(at: Timestamp) -> String {
@@ -87,7 +104,7 @@ fn when(game: &Match, now: Timestamp, hides: bool) -> SharedString {
         Phase::Over if game.state == State::Off => game.detail.clone().unwrap_or_else(|| "Postponed".into()).into(),
         Phase::Over => detail.unwrap_or_else(|| "Finished".into()).into(),
         Phase::Next if game.timed => clock(game.fixture.start).into(),
-        Phase::Next => "Time to come".into(),
+        Phase::Next => "TBC".into(),
     }
 }
 
@@ -126,18 +143,20 @@ fn bold(size: f32) -> Div {
 }
 
 /// One of several choices.
-pub(super) fn chip(id: impl Into<gpui::ElementId>, label: SharedString, on: bool, back: Rgba) -> Stateful<Div> {
+fn chip(id: impl Into<gpui::ElementId>, label: SharedString, picture: Option<AnyElement>, on: bool) -> Stateful<Div> {
     press(id, label.clone())
-        .h(px(36.))
+        .h(px(CHIP_H))
         .px(px(14.))
         .flex()
         .items_center()
+        .gap(px(8.))
         .rounded(px(11.))
-        .bg(back)
+        .bg(if on { night::blue() } else { night::card() })
         .medium(13.5)
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(if on { night::ink() } else { night::muted() })
         .when(!on, |d| d.hover(|s| s.bg(night::raised())))
+        .children(picture)
         .child(label)
 }
 
@@ -147,10 +166,12 @@ impl Fixtures {
             file,
             day: today(),
             games: Arc::default(),
+            of_day: 0,
+            favourites: Followed::default(),
             rows: Vec::new(),
             scroll: ListState::new(0, ListAlignment::Top, px(400.)),
             followed: HashSet::new(),
-            filter: Filter::All,
+            filter: Filter::Followed,
             picked: None,
             found: HashMap::new(),
             open: None,
@@ -169,7 +190,8 @@ impl Fixtures {
     }
 
     fn arrange(&mut self) {
-        let rows = games::rows(&self.games, &self.filter, &self.followed, Timestamp::now(), self.day == today());
+        let rows =
+            games::rows(&self.games, self.of_day, &self.filter, &self.followed, Timestamp::now(), self.day == today());
         if rows.len() != self.rows.len() {
             let top = self.scroll.logical_scroll_top();
             self.scroll.reset(rows.len());
@@ -197,8 +219,14 @@ impl Fixtures {
         self.games.get(*found)
     }
 
+    /// The day of a match that is not of the day on screen.
+    fn ahead(&self, game: &Match) -> Option<Date> {
+        let later = self.games.get(self.of_day..).unwrap_or_default();
+        later.iter().any(|m| m.fixture.id == game.fixture.id).then(|| date(game.fixture.start))
+    }
+
     fn shows(&self, game: &Match) -> Option<&Shows> {
-        self.found.get(&(self.day, game.fixture.id.clone()))
+        self.found.get(&(self.ahead(game).unwrap_or(self.day), game.fixture.id.clone()))
     }
 
     /// The channels of the match on screen, to go from one to the next.
@@ -212,12 +240,18 @@ impl Live {
     /// The matches instead of the channels.
     pub fn open_sport(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         (self.sport_on, self.menu, self.form) = (true, false, None);
-        if self.sport.rows.is_empty() {
-            self.sport.day = today();
+        // It opens on what matters to the user, today.
+        let sport = &mut self.sport;
+        if sport.day != today() {
+            (sport.day, sport.games, sport.of_day) = (today(), Arc::default(), 0);
         }
+        (sport.filter, sport.picked, sport.open, sport.teams) = (Filter::Followed, None, None, None);
+        sport.arrange();
+        sport.scroll.scroll_to(gpui::ListOffset::default());
         window.focus(&self.focus, cx);
         self.read_matches(cx);
         self.ask_matches(cx);
+        self.ask_ahead(cx);
         cx.notify();
     }
 
@@ -272,12 +306,34 @@ impl Live {
         .detach();
     }
 
+    /// Brings the next matches of what is followed, however far they are.
+    fn ask_ahead(&mut self, cx: &mut Context<Self>) {
+        let file = self.sport.file();
+        let work = self.run(async move { refresh_ahead(&feeds::fetch::client()?, &file, Timestamp::now()).await });
+        cx.spawn(async move |this, cx| {
+            let done = work.await;
+            _ = this.update(cx, |this, cx| match done {
+                Ok(asked) if asked.answered > 0 => this.read_matches(cx),
+                Ok(_) => {}
+                Err(error) => log::warn!("coming matches: {error}"),
+            });
+        })
+        .detach();
+    }
+
     pub(super) fn read_matches(&mut self, cx: &mut Context<Self>) {
         let Some(hours) = games::hours(self.sport.day, &TimeZone::system()) else { return };
         let (file, day) = (self.sport.file(), self.sport.day);
         let work = self.run_blocking(move || {
             let store = Matches::open(&file)?;
-            Ok((store.between(hours, Which::All)?, store.favourites()?))
+            let mut games = store.between(hours, Which::All)?;
+            let of_day = games.len();
+            if day == today() {
+                let known: HashSet<_> = games.iter().map(|m| m.fixture.id.clone()).collect();
+                let next = store.next(Timestamp::now(), NEXT)?;
+                games.extend(next.into_iter().filter(|m| !known.contains(&m.fixture.id)));
+            }
+            Ok((games, of_day, store.followed()?))
         });
         cx.spawn(async move |this, cx| {
             let read = work.await;
@@ -287,14 +343,18 @@ impl Live {
                     return;
                 }
                 match read {
-                    Ok((games, favourites)) => {
-                        use feeds::matches::Favourite::{League, Team};
-                        let on = favourites.into_iter().filter(|(_, on)| *on);
-                        sport.followed = on.map(|(League(id) | Team(id), _)| id).collect();
-                        if !std::mem::replace(&mut sport.ready, true) && !sport.followed.is_empty() {
+                    Ok((games, of_day, mut favourites)) => {
+                        favourites.leagues.retain(|(_, on)| *on);
+                        favourites.teams.retain(|(_, on)| *on);
+                        favourites.leagues.sort_by_key(|(l, _)| games::known(&l.id));
+                        let leagues = favourites.leagues.iter().map(|(l, _)| l.id.clone());
+                        sport.followed = leagues.chain(favourites.teams.iter().map(|(t, _)| t.id.clone())).collect();
+                        (sport.favourites, sport.of_day, sport.ready) = (favourites, of_day, true);
+                        sport.games = Arc::new(games);
+                        // What was filtered with is not followed any more.
+                        if matches!(&sport.filter, Filter::Team(id) if !sport.followed.contains(id)) {
                             sport.filter = Filter::Followed;
                         }
-                        sport.games = Arc::new(games);
                         sport.arrange();
                         this.find_channels(cx);
                     }
@@ -312,10 +372,21 @@ impl Live {
     /// Searches the playlist for the matches that were not searched yet.
     fn find_channels(&mut self, cx: &mut Context<Self>) {
         let Some(playlist) = self.playlist.filter(|_| !self.sport.finding && self.list_ready()) else { return };
-        let Some(hours) = games::hours(self.sport.day, &TimeZone::system()) else { return };
-        let day = self.sport.day;
-        let new = self.sport.games.iter().filter(|m| self.sport.shows(m).is_none());
-        let games: Vec<Match> = new.cloned().collect();
+        let sport = &self.sport;
+        // The match on screen first when it is of another day, then all those of the day.
+        let current = sport.current().filter(|m| sport.shows(m).is_none());
+        let later = current.and_then(|m| Some((sport.ahead(m)?, m.clone())));
+        let (day, hours, games) = match later {
+            Some((day, game)) => {
+                let (from, long) = (game.fixture.start, game.fixture.length.min(SignedDuration::from_hours(24)));
+                (day, Hours { from, to: from + long }, vec![game])
+            }
+            None => {
+                let Some(hours) = games::hours(sport.day, &TimeZone::system()) else { return };
+                let of_day = sport.games.iter().take(sport.of_day);
+                (sport.day, hours, of_day.filter(|m| sport.shows(m).is_none()).cloned().collect())
+            }
+        };
         if games.is_empty() {
             return;
         }
@@ -363,7 +434,8 @@ impl Live {
             return;
         }
         let sport = &mut self.sport;
-        (sport.day, sport.picked, sport.open, sport.games) = (day, None, None, Arc::default());
+        (sport.day, sport.picked, sport.open) = (day, None, None);
+        (sport.games, sport.of_day) = (Arc::default(), 0);
         sport.arrange();
         self.read_matches(cx);
         self.ask_matches(cx);
@@ -374,11 +446,13 @@ impl Live {
         (self.sport.filter, self.sport.picked, self.sport.open) = (filter, None, None);
         self.sport.arrange();
         self.sport.scroll.scroll_to(gpui::ListOffset::default());
+        self.find_channels(cx);
         cx.notify();
     }
 
     fn pick_match(&mut self, id: String, cx: &mut Context<Self>) {
         (self.sport.picked, self.sport.open) = (Some(id), None);
+        self.find_channels(cx);
         cx.notify();
     }
 
@@ -437,7 +511,7 @@ impl Live {
             .flex_col()
             .gap(px(12.))
             .child(self.sport_head(cx))
-            .child(self.sport_chips(cx))
+            .child(self.sport_chips(window, cx))
             .children(empty)
             .child(rows.flex_1().min_h_0());
         div()
@@ -511,27 +585,35 @@ impl Live {
             )
     }
 
-    fn sport_chips(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn sport_chips(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let sport = &self.sport;
-        // Those with matches on this day: followed, then known, then with the most matches.
-        let mut leagues: HashMap<&str, (&str, usize)> = HashMap::new();
-        for game in sport.games.iter() {
-            leagues.entry(&game.league.id).or_insert((games::short(&game.league), 0)).1 += 1;
+        let art = |dark: &Option<String>, light: &Option<String>| dark.clone().or_else(|| light.clone()).map(Art::Web);
+        let of_league = |l: &League| {
+            let name = SharedString::from(games::short(l).to_owned());
+            (Filter::League(l.id.clone()), name, art(&l.logo_dark, &l.logo))
+        };
+        let mut chips = vec![(Filter::Followed, "Following".into(), None), (Filter::All, "All".into(), None)];
+        for (team, _) in &sport.favourites.teams {
+            chips.push((Filter::Team(team.id.clone()), team.name.clone().into(), art(&team.logo_dark, &team.logo)));
         }
-        let mut leagues: Vec<_> = leagues.into_iter().collect();
-        leagues.sort_by_key(|(id, (name, count))| {
-            (!sport.followed.contains(*id), games::known(id), std::cmp::Reverse(*count), *name)
-        });
-        let mut chips = vec![(Filter::All, "All".into()), (Filter::Followed, "Following".into())];
-        for (at, (id, (name, _))) in leagues.into_iter().enumerate() {
-            let filter = Filter::League(id.to_owned());
-            if at < CHIPS || sport.filter == filter {
-                chips.push((filter, SharedString::from(name.to_owned())));
+        chips.extend(sport.favourites.leagues.iter().map(|(league, _)| of_league(league)));
+        // Next to all the matches, the other leagues of the day: the known ones, then those with the most matches.
+        let mut leagues: HashMap<&str, (&League, usize)> = HashMap::new();
+        for game in sport.games.iter().take(sport.of_day).filter(|m| !sport.followed.contains(&m.league.id)) {
+            leagues.entry(&game.league.id).or_insert((&game.league, 0)).1 += 1;
+        }
+        let other = matches!(&sport.filter, Filter::League(id) if !sport.followed.contains(id));
+        let mut leagues: Vec<_> = leagues.into_values().filter(|_| sport.filter == Filter::All || other).collect();
+        leagues.sort_by_key(|(league, count)| (games::known(&league.id), std::cmp::Reverse(*count), &league.name));
+        for (at, (league, _)) in leagues.into_iter().enumerate() {
+            let chip = of_league(league);
+            if at < CHIPS || sport.filter == chip.0 {
+                chips.push(chip);
             }
         }
-        let chips = chips.into_iter().enumerate().map(|(k, (filter, label))| {
+        let chips = chips.into_iter().enumerate().map(|(k, (filter, label, art))| {
             let on = filter == sport.filter;
-            chip(("filter", k), label, on, if on { night::blue() } else { night::card() })
+            chip(("filter", k), label, logo(art.as_ref(), 18., 18., window, cx), on)
                 .on_click(cx.listener(move |this, _, _, cx| this.choose_filter(filter.clone(), cx)))
         });
         let chips: Vec<_> = chips.collect();
@@ -539,9 +621,21 @@ impl Live {
             .flex_none()
             .px(px(EDGE))
             .flex()
-            .items_center()
+            .items_start()
             .gap(px(12.))
-            .child(div().id("filters").flex_1().min_w_0().flex().gap(px(8.)).overflow_x_scroll().children(chips))
+            .child(
+                div()
+                    .id("filters")
+                    .flex_1()
+                    .min_w_0()
+                    // Three lines, and the rest by scrolling.
+                    .max_h(px(CHIP_H * 3. + 16.))
+                    .overflow_y_scroll()
+                    .flex()
+                    .flex_wrap()
+                    .gap(px(8.))
+                    .children(chips),
+            )
             .child(
                 press("teams-and-leagues", "Teams and leagues")
                     .h(px(38.))
@@ -563,12 +657,14 @@ impl Live {
     fn no_matches(&self, cx: &mut Context<Self>) -> AnyElement {
         let sport = &self.sport;
         let text = match &sport.filter {
-            _ if sport.games.is_empty() && (sport.asking || !sport.ready) => "Getting the matches of this day…",
-            _ if sport.games.is_empty() => "No matches on this day.",
+            _ if !sport.ready => "Getting the matches of this day…",
             Filter::Followed if sport.followed.is_empty() => "Follow teams and leagues to find their matches here.",
+            _ if sport.asking => "Looking for matches…",
+            Filter::All => "No matches on this day.",
+            _ if sport.day == today() => "Nothing on today, and no coming matches are published yet.",
             _ => "No matches on this day for what you follow.",
         };
-        let choose = (sport.filter == Filter::Followed && sport.followed.is_empty()).then(|| {
+        let choose = (sport.ready && sport.filter == Filter::Followed && sport.followed.is_empty()).then(|| {
             action("choose-teams", "Choose teams and leagues", true)
                 .on_click(cx.listener(|this, _, window, cx| this.open_teams(window, cx)))
         });
@@ -743,11 +839,19 @@ impl Live {
             .when(last, |d| d.rounded_b(px(16.)))
             .when(!last, |d| d.border_b_1().border_color(night::line()))
             .child(
-                bold(14.).w(px(76.)).flex_none().truncate().when(over, |d| d.text_color(night::faint())).child(when(
-                    game,
-                    now,
-                    self.sport.hides,
-                )),
+                div()
+                    .w(px(76.))
+                    .flex_none()
+                    .children(
+                        self.sport
+                            .ahead(game)
+                            .map(|day| div().body(13.).text_color(night::muted()).child(day_name(day))),
+                    )
+                    .child(bold(14.).truncate().when(over, |d| d.text_color(night::faint())).child(when(
+                        game,
+                        now,
+                        self.sport.hides,
+                    ))),
             )
             .child(badge(&game.home, 30., window, cx))
             .child(badge(&game.away, 30., window, cx))
@@ -805,6 +909,11 @@ impl Live {
         let half = |from, to| {
             div().flex_1().h_full().bg(linear_gradient(90., linear_color_stop(from, 0.), linear_color_stop(to, 1.)))
         };
+        let time = when(game, now, self.sport.hides);
+        let time = match self.sport.ahead(game) {
+            Some(day) => format!("{}, {time}", day_name(day)).into(),
+            None => time,
+        };
         let details = [Some(game.league.name.clone()), game.stage.clone()];
         let details: Vec<_> = details.into_iter().flatten().collect();
         let head = div()
@@ -832,7 +941,7 @@ impl Live {
                             .medium(14.)
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(div().min_w_0().truncate().child(details.join(", ")))
-                            .child(div().flex_none().child(when(game, now, self.sport.hides))),
+                            .child(div().flex_none().child(time)),
                     )
                     .child(
                         div()
@@ -950,6 +1059,7 @@ impl Live {
         }
         window.focus(&self.focus, cx);
         self.read_matches(cx);
+        self.ask_ahead(cx);
         cx.notify();
         true
     }

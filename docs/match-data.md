@@ -86,6 +86,7 @@ Measure your own files with `cargo run --release -p feeds --example matches -- l
 - `refresh_leagues` fills the list to choose from: 220 competitions of football, and those of rugby union and cricket that are still running. The other sports come with their matches.
 - `refresh_teams` fills the teams of one league. ESPN has no such list for cricket, so there the teams come with their matches.
 - Lists give nicknames that boards leave out, such as "Gunners", so the teams of a followed league are worth fetching.
+- Month requests (`dates=YYYYMM`) of one league give its coming matches. `refresh_ahead` asks for them every 12 hours for what is followed.
 - `cargo run --release -p feeds --example fixtures -- 2027-03-04 2027-03-06` tries all of it with real matches, in a temporary database.
 
 ## Risk

@@ -92,6 +92,23 @@ pub async fn day(client: &Client, board: &Board, day: Date) -> Result<Day> {
     Ok(ask::<Answer>(client, url).await?.day(board))
 }
 
+/// The matches of a league during the month of `day`.
+pub async fn month(client: &Client, league: &League, day: Date) -> Result<Day> {
+    // Cricket gives no path, but has one: `cricket/8044`.
+    let cricket = || league.id.strip_prefix("s:200~l:").map(|number| format!("cricket/{number}"));
+    let Some(path) = league.path.clone().or_else(cricket) else { return Ok(Day::default()) };
+    let sport = path.split_once('/').map_or(path.as_str(), |(sport, _)| sport);
+    let own = |b: &&Board| b.path.strip_prefix(&path).is_some_and(|rest| rest.starts_with('/'));
+    let board = BOARDS.iter().find(own).or_else(|| BOARDS.iter().find(|b| b.sport() == sport));
+    let Some(board) = board else { return Ok(Day::default()) };
+    let mut url = page(&["sports", &path, "scoreboard"])?;
+    url.query_pairs_mut().append_pair("dates", &day.strftime("%Y%m").to_string()).append_pair("limit", "1000");
+    if let Some(group) = board.group {
+        url.query_pairs_mut().append_pair("groups", group);
+    }
+    Ok(ask::<Answer>(client, url).await?.day(board))
+}
+
 /// The leagues of one of [`CATALOGUES`], without the seasons that were over before `now`.
 pub async fn leagues(client: &Client, sport: &str, now: Timestamp) -> Result<Vec<League>> {
     let mut url = page(&["leagues/dropdown"])?;
@@ -404,9 +421,30 @@ impl Event {
     }
 }
 
+/// ESPN says "Raiders", and people "Canberra Raiders".
+const CLUBS: [(&str, &str); 17] = [
+    ("Broncos", "Brisbane Broncos"),
+    ("Bulldogs", "Canterbury Bulldogs"),
+    ("Cowboys", "North Queensland Cowboys"),
+    ("Dolphins", "Redcliffe Dolphins"),
+    ("Dragons", "St George Illawarra Dragons"),
+    ("Eels", "Parramatta Eels"),
+    ("Knights", "Newcastle Knights"),
+    ("Panthers", "Penrith Panthers"),
+    ("Rabbitohs", "South Sydney Rabbitohs"),
+    ("Raiders", "Canberra Raiders"),
+    ("Roosters", "Sydney Roosters"),
+    ("Sea Eagles", "Manly Sea Eagles"),
+    ("Sharks", "Cronulla Sharks"),
+    ("Storm", "Melbourne Storm"),
+    ("Titans", "Gold Coast Titans"),
+    ("Warriors", "New Zealand Warriors"),
+    ("Wests Tigers", "Wests Tigers"),
+];
+
 impl TeamSaid {
     fn team(self, sport: &str) -> Option<Team> {
-        let name = some(self.display_name)?;
+        let mut name = some(self.display_name)?;
         let code = some(self.abbreviation);
         let mut nicknames: Vec<String> = Vec::new();
         // "Hornets" of "Charlotte Hornets". In football the name is the whole name.
@@ -422,6 +460,14 @@ impl TeamSaid {
                 nicknames.extend(club.rsplit_once(' ').map(|(_, last)| last.to_owned()));
             }
             _ => {}
+        }
+        if sport == "rugby-league"
+            && let Some((short, club)) = CLUBS.iter().find(|(short, _)| *short == name)
+        {
+            if short != club {
+                nicknames.push((*short).to_owned());
+            }
+            name = (*club).to_owned();
         }
         nicknames.dedup();
         let mut aliases = Vec::new();
