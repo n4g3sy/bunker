@@ -78,7 +78,8 @@ fn sports() -> Vec<&'static str> {
 
 /// When a match is, or how far it is.
 fn when(game: &Match, now: Timestamp, hides: bool) -> SharedString {
-    let detail = game.detail.clone().filter(|_| !hides);
+    // Of some sports the source only says that it is on.
+    let detail = game.detail.clone().filter(|d| !hides && d != "Live");
     match games::phase(game, now) {
         Phase::Live => {
             detail.filter(|_| game.state == State::Live).map_or("Live".into(), |d| format!("Live, {d}").into())
@@ -515,7 +516,7 @@ impl Live {
         // Those with matches on this day: followed, then known, then with the most matches.
         let mut leagues: HashMap<&str, (&str, usize)> = HashMap::new();
         for game in sport.games.iter() {
-            leagues.entry(&game.league.id).or_insert((&game.league.name, 0)).1 += 1;
+            leagues.entry(&game.league.id).or_insert((games::short(&game.league), 0)).1 += 1;
         }
         let mut leagues: Vec<_> = leagues.into_iter().collect();
         leagues.sort_by_key(|(id, (name, count))| {

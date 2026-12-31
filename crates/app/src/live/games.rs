@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use feeds::matches::{Match, State};
+use feeds::matches::{League, Match, State};
 use feeds::{Result, Store};
 use gpui::SharedString;
 use jiff::civil::Date;
@@ -182,6 +182,8 @@ pub fn rows(games: &[Match], filter: &Filter, followed: &HashSet<String>, now: T
     for some in &mut phases {
         some.sort_by_key(|k| (!is_followed(&games[*k], followed), games[*k].fixture.start));
     }
+    // Those that come are in the order of the clock, those that are on by how many people look for them.
+    phases[0].sort_by_key(|k| (!is_followed(&games[*k], followed), known(&games[*k].league.id)));
     let [live, next, over] = phases;
     let mut rows = Vec::new();
     if !live.is_empty() {
@@ -227,6 +229,13 @@ pub fn known(league: &str) -> usize {
     KNOWN.iter().position(|k| *k == league).unwrap_or(KNOWN.len())
 }
 
+/// "NBA" for a long name, when that is what people call it.
+pub fn short(league: &League) -> &str {
+    let letters = |n: &&String| (2..=5).contains(&n.len()) && n.chars().all(|c| c.is_ascii_uppercase());
+    let short = league.names.iter().find(letters).filter(|_| league.name.len() > 18);
+    short.unwrap_or(&league.name)
+}
+
 /// "soccer" as it is said.
 pub fn sport_name(sport: &str) -> &'static str {
     match sport {
@@ -247,7 +256,7 @@ pub fn sport_name(sport: &str) -> &'static str {
 pub mod tests {
     use super::*;
     use feeds::fetch::Version;
-    use feeds::matches::{League, Team};
+    use feeds::matches::Team;
     use feeds::{Origin, Place};
 
     fn at(text: &str) -> Timestamp {
