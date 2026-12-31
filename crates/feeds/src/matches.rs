@@ -185,6 +185,40 @@ impl Matches {
         Ok(())
     }
 
+    /// Keeps the coming matches of a league, months ahead. What a board says about a day stays that board's.
+    fn put_ahead(&mut self, league: &League, coming: &[Match], now: Timestamp) -> Result<()> {
+        let tx = self.0.transaction()?;
+        let key = ahead(league);
+        tx.execute("DELETE FROM match WHERE board = ?1", [&key])?;
+        for m in coming {
+            put_league(&tx, &m.league)?;
+            put_team(&tx, &m.home, &m.league)?;
+            put_team(&tx, &m.away, &m.league)?;
+            tx.prepare_cached(
+                "INSERT INTO match VALUES (?1, ?2, ?3, '', ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, NULL, NULL)
+                 ON CONFLICT DO UPDATE SET start = excluded.start, stop = excluded.stop, timed = excluded.timed,
+                   state = excluded.state, detail = excluded.detail",
+            )?
+            .execute(params![
+                m.fixture.id,
+                m.fixture.espn.and_then(|n| i64::try_from(n).ok()),
+                key,
+                m.league.id,
+                m.home.id,
+                m.away.id,
+                m.fixture.start.as_second(),
+                (m.fixture.start + m.fixture.length).as_second(),
+                m.timed,
+                m.stage,
+                m.state as u8,
+                m.detail,
+            ])?;
+        }
+        note(&tx, &key, now, true)?;
+        tx.commit()?;
+        Ok(())
+    }
+
     pub fn put_leagues(&mut self, leagues: &[League]) -> Result<()> {
         let tx = self.0.transaction()?;
         for league in leagues {
@@ -225,23 +259,65 @@ impl Matches {
 
     /// The matches that are on at some moment of `window`, in the order they start.
     pub fn between(&self, window: Window, which: Which) -> Result<Vec<Match>> {
-        let home = TEAM.replace("t.", "h.");
-        let away = TEAM.replace("t.", "a.");
         let followed = match which {
             Which::All => "",
             Which::Followed => {
                 "AND EXISTS (SELECT 1 FROM followed f WHERE f.active AND f.id IN (m.league, m.home, m.away))"
             }
         };
-        let sql = format!(
-            "SELECT {LEAGUE}, {home}, {away}, m.id, m.espn, m.start, m.stop, m.timed, m.stage, m.state, m.detail,
-                    m.home_score, m.away_score
-             FROM match m JOIN league l ON l.id = m.league JOIN team h ON h.id = m.home JOIN team a ON a.id = m.away
-             WHERE m.start < ?2 AND m.stop > ?1 {followed} ORDER BY m.start, l.name, h.name"
-        );
+        let sql = format!("{} WHERE m.start < ?2 AND m.stop > ?1 {followed} ORDER BY m.start, l.name, h.name", games());
         let mut all = self.0.prepare_cached(&sql)?;
         let rows = all.query_map(params![window.from.as_second(), window.to.as_second()], game)?;
         rows.collect::<rusqlite::Result<_>>().map_err(Error::from)
+    }
+
+    /// The next matches after `now` of every league and team that is switched on: at most `each` of one.
+    pub fn next(&self, now: Timestamp, each: usize) -> Result<Vec<Match>> {
+        let sql = format!(
+            "{} WHERE m.start > ?1 AND m.state = 0 AND ?2 IN (m.league, m.home, m.away)
+             ORDER BY m.start, l.name, h.name LIMIT ?3",
+            games()
+        );
+        let mut some = self.0.prepare_cached(&sql)?;
+        let mut all: Vec<Match> = Vec::new();
+        for (Favourite::League(id) | Favourite::Team(id), on) in self.favourites()? {
+            if on {
+                for found in some.query_map(params![now.as_second(), id, each as i64], game)? {
+                    all.push(found?);
+                }
+            }
+        }
+        all.sort_by(|a, b| (a.fixture.start, &a.fixture.id).cmp(&(b.fixture.start, &b.fixture.id)));
+        all.dedup_by(|a, b| a.fixture.id == b.fixture.id);
+        Ok(all)
+    }
+
+    /// The leagues that are switched on, and those where a team that is switched on plays.
+    pub fn leagues_ahead(&self) -> Result<Vec<League>> {
+        let sql = format!(
+            "SELECT {LEAGUE} FROM league l WHERE EXISTS (SELECT 1 FROM followed f WHERE f.active AND f.id = l.id)
+             OR EXISTS (SELECT 1 FROM followed f JOIN member ON member.team = f.id
+                        WHERE f.active AND member.league = l.id)"
+        );
+        let mut all = self.0.prepare_cached(&sql)?;
+        let rows = all.query_map([], |row| league(row, 0))?;
+        rows.collect::<rusqlite::Result<_>>().map_err(Error::from)
+    }
+
+    /// Every team that is known, with the leagues it plays in.
+    pub fn everyone(&self) -> Result<Vec<(Team, Vec<String>)>> {
+        let sql =
+            format!("SELECT {TEAM}, member.league FROM team t JOIN member ON member.team = t.id ORDER BY t.name, t.id");
+        let mut some = self.0.prepare_cached(&sql)?;
+        let mut all: Vec<(Team, Vec<String>)> = Vec::new();
+        for row in some.query_map([], |row| Ok((team(row, 0)?, row.get(8)?)))? {
+            let (team, league) = row?;
+            match all.last_mut().filter(|(last, _)| last.id == team.id) {
+                Some((_, leagues)) => leagues.push(league),
+                None => all.push((team, vec![league])),
+            }
+        }
+        Ok(all)
     }
 
     // ---- favourites ----------------------------------------------------------------------
@@ -391,6 +467,62 @@ pub async fn refresh_matches(
     Ok(asked)
 }
 
+/// Months to look into for the next match of a league: a season can be that far.
+const AHEAD: i32 = 5;
+
+/// Brings the coming matches of what is followed, twice a day.
+pub async fn refresh_ahead(client: &Client, store: &Path, now: Timestamp) -> Result<Asked> {
+    let path = store.to_owned();
+    let leagues = blocking(move || {
+        let store = Matches::open(&path)?;
+        let mut due = Vec::new();
+        for league in store.leagues_ahead()? {
+            if store.waited(&ahead(&league), SignedDuration::from_hours(12), now)? {
+                due.push(league);
+            }
+        }
+        Ok(due)
+    })
+    .await?;
+    let mut asked = Asked::default();
+    for league in leagues {
+        let said = coming(client, &league, now).await;
+        if matches!(said, Err(Error::Offline)) {
+            return Err(Error::Offline);
+        }
+        *(if said.is_ok() { &mut asked.answered } else { &mut asked.failed }) += 1;
+        let path = store.to_owned();
+        blocking(move || {
+            let mut store = Matches::open(&path)?;
+            match said {
+                Ok(coming) => store.put_ahead(&league, &coming, now),
+                Err(error) => {
+                    log::warn!("no coming matches of {}: {error}", league.name);
+                    store.note(&ahead(&league), now, false)
+                }
+            }
+        })
+        .await?;
+    }
+    Ok(asked)
+}
+
+/// This month and the next one, then on until there is a round or two: a season is often announced by a
+/// few friendlies, long before its first match.
+async fn coming(client: &Client, league: &League, now: Timestamp) -> Result<Vec<Match>> {
+    let first = Offset::constant(-5).to_datetime(now).date().first_of_month();
+    let mut coming = Vec::new();
+    for k in 0..AHEAD {
+        if k > 1 && coming.len() >= 16 {
+            break;
+        }
+        let Ok(month) = first.checked_add(k.months()) else { break };
+        let said = espn::month(client, league, month).await?;
+        coming.extend(said.matches.into_iter().filter(|m| m.fixture.start > now));
+    }
+    Ok(coming)
+}
+
 /// Fills the list of leagues to choose from, once a week. The leagues of today's matches are in it
 /// without this.
 pub async fn refresh_leagues(client: &Client, store: &Path, now: Timestamp) -> Result<()> {
@@ -406,7 +538,7 @@ pub async fn refresh_leagues(client: &Client, store: &Path, now: Timestamp) -> R
 /// Fills the list of teams of a league, once a week.
 pub async fn refresh_teams(client: &Client, store: &Path, league: &League, now: Timestamp) -> Result<()> {
     let of = league.clone();
-    ask_weekly(store, format!("teams:{}", league.id), now, espn::teams(client, league), move |store, teams| {
+    ask_weekly(store, format!("squad:{}", league.id), now, espn::teams(client, league), move |store, teams| {
         store.put_teams(&of, &teams)
     })
     .await
@@ -439,6 +571,10 @@ async fn ask_weekly<T: Send + 'static>(
         }
     })
     .await
+}
+
+fn ahead(league: &League) -> String {
+    format!("ahead:{}", league.id)
 }
 
 fn about(board: &Board, day: &str) -> String {
@@ -524,6 +660,16 @@ fn put_team(tx: &Transaction, team: &Team, league: &League) -> Result<()> {
 
 const LEAGUE: &str = "l.id, l.sport, l.name, l.names, l.logo, l.logo_dark, l.path";
 const TEAM: &str = "t.id, t.name, t.aliases, t.nicknames, t.code, t.color, t.logo, t.logo_dark";
+
+/// The columns that [`game`] reads.
+fn games() -> String {
+    let (home, away) = (TEAM.replace("t.", "h."), TEAM.replace("t.", "a."));
+    format!(
+        "SELECT {LEAGUE}, {home}, {away}, m.id, m.espn, m.start, m.stop, m.timed, m.stage, m.state, m.detail,
+                m.home_score, m.away_score
+         FROM match m JOIN league l ON l.id = m.league JOIN team h ON h.id = m.home JOIN team a ON a.id = m.away"
+    )
+}
 
 fn league(row: &Row, at: usize) -> rusqlite::Result<League> {
     Ok(League {
@@ -691,6 +837,30 @@ mod tests {
         assert!(due(&store, "2026-12-21T08:21:00Z"));
         store.put_day(cricket(), day(), &planned, at("2026-12-23T00:00:00Z")).unwrap();
         assert!(!due(&store, "2027-01-20T00:00:00Z"), "a day that is over does not change");
+    }
+
+    #[test]
+    fn the_next_matches_of_what_is_followed() {
+        let mut store = Matches::in_memory().unwrap();
+        let today = game(1, "BBL", "2026-12-21T08:15:00Z", State::Planned);
+        store.put_day(cricket(), day(), &said(vec![today.clone()]), at(NOW)).unwrap();
+        let mut moved = today.clone();
+        moved.fixture.start = at("2026-12-21T09:00:00Z");
+        let far = game(2, "BBL", "2027-03-04T08:15:00Z", State::Planned);
+        let later = game(3, "BBL", "2027-03-05T08:15:00Z", State::Planned);
+        store.put_ahead(&today.league, &[moved.clone(), far, later], at(NOW)).unwrap();
+        assert!(store.next(at(NOW), 2).unwrap().is_empty());
+        store.follow(&Favourite::League("BBL".into()), true).unwrap();
+        store.follow(&Favourite::Team("h1".into()), true).unwrap();
+        let next = store.next(at(NOW), 2).unwrap();
+        assert_eq!(next.iter().map(|m| m.fixture.espn).collect::<Vec<_>>(), [Some(1), Some(2)]);
+        assert_eq!(next[0].fixture.start, moved.fixture.start);
+        assert_eq!(store.leagues_ahead().unwrap().len(), 1);
+        // The board still owns its day.
+        store.put_ahead(&today.league, &[], at(NOW)).unwrap();
+        assert_eq!(all(&store, Which::All).len(), 1);
+        let (team, leagues) = &store.everyone().unwrap()[0];
+        assert_eq!((team.name.as_str(), leagues.len()), ("Away", 1));
     }
 
     #[test]

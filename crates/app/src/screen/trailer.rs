@@ -2,7 +2,7 @@
 //! is. Without it the trailer opens in the browser.
 
 use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, MouseButton, Task, div, px, rgba};
@@ -15,6 +15,10 @@ use crate::engine::Engine;
 use crate::i18n::tr;
 use crate::live::look::{action, line, square};
 
+/// With a sign-in, YouTube refuses the addresses it gives for some seconds: yt-dlp says until when.
+const FROM: &str = "%(requested_formats.0.available_at,available_at|0)s";
+/// Longer than any wait seen, in seconds.
+const WAIT: u64 = 15;
 /// yt-dlp asks several pages, but not for ever.
 const PATIENCE: Duration = Duration::from_secs(40);
 const BAR: f32 = 70.;
@@ -30,20 +34,37 @@ pub(super) struct Trailer {
     _work: Vec<Task<()>>,
 }
 
+/// Why yt-dlp gave no address.
+#[derive(Clone, Copy, PartialEq)]
+enum No {
+    /// YouTube wants a sign-in, or refused the one of the browser.
+    SignIn,
+    /// The keyring that locks the cookies of the browser cannot be read without a package.
+    Keyring,
+    Other,
+}
+
+impl From<std::io::Error> for No {
+    fn from(error: std::io::Error) -> Self {
+        log::info!("yt-dlp: {error}");
+        Self::Other
+    }
+}
+
 /// The address of the picture, 1080 lines at most, and the one of the sound when it is apart.
 /// The sign-in of the browser is used only once YouTube refused to answer without it.
-fn find(address: &str, browser: Option<&str>) -> std::io::Result<(String, Option<String>)> {
+fn find(address: &str, browser: Option<&str>) -> Result<(String, Option<String>), No> {
     match (ask(address, None), browser) {
-        (Err(error), Some(_)) if error.kind() == std::io::ErrorKind::PermissionDenied => ask(address, browser),
+        (Err(No::SignIn), Some(_)) => ask(address, browser),
         (found, _) => found,
     }
 }
 
-fn ask(address: &str, browser: Option<&str>) -> std::io::Result<(String, Option<String>)> {
+fn ask(address: &str, browser: Option<&str>) -> Result<(String, Option<String>), No> {
     let mut asked = Command::new("yt-dlp")
         .args(browser.into_iter().flat_map(|b| ["--cookies-from-browser", b]))
         .args(["--ignore-config", "--no-playlist", "--no-warnings", "--socket-timeout", "10"])
-        .args(["--format", "bv*[height<=1080]+ba/b[height<=1080]/b", "--get-url", "--", address])
+        .args(["--format", "bv*[height<=1080]+ba/b[height<=1080]/b", "--print", FROM, "--print", "urls", "--", address])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -53,19 +74,34 @@ fn ask(address: &str, browser: Option<&str>) -> std::io::Result<(String, Option<
         if since.elapsed() > PATIENCE {
             asked.kill()?;
             asked.wait()?;
-            return Err(std::io::ErrorKind::TimedOut.into());
+            return Err(No::Other);
         }
         std::thread::sleep(Duration::from_millis(50));
     }
     let answer = asked.wait_with_output()?;
-    let text = String::from_utf8_lossy(&answer.stdout);
-    let mut found = text.lines().filter(|l| answer.status.success() && l.starts_with("https://")).map(str::to_owned);
-    let Some(picture) = found.next() else {
-        let said = String::from_utf8_lossy(&answer.stderr);
-        let refused = said.contains("Sign in to confirm");
-        return Err(if refused { std::io::ErrorKind::PermissionDenied } else { std::io::ErrorKind::NotFound }.into());
+    let found = answer.status.success().then(|| answered(&String::from_utf8_lossy(&answer.stdout))).flatten();
+    let Some((from, picture, sound)) = found else {
+        return Err(why(&String::from_utf8_lossy(&answer.stderr)));
     };
-    Ok((picture, found.next()))
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
+    std::thread::sleep(Duration::from_secs(from.saturating_sub(now).min(WAIT)));
+    Ok((picture, sound))
+}
+
+/// From when the addresses work, the one of the picture, and the one of the sound when it is apart.
+fn answered(text: &str) -> Option<(u64, String, Option<String>)> {
+    let from = text.lines().next().and_then(|l| l.trim().parse().ok()).unwrap_or(0);
+    let mut found = text.lines().filter(|l| l.starts_with("https://")).map(str::to_owned);
+    Some((from, found.next()?, found.next()))
+}
+
+/// What yt-dlp said when it found nothing.
+fn why(said: &str) -> No {
+    match said.contains("Sign in to confirm") {
+        true if said.contains("secretstorage") => No::Keyring,
+        true => No::SignIn,
+        false => No::Other,
+    }
 }
 
 impl Screen {
@@ -83,14 +119,15 @@ impl Screen {
             let found = found.await;
             let engine = match &found {
                 Ok(_) => cx.background_executor().spawn(async { Engine::new() }).await.ok(),
-                Err(error) => {
-                    log::info!("the trailer opens in the browser: {error}");
-                    None
-                }
+                Err(_) => None,
             };
             _ = this.update(cx, |this, cx| match (found, engine) {
-                (Err(error), _) if error.kind() == std::io::ErrorKind::PermissionDenied => {
+                (Err(no @ (No::SignIn | No::Keyring)), _) => {
                     let text = match browser {
+                        Some(_) if no == No::Keyring => tr(
+                            "Installez python-secretstorage : yt-dlp en a besoin pour la connexion de ce navigateur.",
+                            "Install python-secretstorage: yt-dlp needs it to use the sign-in of that browser.",
+                        ),
                         None => tr(
                             "YouTube demande de se connecter. Voir Réglages, Lecture, Bandes-annonces.",
                             "YouTube asks for a sign-in. See Settings, Playback, Trailers.",
@@ -262,5 +299,26 @@ impl Screen {
             )
             .child(panel);
         Some(around.into_any_element())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_addresses_come_with_the_time_they_work_from() {
+        let two = answered("1798731468\nhttps://a/picture\nhttps://a/sound\n").unwrap();
+        assert_eq!(two, (1_798_731_468, "https://a/picture".into(), Some("https://a/sound".into())));
+        assert_eq!(answered("NA\nhttps://a/both\n").unwrap(), (0, "https://a/both".into(), None));
+        assert!(answered("0\n").is_none());
+    }
+
+    #[test]
+    fn a_refusal_says_what_is_missing() {
+        let refused = "ERROR: [youtube] x: Sign in to confirm you’re not a bot.";
+        let keyring = format!("ERROR: secretstorage not available as the `secretstorage` module\n{refused}");
+        assert!(why(refused) == No::SignIn && why(&keyring) == No::Keyring);
+        assert!(why("ERROR: [youtube] x: Video unavailable") == No::Other);
     }
 }

@@ -15,9 +15,10 @@ macro_rules! icons {
 
 icons!(
     "anime", "back", "book", "calendar", "camera", "cc", "check", "close", "corner", "cup", "down", "eye", "film",
-    "fold", "folder", "fwd", "gear", "grid", "heart", "history", "home", "inbox", "info", "left", "live", "logo",
-    "max", "min", "minus", "moon", "mute", "next", "pause", "people", "play", "plus", "prev", "quiet", "refresh",
-    "right", "search", "shuffle", "stack", "star", "tune", "tv", "unstar", "up", "vol",
+    "fold", "folder", "fwd", "gear", "grid", "guide", "heart", "history", "home", "inbox", "info", "left", "live",
+    "logo", "max", "min", "minus", "moon", "mute", "next", "pause", "people", "play", "plus", "prev", "quiet",
+    "refresh", "right", "search", "shuffle", "stack", "stalk", "star", "tmdb", "tomato", "tune", "tv", "unstar", "up",
+    "vol",
 );
 
 /// The icons, built into the program.

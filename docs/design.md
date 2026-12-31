@@ -76,6 +76,7 @@ Over the picture and in the player, text and controls are always the dark theme'
 | Screen | What to notice |
 |---|---|
 | Home | The film that came last, large, with Play, Details and the watchlist. Next to it, what is on now: the channels watched last, then the first of the playlist. Under them, what is under way and what came last |
+| Live TV | Channels as cards or as a guide, by group, with the ones that have a star first. In the guide a click tells what a programme is, two play it, and the red line is now |
 | Movies, shows | All the posters, narrowed by genre, by decade and to what was not watched, in four orders |
 | Films, series | Rows and genres first. The wall of all the titles is one click away. Filtering rearranges the posters by springs, they do not blink |
 | Collections | Large names. Pointing at one gathers its posters |

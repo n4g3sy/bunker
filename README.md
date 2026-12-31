@@ -52,10 +52,10 @@ Bunker is in active development, and the first release isn't out yet.
 |:--|:--|
 | Silo library and playback | Working, in testing |
 | Live TV: playlists, channels, search and player | Working, in testing |
-| Full TV guide and favourite channels | In progress |
+| Full TV guide and favourite channels | Working, in testing |
 | Sport | In progress |
 | New interface | Live TV done, other pages in progress |
-| Trailers inside the app | Planned |
+| Trailers inside the app, through yt-dlp | Working, in testing |
 | Watching several channels at once | Planned, and off unless you turn it on |
 | Update checker | Planned |
 | Packages for all major distros | Planned |
@@ -106,4 +106,4 @@ It also relies on [Silo](https://github.com/Silo-Server/silo-server), [mpv](http
 
 Bunker is free and open source under the [MIT licence](LICENSE).
 
-<sub>Bunker is an independent project, not affiliated with or endorsed by Silo.</sub>
+<sub>Bunker is an independent project, not affiliated with or endorsed by Silo.<br>This product uses the TMDB API but is not endorsed or certified by TMDB.</sub>

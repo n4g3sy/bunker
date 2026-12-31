@@ -10,12 +10,13 @@ use gpui::{
 };
 use jiff::Timestamp;
 use library::Art;
+use tv::words::words;
 use ui::input::Changed;
 use ui::theme::Type;
 use ui::{TextField, icon, night};
 
 use super::fixtures::{badge, crest};
-use super::games::{known, sport_name};
+use super::games::{KNOWN, known, short, sport_name};
 use super::look::{action, press, search};
 use super::{EDGE, GAP, Live, MENU, sentence};
 
@@ -25,11 +26,13 @@ const TILE_H: f32 = 118.;
 
 pub struct Teams {
     leagues: Vec<League>,
+    /// Every team that is known, to search.
+    everyone: Vec<Person>,
     followed: Followed,
     /// By league or team: whether it is switched on.
     on: HashMap<String, bool>,
-    /// The leagues that fit what was typed.
-    shown: Vec<usize>,
+    /// The lines below the first one: what fits what was typed.
+    shown: Vec<Line>,
     /// Without one, everything that is followed.
     league: Option<League>,
     teams: Vec<Team>,
@@ -40,13 +43,31 @@ pub struct Teams {
     _typed: Subscription,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Line {
+    League(usize),
+    Team(usize),
+}
+
+/// A team as it is searched.
+struct Person {
+    team: Team,
+    /// The best known of its leagues, its own country's before a cup.
+    league: SharedString,
+    rank: usize,
+    words: String,
+}
+
 struct Read {
     leagues: Vec<League>,
+    everyone: Vec<Person>,
     followed: Followed,
 }
 
 fn read(store: &Matches) -> feeds::Result<Read> {
-    Ok(Read { leagues: store.leagues()?, followed: store.followed()? })
+    let leagues = store.leagues()?;
+    let everyone = everyone(&leagues, store.everyone()?);
+    Ok(Read { leagues, everyone, followed: store.followed()? })
 }
 
 /// Followed, then well known, then by sport and name.
@@ -54,9 +75,60 @@ fn sort(leagues: &mut [League], followed: &HashMap<String, bool>) {
     leagues.sort_by_cached_key(|l| (!followed.contains_key(&l.id), known(&l.id), sport_name(&l.sport), l.name.clone()));
 }
 
-fn fits(league: &League, query: &str) -> bool {
-    let has = |text: &str| text.to_lowercase().contains(query);
-    query.is_empty() || has(&league.name) || league.names.iter().any(|n| has(n)) || has(sport_name(&league.sport))
+/// Every club in it also plays in a league of its own.
+const CHAMPIONS: &str = "s:600~l:775";
+
+fn everyone(leagues: &[League], teams: Vec<(Team, Vec<String>)>) -> Vec<Person> {
+    let by_id: HashMap<&str, &League> = leagues.iter().map(|l| (l.id.as_str(), l)).collect();
+    let all = teams.into_iter().filter_map(|(team, plays)| {
+        let league =
+            plays.iter().filter_map(|id| by_id.get(id.as_str())).min_by_key(|l| (l.id == CHAMPIONS, known(&l.id)))?;
+        let names = std::iter::once(&team.name).chain(&team.aliases).chain(&team.nicknames).chain(&team.code);
+        let words = names.chain([&league.name]).chain(&league.names).map(|n| plain(n)).collect::<Vec<_>>().join(" ");
+        Some(Person { league: short(league).to_owned().into(), rank: known(&league.id), words, team })
+    });
+    all.collect()
+}
+
+/// Small letters without accents or signs: "Atlético" is found with "atletico".
+fn plain(text: &str) -> String {
+    words(text).join(" ")
+}
+
+/// The words that were typed, without those that every club has.
+fn typed(query: &str) -> Vec<String> {
+    let all = words(query);
+    let some: Vec<_> = all.iter().filter(|w| !["fc", "afc", "cf", "the"].contains(&w.as_str())).cloned().collect();
+    if some.is_empty() { all } else { some }
+}
+
+/// Whether every typed word begins a word of `text`.
+fn fits(text: &str, typed: &[String]) -> bool {
+    typed.iter().all(|t| text.split(' ').any(|w| w.starts_with(t.as_str())))
+}
+
+/// The teams whose own name fits, the leagues, then the teams found by their league. Without a query, only the leagues.
+fn lines(leagues: &[League], everyone: &[Person], query: &str) -> Vec<Line> {
+    let typed = typed(query);
+    let fits_league = |l: &League| {
+        let names = std::iter::once(&l.name).chain(&l.names).map(|n| plain(n)).chain([plain(sport_name(&l.sport))]);
+        fits(&names.collect::<Vec<_>>().join(" "), &typed)
+    };
+    let leagues = (0..leagues.len()).filter(|k| fits_league(&leagues[*k])).map(Line::League);
+    if typed.is_empty() {
+        return leagues.collect();
+    }
+    let mut teams: Vec<_> = (0..everyone.len()).filter(|k| fits(&everyone[*k].words, &typed)).collect();
+    let by_league = |k: &usize| {
+        let Team { name, aliases, nicknames, .. } = &everyone[*k].team;
+        let names = std::iter::once(name).chain(aliases).chain(nicknames).map(|n| plain(n));
+        !fits(&names.collect::<Vec<_>>().join(" "), &typed)
+    };
+    teams.sort_by_cached_key(|k| (by_league(k), everyone[*k].rank));
+    let named = teams.iter().take_while(|k| !by_league(k)).count();
+    let (named, others) = teams.split_at(named);
+    let line = |k: &usize| Line::Team(*k);
+    named.iter().map(line).chain(leagues).chain(others.iter().map(line)).collect()
 }
 
 fn picture(league: &League) -> Option<Art> {
@@ -78,6 +150,10 @@ fn switch(on: bool) -> Div {
         .child(knob)
 }
 
+fn star(on: bool) -> gpui::Svg {
+    if on { icon("star", 18., night::warning()) } else { icon("unstar", 18., night::faint()) }
+}
+
 fn toggle(id: impl Into<gpui::ElementId>, name: impl Into<SharedString>, on: bool) -> Stateful<Div> {
     press(id, name).role(gpui::accesskit::Role::Switch).aria_toggled(on.into()).rounded_full().child(switch(on))
 }
@@ -85,14 +161,13 @@ fn toggle(id: impl Into<gpui::ElementId>, name: impl Into<SharedString>, on: boo
 impl Teams {
     fn arrange(&mut self, cx: &gpui::App) {
         sort(&mut self.leagues, &self.on);
-        let query = self.filter.read(cx).text().trim().to_lowercase();
-        self.shown = (0..self.leagues.len()).filter(|k| fits(&self.leagues[*k], &query)).collect();
+        self.shown = lines(&self.leagues, &self.everyone, self.filter.read(cx).text());
     }
 }
 
 impl Live {
     pub(super) fn open_teams(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let filter = cx.new(|cx| TextField::new("Find a league", cx));
+        let filter = cx.new(|cx| TextField::new("Find a team or a league", cx));
         let typed = cx.subscribe(&filter, |this: &mut Self, _, _: &Changed, cx| {
             if let Some(teams) = &mut this.sport.teams {
                 teams.arrange(cx);
@@ -102,6 +177,7 @@ impl Live {
         });
         self.sport.teams = Some(Teams {
             leagues: Vec::new(),
+            everyone: Vec::new(),
             followed: Followed::default(),
             on: HashMap::new(),
             shown: Vec::new(),
@@ -116,7 +192,18 @@ impl Live {
         window.focus(&self.focus, cx);
         self.read_leagues(cx);
         let file = self.sport.file();
-        let work = self.run(async move { refresh_leagues(&feeds::fetch::client()?, &file, Timestamp::now()).await });
+        let work = self.run(async move {
+            let (client, now) = (feeds::fetch::client()?, Timestamp::now());
+            let done = refresh_leagues(&client, &file, now).await;
+            // The teams of the leagues that many follow, so that they can be searched.
+            let leagues = Matches::open(&file)?.leagues()?;
+            for league in leagues.iter().filter(|l| KNOWN.contains(&l.id.as_str())) {
+                if let Err(error) = refresh_teams(&client, &file, league, now).await {
+                    log::warn!("teams of {}: {error}", league.name);
+                }
+            }
+            done
+        });
         cx.spawn(async move |this, cx| {
             let done = work.await;
             _ = this.update(cx, |this, cx| {
@@ -143,7 +230,7 @@ impl Live {
                         let Followed { leagues, teams: some } = &read.followed;
                         let ids = leagues.iter().map(|(l, on)| (l.id.clone(), *on));
                         teams.on = ids.chain(some.iter().map(|(t, on)| (t.id.clone(), *on))).collect();
-                        (teams.leagues, teams.followed) = (read.leagues, read.followed);
+                        (teams.leagues, teams.everyone, teams.followed) = (read.leagues, read.everyone, read.followed);
                         teams.arrange(cx);
                     }
                     Err(error) => teams.trouble = Some(sentence(&error)),
@@ -270,7 +357,7 @@ impl Live {
             }),
         );
         let note = teams.trouble.clone().map(|t| (t, night::warning()));
-        let note = note.or_else(|| teams.asking.then(|| ("Getting the leagues…".into(), night::muted())));
+        let note = note.or_else(|| teams.asking.then(|| ("Getting leagues and teams…".into(), night::muted())));
         let side = div()
             .w(px(SIDE))
             .h_full()
@@ -334,7 +421,23 @@ impl Live {
                 .on_click(cx.listener(|this, _, _, cx| this.choose_league(None, cx)));
             return Some(row.into_any_element());
         };
-        let league = teams.leagues.get(*teams.shown.get(at)?)?;
+        let league = match *teams.shown.get(at)? {
+            Line::League(k) => teams.leagues.get(k)?,
+            Line::Team(k) => {
+                let Person { team, league, .. } = teams.everyone.get(k)?;
+                let on = teams.on.contains_key(&team.id);
+                let what = Favourite::Team(team.id.clone());
+                let row = row(("found", at).into(), team.name.clone().into(), false)
+                    .aria_toggled(on.into())
+                    .child(badge(team, 32., window, cx))
+                    .child(words(team.name.clone().into(), league.clone()))
+                    .child(div().w(px(40.)).flex().justify_center().child(star(on)))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.follow(vec![what.clone()], (!on).then_some(true), cx);
+                    }));
+                return Some(row.into_any_element());
+            }
+        };
         let here = teams.league.as_ref().is_some_and(|l| l.id == league.id);
         let on = teams.on.get(&league.id) == Some(&true);
         let (picked, what) = (league.clone(), Favourite::League(league.id.clone()));
@@ -381,10 +484,7 @@ impl Live {
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(team.name.clone()),
                 )
-                .child(div().absolute().top(px(9.)).right(px(9.)).child(match on {
-                    true => icon("star", 18., night::warning()),
-                    false => icon("unstar", 18., night::faint()),
-                }))
+                .child(div().absolute().top(px(9.)).right(px(9.)).child(star(on)))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.follow(vec![what.clone()], (!on).then_some(true), cx);
                 }))
@@ -497,7 +597,7 @@ impl Live {
         }
         let empty = rows.is_empty();
         let text = match empty {
-            true => "Choose a league on the left, then star your teams or switch on the whole league.",
+            true => "Search for a team on the left and star it, or switch on a whole league.",
             false => "Switch one off to hide its matches for a while. It stays in this list.",
         };
         div()
@@ -534,7 +634,30 @@ mod tests {
             [league("x", "soccer", "Alpha Cup"), league("y", "cricket", "Zeta Cup"), league("s:34~l:35", "a", "AFL")];
         sort(&mut all, &HashMap::from([("y".to_owned(), false)]));
         assert_eq!(all.each_ref().map(|l| l.name.as_str()), ["Zeta Cup", "AFL", "Alpha Cup"]);
-        assert!(fits(&all[2], "football"));
-        assert!(!fits(&all[0], "football"));
+        assert_eq!(lines(&all, &[], "football"), [Line::League(2)]);
+        assert_eq!(lines(&all, &[], "").len(), 3);
+    }
+
+    #[test]
+    fn a_team_is_found_the_way_people_write_it() {
+        let leagues = [
+            league("s:34~l:35", "australian-football", "AFL"),
+            league("s:600~l:700", "soccer", "English Premier League"),
+        ];
+        let team = |name: &str, nickname: &str, league: &str| {
+            let team = Team { id: name.into(), name: name.into(), nicknames: vec![nickname.into()], ..Team::default() };
+            (team, vec![league.to_owned()])
+        };
+        let teams = vec![
+            team("Collingwood", "Magpies", "s:34~l:35"),
+            team("Liverpool", "Reds", "s:600~l:700"),
+            team("Atlético Madrid", "Atleti", "s:600~l:700"),
+        ];
+        let everyone = everyone(&leagues, teams);
+        assert_eq!(lines(&leagues, &everyone, "collingwood magpies"), [Line::Team(0)]);
+        assert_eq!(lines(&leagues, &everyone, "Liverpool FC"), [Line::Team(1)]);
+        assert_eq!(lines(&leagues, &everyone, "atletico"), [Line::Team(2)]);
+        assert_eq!(lines(&leagues, &everyone, "afl"), [Line::League(0), Line::Team(0)]);
+        assert_eq!(lines(&leagues, &everyone, "arsenal"), []);
     }
 }

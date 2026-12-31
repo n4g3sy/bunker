@@ -1,7 +1,7 @@
 //! The local copy of playlists and guides. The screens read nothing else, so they open at once and
 //! work while a refresh runs or when the provider is down.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::BufRead;
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
@@ -18,6 +18,9 @@ use crate::{Error, Origin, Place, Result};
 
 /// Each step brings the schema from its index to the next version. Never edit one that was released.
 const STEPS: [&str; 2] = [include_str!("schema.sql"), include_str!("watched.sql")];
+/// Tables that came later and change none of the others. They leave the version alone, so that an older build still opens
+/// the file.
+const BESIDE: &str = include_str!("favourite.sql");
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Source {
@@ -27,6 +30,16 @@ pub struct Source {
     pub version: Version,
     /// When the copy was made. None: never.
     pub refreshed: Option<Timestamp>,
+}
+
+/// A channel, in a way that outlives a new copy of its playlist.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Key {
+    pub name: String,
+    /// Its name in the guide, or nothing.
+    pub guide: String,
+    /// Its place among the channels of the playlist with the same names.
+    pub nth: u32,
 }
 
 /// What a guide left in the database.
@@ -63,6 +76,12 @@ impl Store {
             "PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;
              PRAGMA journal_size_limit = 0;",
         )?;
+        // Nothing to prepare: a refresh that writes for a while does not hold up who only reads.
+        let version: u32 = sql.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+        let beside = "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'favourite'";
+        if version as usize == STEPS.len() && sql.query_row(beside, [], |row| row.get::<_, u32>(0))? == 1 {
+            return Ok(Self(sql));
+        }
         let tx = sql.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let version: u32 = tx.query_row("PRAGMA user_version", [], |row| row.get(0))?;
         if version as usize > STEPS.len() {
@@ -71,6 +90,7 @@ impl Store {
         for step in &STEPS[version as usize..] {
             tx.execute_batch(step)?;
         }
+        tx.execute_batch(BESIDE)?;
         tx.pragma_update(None, "user_version", STEPS.len() as u32)?;
         tx.commit()?;
         Ok(Self(sql))
@@ -207,6 +227,26 @@ impl Store {
             found.extend(self.some_channels(same, params![source, name])?.into_iter().map(|c| (source, c)));
         }
         Ok(found)
+    }
+
+    // ---- favourites ----------------------------------------------------------------------
+
+    /// The channels of a source with a star.
+    pub fn favourites(&self, source: i64) -> Result<HashSet<Key>> {
+        let mut all = self.0.prepare_cached("SELECT name, guide, nth FROM favourite WHERE source = ?1")?;
+        let keys =
+            all.query_map([source], |row| Ok(Key { name: row.get(0)?, guide: row.get(1)?, nth: row.get(2)? }))?;
+        keys.collect::<rusqlite::Result<_>>().map_err(Error::from)
+    }
+
+    /// Gives a channel a star, or takes it back.
+    pub fn favour(&self, source: i64, channel: &Key, on: bool) -> Result<()> {
+        let what = match on {
+            true => "INSERT OR IGNORE INTO favourite VALUES (?1, ?2, ?3, ?4)",
+            false => "DELETE FROM favourite WHERE source = ?1 AND name = ?2 AND guide = ?3 AND nth = ?4",
+        };
+        self.0.execute(what, params![source, channel.name, channel.guide, channel.nth])?;
+        Ok(())
     }
 
     // ---- guides --------------------------------------------------------------------------
