@@ -237,6 +237,6 @@ if __name__ == "__main__":
     for name, theme in THEMES.items():
         for draw in (header, films, live, sport):
             (BRAND / f"banners/{draw.__name__}-{name}.svg").write_text(draw(theme))
-        for label in ("Features", "Install", "Questions", "Credits"):
+        for label in ("Features", "Install", "Setup", "Questions", "Credits"):
             (BRAND / f"buttons/{label.lower().replace(' ', '-')}-{name}.svg").write_text(button(theme, label))
     (BRAND / "social-preview.svg").write_text(social(THEMES["night"]))
