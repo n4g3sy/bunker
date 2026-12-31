@@ -1,0 +1,67 @@
+name: Silo
+# The client against the real server: a throwaway one, started here from its published image, with clips made here.
+on:
+  workflow_dispatch:
+  schedule:
+    # The image is the server's latest: this is what notices that it changed.
+    - cron: '17 4 * * 1'
+  pull_request:
+    paths:
+      - crates/silo/**
+      - crates/mock-silo/**
+      - .github/workflows/silo.yml
+concurrency:
+  group: silo-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  SILO_IMAGE: ghcr.io/silo-server/silo-server:latest
+  SILO_TEST_URL: http://127.0.0.1:8080
+  SILO_TEST_MEDIA: ${{ github.workspace }}/../silo-media
+jobs:
+  real-server:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      # ffmpeg makes the clips and reads the streams, mpv is the app's player, mold is the linker of .cargo/config.toml.
+      - name: System packages
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends ffmpeg mpv mold
+      - name: Toolchain
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: silo
+      - name: Build the tests
+        run: cargo test -p silo --test real_server --no-run
+      - name: Start the server
+        run: |
+          mkdir -p "$SILO_TEST_MEDIA"
+          SECRET_KEY=$(openssl rand -base64 48)
+          SILO_TEST_PASSWORD=$(openssl rand -hex 16)
+          echo "::add-mask::$SECRET_KEY"
+          echo "::add-mask::$SILO_TEST_PASSWORD"
+          echo "SILO_TEST_PASSWORD=$SILO_TEST_PASSWORD" >> "$GITHUB_ENV"
+          export SECRET_KEY
+          docker run -d --name silo -p 127.0.0.1:8080:8080 -e SECRET_KEY -e ENABLE_REDIS=true \
+            -v "$(realpath "$SILO_TEST_MEDIA"):/mnt/media:ro" -v silo-config:/config "$SILO_IMAGE"
+          docker image inspect "$SILO_IMAGE" --format 'image {{index .RepoDigests 0}}'
+          for _ in $(seq 90); do
+            curl -fsS "$SILO_TEST_URL/api/v2/system/info" && exit 0
+            sleep 2
+          done
+          echo "the server did not answer in three minutes"
+          exit 1
+      - name: Tests against the server
+        timeout-minutes: 15
+        run: cargo test -p silo --test real_server -- --ignored --test-threads=1 --nocapture
+      - name: What the server said
+        if: failure()
+        run: |
+          docker logs --tail 300 silo 2>&1 |
+            sed -E 's/((st|token|key|secret|password)("?[=:] ?"?))[^ &",}]+/\1…/gI'

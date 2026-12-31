@@ -1,0 +1,74 @@
+name: Package
+# The packages, on demand: artifacts of the run, never published.
+on:
+  workflow_dispatch:
+    inputs:
+      flatpak:
+        description: Build the Flatpak as well
+        type: boolean
+        default: false
+concurrency:
+  group: package-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+jobs:
+  arch:
+    runs-on: ubuntu-latest
+    container: archlinux:base-devel
+    timeout-minutes: 60
+    steps:
+      - name: System packages
+        run: |
+          pacman -Syu --noconfirm --needed clang cmake git mold rustup wayland-protocols \
+            fontconfig freetype2 libglvnd libva libxkbcommon mesa mpv vulkan-swrast vulkan-icd-loader wayland
+      - uses: actions/checkout@v7
+        with:
+          # The version counts the commits.
+          fetch-depth: 0
+      - name: Build the package
+        run: |
+          # makepkg refuses to run as root.
+          useradd -m builder
+          chown -R builder .
+          su builder -c '
+            set -e
+            git config --global --add safe.directory "$PWD"
+            rustup toolchain install
+            cd packaging/arch
+            makepkg --noconfirm'
+      - name: It installs, and finds its libraries
+        run: |
+          pacman -U --noconfirm packaging/arch/rushes-*.pkg.tar.zst
+          ! ldd /usr/bin/rushes | grep 'not found'
+      - uses: actions/upload-artifact@v7
+        with:
+          name: rushes-arch
+          path: packaging/arch/rushes-*.pkg.tar.zst
+          retention-days: 14
+  flatpak:
+    if: inputs.flatpak
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/flathub-infra/flatpak-github-actions:freedesktop-26.08
+      options: --privileged
+      volumes:
+        - /usr/local/lib/android:/spare/android
+        - /usr/share/dotnet:/spare/dotnet
+        - /opt/hostedtoolcache:/spare/tools
+    timeout-minutes: 90
+    steps:
+      - name: Room on the disk
+        run: |
+          # The SDKs of the runner are of no use here, and the build does not fit next to them.
+          rm -rf /spare/android/* /spare/dotnet/* /spare/tools/*
+          df -h .
+      - uses: actions/checkout@v7
+      - uses: flatpak/flatpak-github-actions/flatpak-builder@v6
+        with:
+          manifest-path: packaging/flatpak.yml
+          bundle: rushes.flatpak
+          artifact-name: rushes-flatpak

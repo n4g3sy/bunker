@@ -1,0 +1,26 @@
+[package]
+name = "stage"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "The film as an object of the GPUI scene"
+
+[dependencies]
+flume.workspace = true
+gpui.workspace = true
+log.workspace = true
+player.workspace = true
+
+[dev-dependencies]
+anyhow.workspace = true
+bytemuck = { version = "1", features = ["derive"] }
+env_logger.workspace = true
+gpui_platform.workspace = true
+# Only for the shader tests of our patch.
+gpui_renderer_wgpu = "=0.3.0"
+libc = "0.2"
+ui.workspace = true
+
+[lints]
+workspace = true

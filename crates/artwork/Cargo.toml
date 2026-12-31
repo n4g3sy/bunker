@@ -1,0 +1,15 @@
+[package]
+name = "artwork"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Posters and pictures: fetch, decode at display size, memory budget"
+
+[dependencies]
+fast_image_resize = { version = "5", features = ["image"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+thiserror.workspace = true
+
+[lints]
+workspace = true

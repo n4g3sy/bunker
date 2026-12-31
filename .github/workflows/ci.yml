@@ -1,0 +1,53 @@
+name: CI
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    # The player and GPUI need the system versions the app targets: Debian 13.
+    container: debian:13
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        task: [lint, test]
+    steps:
+      - name: System packages
+        run: |
+          apt-get update -qq
+          DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
+            ca-certificates curl git build-essential pkg-config cmake clang mold libmpv-dev ffmpeg \
+            libegl-dev libgbm-dev libdrm-dev libva-dev libvulkan-dev libwayland-dev wayland-protocols \
+            libxkbcommon-dev libxkbcommon-x11-dev libx11-xcb-dev libxcb1-dev libfontconfig-dev libfreetype-dev \
+            libdbus-1-dev libsqlite3-dev libudev-dev mesa-vulkan-drivers libegl1 libgl1-mesa-dri
+      - uses: actions/checkout@v7
+      - name: Toolchain
+        run: |
+          curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          "$HOME/.cargo/bin/rustup" toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.task }}
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest,cargo-deny
+      # The two halves share nothing: side by side they take half the time.
+      - if: matrix.task == 'lint'
+        run: |
+          cargo fmt --all --check
+          cargo deny check
+          cargo clippy --workspace --all-targets -- -D warnings
+      - if: matrix.task == 'test'
+        run: cargo nextest run --workspace --no-tests pass

@@ -1,23 +1,82 @@
 [workspace]
 resolver = "3"
-members = ["crates/*"]
+members = ["crates/*", "xtask"]
+exclude = ["vendor"]
 
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.95"
 license = "MIT"
 publish = false
 
 [workspace.dependencies]
+artwork = { path = "crates/artwork" }
+library = { path = "crates/library" }
+pc = { path = "crates/pc" }
+silo = { path = "crates/silo" }
+sport = { path = "crates/sport" }
+player = { path = "crates/player" }
+stage = { path = "crates/stage" }
 tv = { path = "crates/tv" }
+ui = { path = "crates/ui" }
 
-jiff = "0.2"
+gpui = { version = "=0.3.0", default-features = false, features = ["wayland", "font-kit"] }
+gpui_platform = { version = "=0.3.0", default-features = false, features = ["wayland", "font-kit"] }
+
+anyhow = "1"
+ashpd = { version = "0.14.3", default-features = false, features = ["inhibit", "network_monitor", "async-io"] }
+env_logger = "0.11"
+flume = "0.12"
+gilrs = "0.11"
+async-io = "2"
+futures-lite = "2"
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+getrandom = "0.4"
+glow = "0.18"
+jiff = { version = "0.2", features = ["serde"] }
+libmpv2 = "7.0.1"
+libloading = "0.8"
+libmpv2-sys = "4.0.1"
+log = "0.4"
+mpris-server = { version = "0.11.0", default-features = false }
+notify = "9"
 quick-xml = "0.41"
+url = "2"
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "http2", "json", "stream", "gzip"] }
+rusqlite = { version = "0.44", features = ["fallible_uint", "bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 thiserror = "2"
+rustix = { version = "1.1", features = ["fs"] }
+tokio = { version = "1.55", features = ["rt-multi-thread", "macros", "net", "time", "sync", "fs", "io-util"] }
+tokio-tungstenite = { version = "0.30", features = ["rustls-tls-native-roots"] }
+tracing = { version = "0.1", features = ["log"] }
 
 [workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
 unsafe_code = "deny"
 
 [workspace.lints.clippy]
 unwrap_used = "deny"
+
+# GPUI with dma-buf surfaces: see docs/video.md.
+[patch.crates-io]
+gpui = { path = "vendor/gpui" }
+gpui_renderer_wgpu = { path = "vendor/gpui_renderer_wgpu" }
+
+# Debug builds are what we run every day here: optimise what we do not write.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+opt-level = 2
+debug = false
+
+# The mock paints its artwork pixel by pixel; unoptimised, one poster takes a second.
+[profile.dev.package.mock-silo]
+opt-level = 2
+
+[profile.release]
+debug = "line-tables-only"
+lto = "thin"
+codegen-units = 4

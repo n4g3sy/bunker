@@ -1,0 +1,39 @@
+# Built from the checkout it is in: `cd packaging/arch && makepkg`.
+pkgname=rushes
+pkgver=0.1.0
+pkgrel=1
+pkgdesc='Films and series, from Silo and from this PC'
+arch=(x86_64)
+license=(MIT)
+depends=(fontconfig freetype2 glibc hicolor-icon-theme libgcc libglvnd libstdc++ libva libxkbcommon mesa mpv
+  systemd-libs vulkan-driver vulkan-icd-loader wayland)
+makedepends=(clang cmake mold rustup wayland-protocols)
+optdepends=('org.freedesktop.secrets: stay signed in'
+  'xdg-desktop-portal: keep the screen on while a film plays'
+  'intel-media-driver: hardware decoding on Intel')
+# The release profile keeps its line tables: makepkg would put them in a package of their own.
+options=(!debug !lto)
+
+pkgver() {
+  cd "$startdir/../.."
+  printf '0.1.0.r%s.g%s' "$(git rev-list --count HEAD)" "$(git rev-parse --short HEAD)"
+}
+
+build() {
+  cd "$startdir/../.."
+  export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$srcdir/target}"
+  # The linker and its flags are those of .cargo/config.toml. The ones of makepkg would replace them.
+  unset RUSTFLAGS
+  cargo build --release --locked -p rushes
+}
+
+package() {
+  cd "$startdir/../.."
+  install -Dm755 "${CARGO_TARGET_DIR:-$srcdir/target}/release/rushes" "$pkgdir/usr/bin/rushes"
+  install -Dm644 data/io.github.xeriioo.Rushes.desktop -t "$pkgdir/usr/share/applications/"
+  install -Dm644 data/io.github.xeriioo.Rushes.svg -t "$pkgdir/usr/share/icons/hicolor/scalable/apps/"
+  install -Dm644 data/io.github.xeriioo.Rushes.metainfo.xml -t "$pkgdir/usr/share/metainfo/"
+  install -Dm644 THIRD_PARTY.md -t "$pkgdir/usr/share/doc/rushes/"
+  install -Dm644 LICENSE -t "$pkgdir/usr/share/licenses/rushes/"
+  install -Dm644 crates/ui/fonts/OFL.txt "$pkgdir/usr/share/licenses/rushes/OFL.txt"
+}
