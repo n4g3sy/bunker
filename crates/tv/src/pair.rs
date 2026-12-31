@@ -56,24 +56,13 @@ impl<'a> Finder<'a> {
         if let Some(id) = chosen {
             return Pairing::Chosen(id.to_owned());
         }
-        if let Some(id) = channel
-            .guide_id
-            .as_ref()
-            .and_then(|id| self.ids.get(&id.to_lowercase()))
-        {
+        if let Some(id) = channel.guide_id.as_ref().and_then(|id| self.ids.get(&id.to_lowercase())) {
             return Pairing::SameId((*id).to_owned());
         }
-        for name in [Some(&channel.name), channel.guide_name.as_ref()]
-            .into_iter()
-            .flatten()
-        {
+        for name in [Some(&channel.name), channel.guide_name.as_ref()].into_iter().flatten() {
             if let Some(found) = self.names.get(&channel_key(name)) {
                 let mut found: Vec<_> = found.iter().map(|id| (*id).to_owned()).collect();
-                return if found.len() == 1 {
-                    Pairing::SameName(found.remove(0))
-                } else {
-                    Pairing::Unsure(found)
-                };
+                return if found.len() == 1 { Pairing::SameName(found.remove(0)) } else { Pairing::Unsure(found) };
             }
         }
         Pairing::None

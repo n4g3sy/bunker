@@ -61,30 +61,13 @@ const BEFORE: SignedDuration = SignedDuration::from_mins(90);
 /// A channel can join late.
 const AFTER: SignedDuration = SignedDuration::from_mins(45);
 
-const NOT_LIVE: &[&str] = &[
-    "replay",
-    "highlights",
-    "classic",
-    "classics",
-    "rewind",
-    "encore",
-    "repeat",
-    "preview",
-    "recap",
-];
+const NOT_LIVE: &[&str] =
+    &["replay", "highlights", "classic", "classics", "rewind", "encore", "repeat", "preview", "recap"];
 
 /// Teams that share a name with another team of the same club.
 const SQUADS: &[(&str, &[&str])] = &[
-    (
-        "women",
-        &[
-            "women", "womens", "ladies", "wbbl", "wnba", "wsl", "aflw", "nrlw", "wpl",
-        ],
-    ),
-    (
-        "youth",
-        &["u17", "u18", "u19", "u20", "u21", "u23", "youth", "academy"],
-    ),
+    ("women", &["women", "womens", "ladies", "wbbl", "wnba", "wsl", "aflw", "nrlw", "wpl"]),
+    ("youth", &["u17", "u18", "u19", "u20", "u21", "u23", "youth", "academy"]),
     ("reserves", &["reserves"]),
 ];
 
@@ -94,13 +77,7 @@ pub fn find(fixture: &Fixture, listings: &[Listing<'_>]) -> Vec<Hit> {
     let mut hits: Vec<Hit> = listings
         .iter()
         .enumerate()
-        .filter_map(|(listing, l)| {
-            matcher.listing(l).map(|(confidence, why)| Hit {
-                listing,
-                confidence,
-                why,
-            })
-        })
+        .filter_map(|(listing, l)| matcher.listing(l).map(|(confidence, why)| Hit { listing, confidence, why }))
         .collect();
     // The sort is stable: channels keep the order of the user's list.
     hits.sort_by_key(|h| std::cmp::Reverse(h.confidence));
@@ -118,43 +95,18 @@ struct Matcher<'a> {
 
 impl<'a> Matcher<'a> {
     fn new(fixture: &'a Fixture) -> Self {
-        let names = |t: &Team| {
-            std::iter::once(&t.name)
-                .chain(&t.aliases)
-                .map(|n| words(n))
-                .collect::<Vec<_>>()
-        };
+        let names = |t: &Team| std::iter::once(&t.name).chain(&t.aliases).map(|n| words(n)).collect::<Vec<_>>();
         let (home, away) = (names(&fixture.home), names(&fixture.away));
         let league: Vec<_> = fixture.league.iter().map(|n| words(n)).collect();
-        let all: Vec<String> = home
-            .iter()
-            .chain(&away)
-            .chain(&league)
-            .flatten()
-            .cloned()
-            .collect();
+        let all: Vec<String> = home.iter().chain(&away).chain(&league).flatten().cloned().collect();
         let code = |t: &Team| t.code.as_ref().map(|c| c.to_lowercase());
         let codes = code(&fixture.home).zip(code(&fixture.away));
-        Self {
-            fixture,
-            home,
-            away,
-            codes,
-            league,
-            squads: squads(&all),
-        }
+        Self { fixture, home, away, codes, league, squads: squads(&all) }
     }
 
     fn listing(&self, l: &Listing<'_>) -> Option<(Confidence, Why)> {
-        let around: Vec<_> = l
-            .programmes
-            .iter()
-            .filter(|p| self.at_the_time(p))
-            .collect();
-        let best = around
-            .iter()
-            .filter_map(|p| self.programme(p))
-            .max_by_key(|(c, _)| *c);
+        let around: Vec<_> = l.programmes.iter().filter(|p| self.at_the_time(p)).collect();
+        let best = around.iter().filter_map(|p| self.programme(p)).max_by_key(|(c, _)| *c);
         if matches!(best, Some((Confidence::Sure, _))) {
             return best;
         }
@@ -163,18 +115,11 @@ impl<'a> Matcher<'a> {
 
     fn at_the_time(&self, p: &Programme) -> bool {
         let start = self.fixture.start;
-        p.stop > start
-            && p.start < start + self.fixture.length
-            && p.start >= start - BEFORE
-            && p.start <= start + AFTER
+        p.stop > start && p.start < start + self.fixture.length && p.start >= start - BEFORE && p.start <= start + AFTER
     }
 
     fn programme(&self, p: &Programme) -> Option<(Confidence, Why)> {
-        let title = words(&format!(
-            "{} | {}",
-            p.title,
-            p.subtitle.as_deref().unwrap_or_default()
-        ));
+        let title = words(&format!("{} | {}", p.title, p.subtitle.as_deref().unwrap_or_default()));
         let about = words(p.about.as_deref().unwrap_or_default());
         if title.iter().any(|w| NOT_LIVE.contains(&w.as_str())) || squads(&title) != self.squads {
             return None;
@@ -183,14 +128,12 @@ impl<'a> Matcher<'a> {
             return Some((Confidence::Sure, Why::GuideNamesBoth));
         }
         // "Live: Big Bash" with the teams in the description.
-        let league = named(&title, &self.league)
-            || p.categories.iter().any(|c| named(&words(c), &self.league));
+        let league = named(&title, &self.league) || p.categories.iter().any(|c| named(&words(c), &self.league));
         if league && self.both(&about) && !about.iter().any(|w| NOT_LIVE.contains(&w.as_str())) {
             return Some((Confidence::Likely, Why::GuideNamesBoth));
         }
         let one = named(&title, &self.home) || named(&title, &self.away);
-        (league && one && !versus(&title))
-            .then_some((Confidence::Likely, Why::GuideNamesOneAndLeague))
+        (league && one && !versus(&title)).then_some((Confidence::Likely, Why::GuideNamesOneAndLeague))
     }
 
     /// Event channels carry the match in their name: "BBL 02: Sixers v Thunder". The name may be
@@ -201,17 +144,10 @@ impl<'a> Matcher<'a> {
             return None;
         }
         let codes = self.codes.as_ref().is_some_and(|(h, a)| {
-            name.windows(3)
-                .any(|w| is_versus(&w[1]) && ((&w[0], &w[2]) == (h, a) || (&w[0], &w[2]) == (a, h)))
-                || name
-                    .windows(2)
-                    .any(|w| (&w[0], &w[1]) == (h, a) || (&w[0], &w[1]) == (a, h))
+            name.windows(3).any(|w| is_versus(&w[1]) && ((&w[0], &w[2]) == (h, a) || (&w[0], &w[2]) == (a, h)))
+                || name.windows(2).any(|w| (&w[0], &w[1]) == (h, a) || (&w[0], &w[1]) == (a, h))
         });
-        let confidence = if guide_says_other {
-            Confidence::Likely
-        } else {
-            Confidence::Sure
-        };
+        let confidence = if guide_says_other { Confidence::Likely } else { Confidence::Sure };
         (codes || self.both(&name)).then_some((confidence, Why::ChannelNamesBoth))
     }
 
@@ -247,9 +183,5 @@ fn versus(title: &[String]) -> bool {
 }
 
 fn squads(text: &[String]) -> Vec<&'static str> {
-    SQUADS
-        .iter()
-        .filter(|(_, marks)| text.iter().any(|w| marks.contains(&w.as_str())))
-        .map(|(n, _)| *n)
-        .collect()
+    SQUADS.iter().filter(|(_, marks)| text.iter().any(|w| marks.contains(&w.as_str()))).map(|(n, _)| *n).collect()
 }

@@ -60,21 +60,11 @@ pub struct Catchup {
 pub fn parse(text: &str) -> Playlist {
     let mut list = Playlist::default();
     let mut next: Option<Pending> = None;
-    for line in text
-        .trim_start_matches('\u{feff}')
-        .lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty())
-    {
+    for line in text.trim_start_matches('\u{feff}').lines().map(str::trim).filter(|l| !l.is_empty()) {
         if let Some(rest) = tag(line, "#EXTM3U") {
             let (attrs, _) = attributes(rest);
             for key in ["url-tvg", "x-tvg-url"] {
-                for url in get(&attrs, key)
-                    .iter()
-                    .flat_map(|v| v.split(','))
-                    .map(str::trim)
-                    .filter(|u| !u.is_empty())
-                {
+                for url in get(&attrs, key).iter().flat_map(|v| v.split(',')).map(str::trim).filter(|u| !u.is_empty()) {
                     let url = Address::new(url);
                     if !list.guides.contains(&url) {
                         list.guides.push(url);
@@ -117,12 +107,7 @@ impl Pending {
     fn new(rest: &str) -> Self {
         let (attrs, name) = attributes(rest);
         let groups = get(&attrs, "group-title").map(groups).unwrap_or_default();
-        Self {
-            name: name.trim().to_owned(),
-            attrs,
-            groups,
-            headers: Vec::new(),
-        }
+        Self { name: name.trim().to_owned(), attrs, groups, headers: Vec::new() }
     }
 
     fn header(&mut self, name: &str, value: &str) {
@@ -139,8 +124,7 @@ impl Pending {
         let url = match line.split_once('|') {
             Some((url, extra)) => {
                 for (key, value) in extra.split('&').filter_map(|p| p.split_once('=')) {
-                    if !key.is_empty() && key.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
-                    {
+                    if !key.is_empty() && key.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
                         self.header(key, &unescape(value));
                     }
                 }
@@ -152,16 +136,12 @@ impl Pending {
             return None;
         }
         let own = |key: &str| get(&self.attrs, key).map(str::to_owned);
-        let name = Some(self.name.clone())
-            .filter(|n| !n.is_empty())
-            .or_else(|| own("tvg-name"))?;
-        let catchup = own("catchup")
-            .or_else(|| own("catchup-type"))
-            .map(|kind| Catchup {
-                kind,
-                source: own("catchup-source").map(Address::new),
-                days: own("catchup-days").and_then(|d| d.parse().ok()),
-            });
+        let name = Some(self.name.clone()).filter(|n| !n.is_empty()).or_else(|| own("tvg-name"))?;
+        let catchup = own("catchup").or_else(|| own("catchup-type")).map(|kind| Catchup {
+            kind,
+            source: own("catchup-source").map(Address::new),
+            days: own("catchup-days").and_then(|d| d.parse().ok()),
+        });
         Some(Channel {
             name,
             address: Address::new(url),
@@ -184,11 +164,7 @@ fn shift(text: &str) -> Option<i32> {
 }
 
 fn groups(text: &str) -> Vec<String> {
-    text.split(';')
-        .map(str::trim)
-        .filter(|g| !g.is_empty())
-        .map(str::to_owned)
-        .collect()
+    text.split(';').map(str::trim).filter(|g| !g.is_empty()).map(str::to_owned).collect()
 }
 
 fn tag<'a>(line: &'a str, name: &str) -> Option<&'a str> {
@@ -197,11 +173,7 @@ fn tag<'a>(line: &'a str, name: &str) -> Option<&'a str> {
 }
 
 fn get<'a>(attrs: &'a [(String, String)], key: &str) -> Option<&'a str> {
-    attrs
-        .iter()
-        .find(|(k, _)| k == key)
-        .map(|(_, v)| v.trim())
-        .filter(|v| !v.is_empty())
+    attrs.iter().find(|(k, _)| k == key).map(|(_, v)| v.trim()).filter(|v| !v.is_empty())
 }
 
 /// Reads `-1 key="value" other=value,Name`. The name starts after the first comma that is not
@@ -221,10 +193,7 @@ fn attributes(text: &str) -> (Vec<(String, String)>, &str) {
                 rest = &rest[end + 1..];
                 let (value, after) = match rest.strip_prefix('"') {
                     Some(quoted) => quoted.split_once('"').unwrap_or((quoted, "")),
-                    None => rest.split_at(
-                        rest.find(|c: char| c == ',' || c.is_whitespace())
-                            .unwrap_or(rest.len()),
-                    ),
+                    None => rest.split_at(rest.find(|c: char| c == ',' || c.is_whitespace()).unwrap_or(rest.len())),
                 };
                 attrs.push((key.to_ascii_lowercase(), value.to_owned()));
                 rest = after;
@@ -240,11 +209,7 @@ fn unescape(text: &str) -> String {
     let mut i = 0;
     while i < bytes.len() {
         let hex = |b: u8| (b as char).to_digit(16);
-        match (
-            bytes[i],
-            bytes.get(i + 1).copied().and_then(hex),
-            bytes.get(i + 2).copied().and_then(hex),
-        ) {
+        match (bytes[i], bytes.get(i + 1).copied().and_then(hex), bytes.get(i + 2).copied().and_then(hex)) {
             (b'%', Some(a), Some(b)) => {
                 out.push((a * 16 + b) as u8);
                 i += 3;

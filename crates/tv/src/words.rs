@@ -1,10 +1,8 @@
 //! Names of channels and programmes, cut into words that can be compared.
 
 /// What providers add to a name that says nothing about which channel it is.
-const NOISE: &[&str] = &[
-    "hd", "fhd", "uhd", "sd", "4k", "8k", "hevc", "h264", "h265", "hdr", "raw", "50fps", "60fps",
-    "backup", "vip",
-];
+const NOISE: &[&str] =
+    &["hd", "fhd", "uhd", "sd", "4k", "8k", "hevc", "h264", "h265", "hdr", "raw", "50fps", "60fps", "backup", "vip"];
 
 /// Lowercase words, without punctuation or accents of the common Latin letters.
 pub fn words(text: &str) -> Vec<String> {
@@ -47,20 +45,14 @@ fn plain(c: char) -> Option<&'static str> {
 /// Empty when nothing else was in the name.
 pub fn channel_key(name: &str) -> String {
     let name = strip_country(name);
-    words(name)
-        .into_iter()
-        .filter(|w| !NOISE.contains(&w.as_str()))
-        .collect::<Vec<_>>()
-        .join(" ")
+    words(name).into_iter().filter(|w| !NOISE.contains(&w.as_str())).collect::<Vec<_>>().join(" ")
 }
 
 /// `AU: Nine`, `UK | Sky` and `[US] ESPN` lose their prefix. `Sky: Arts` keeps it.
 fn strip_country(name: &str) -> &str {
     let name = name.trim();
     let is_code = |s: &str| (2..=3).contains(&s.len()) && s.chars().all(|c| c.is_ascii_uppercase());
-    if let Some((code, rest)) = name
-        .strip_prefix(['[', '('])
-        .and_then(|n| n.split_once([']', ')']))
+    if let Some((code, rest)) = name.strip_prefix(['[', '(']).and_then(|n| n.split_once([']', ')']))
         && is_code(code.trim())
         && !rest.trim().is_empty()
     {

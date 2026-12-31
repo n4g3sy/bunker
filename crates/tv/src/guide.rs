@@ -72,9 +72,7 @@ pub fn read(input: impl BufRead, window: Window) -> Result<Guide, GuideError> {
     let mut draft: Option<Draft> = None;
     loop {
         buf.clear();
-        let event = xml.read_event_into(&mut buf).map_err(|_| GuideError::Xml {
-            at: xml.error_position(),
-        })?;
+        let event = xml.read_event_into(&mut buf).map_err(|_| GuideError::Xml { at: xml.error_position() })?;
         match event {
             Event::Eof => break,
             Event::Start(e) => {
@@ -104,19 +102,12 @@ pub fn read(input: impl BufRead, window: Window) -> Result<Guide, GuideError> {
                     b"channel" => station = None,
                     b"display-name" => {
                         if let Some(id) = station.as_ref().filter(|_| !value.is_empty()) {
-                            guide
-                                .stations
-                                .entry(id.clone())
-                                .or_default()
-                                .names
-                                .push(value);
+                            guide.stations.entry(id.clone()).or_default().names.push(value);
                         }
                     }
                     b"programme" => match draft.take() {
                         Some(d) if !d.station.is_empty() => match d.start {
-                            Some(start) => {
-                                open.entry(d.station.clone()).or_default().push((d, start))
-                            }
+                            Some(start) => open.entry(d.station.clone()).or_default().push((d, start)),
                             None => guide.skipped += 1,
                         },
                         _ => guide.skipped += 1,
@@ -162,23 +153,14 @@ fn icon(e: &BytesStart<'_>, guide: &mut Guide, station: Option<&str>, draft: Opt
     if let Some(d) = draft {
         d.icon.get_or_insert(src);
     } else if let Some(id) = station {
-        guide
-            .stations
-            .entry(id.to_owned())
-            .or_default()
-            .icon
-            .get_or_insert(src);
+        guide.stations.entry(id.to_owned()).or_default().icon.get_or_insert(src);
     }
 }
 
 fn attr(e: &BytesStart<'_>, name: &str) -> Option<String> {
     let value = e.try_get_attribute(name).ok()??;
     let raw = String::from_utf8_lossy(&value.value).into_owned();
-    Some(
-        quick_xml::escape::unescape(&raw)
-            .map(|s| s.into_owned())
-            .unwrap_or(raw),
-    )
+    Some(quick_xml::escape::unescape(&raw).map(|s| s.into_owned()).unwrap_or(raw))
 }
 
 /// Puts programmes in order. One without an end stops when the next starts, and one that runs
@@ -186,13 +168,7 @@ fn attr(e: &BytesStart<'_>, name: &str) -> Option<String> {
 fn settle(mut drafts: Vec<(Draft, Timestamp)>, window: Window) -> Vec<Programme> {
     drafts.sort_by_key(|(_, start)| *start);
     drafts.dedup_by_key(|(_, start)| *start);
-    let starts: Vec<_> = drafts
-        .iter()
-        .map(|(_, start)| *start)
-        .skip(1)
-        .map(Some)
-        .chain([None])
-        .collect();
+    let starts: Vec<_> = drafts.iter().map(|(_, start)| *start).skip(1).map(Some).chain([None]).collect();
     let mut out = Vec::new();
     for ((d, start), next) in drafts.into_iter().zip(starts) {
         let Some(stop) = d.stop.into_iter().chain(next).min() else {
@@ -202,15 +178,7 @@ fn settle(mut drafts: Vec<(Draft, Timestamp)>, window: Window) -> Vec<Programme>
             continue;
         }
         let (subtitle, about, categories, icon) = (d.subtitle, d.about, d.categories, d.icon);
-        out.push(Programme {
-            start,
-            stop,
-            title: d.title,
-            subtitle,
-            about,
-            categories,
-            icon,
-        });
+        out.push(Programme { start, stop, title: d.title, subtitle, about, categories, icon });
     }
     out
 }
@@ -219,29 +187,14 @@ fn settle(mut drafts: Vec<(Draft, Timestamp)>, window: Window) -> Vec<Programme>
 /// the time is UTC, as the format says.
 pub fn time(text: &str) -> Option<Timestamp> {
     let text = text.trim();
-    let end = text
-        .find(|c: char| !c.is_ascii_digit())
-        .unwrap_or(text.len());
+    let end = text.find(|c: char| !c.is_ascii_digit()).unwrap_or(text.len());
     let (digits, zone) = text.split_at(end);
     if !(8..=14).contains(&digits.len()) || digits.len() % 2 != 0 {
         return None;
     }
-    let part = |from: usize, len: usize| {
-        digits
-            .get(from..from + len)
-            .map_or(Some(0), |s| s.parse::<i8>().ok())
-    };
+    let part = |from: usize, len: usize| digits.get(from..from + len).map_or(Some(0), |s| s.parse::<i8>().ok());
     let year: i16 = digits.get(..4)?.parse().ok()?;
-    let at = DateTime::new(
-        year,
-        part(4, 2)?,
-        part(6, 2)?,
-        part(8, 2)?,
-        part(10, 2)?,
-        part(12, 2)?,
-        0,
-    )
-    .ok()?;
+    let at = DateTime::new(year, part(4, 2)?, part(6, 2)?, part(8, 2)?, part(10, 2)?, part(12, 2)?, 0).ok()?;
     let offset = match zone.trim() {
         "" | "Z" | "UTC" | "GMT" => Offset::UTC,
         z => {
@@ -254,7 +207,5 @@ pub fn time(text: &str) -> Option<Timestamp> {
             Offset::from_seconds(sign * (h * 3600 + m * 60)).ok()?
         }
     };
-    at.to_zoned(TimeZone::fixed(offset))
-        .ok()
-        .map(|z| z.timestamp())
+    at.to_zoned(TimeZone::fixed(offset)).ok().map(|z| z.timestamp())
 }
