@@ -30,7 +30,7 @@ async fn main() -> Result<(), Any> {
     for board in espn::BOARDS {
         for day in &days {
             match espn::day(&client, board, *day).await {
-                Ok(found) => fixtures.extend(found),
+                Ok(found) => fixtures.extend(found.matches.into_iter().map(|m| m.fixture)),
                 Err(e) => println!("{board:?} {day}: {e}"),
             }
         }

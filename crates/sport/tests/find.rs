@@ -134,6 +134,18 @@ fn a_womens_match_is_found_without_the_word() {
 }
 
 #[test]
+fn a_name_that_is_only_a_nickname_needs_the_league() {
+    let team = |name: &str| Team { name: name.into(), aliases: vec![], nicknames: vec![name.into()], code: None };
+    let fixture = Fixture { home: team("Broncos"), away: team("Bulldogs"), league: vec!["NRL".into()], ..derby() };
+    let found = |title: &str| {
+        let listing = Listing { channel: "Plus 4", station: Some(0), ..Default::default() };
+        ask(&fixture, listing, &[show("08:00", "11:30", title, "")]).is_some()
+    };
+    assert!(found("NRL: Brisbane Broncos v Canterbury Bulldogs"));
+    assert!(!found("College: Broncos vs. Bulldogs"));
+}
+
+#[test]
 fn a_longer_name_is_another_team() {
     let fixture = college(("Texas", "Longhorns"), ("Carolina", "Eagles"), "NCAA Men's Basketball");
     let found = |title: &str| {

@@ -78,6 +78,16 @@ Since then `sport` was changed to fix what that showed. Measured again on the sa
 
 Measure your own files with `cargo run --release -p feeds --example matches -- list.m3u guide.xml.gz 2026-12-20 2026-12-21`. `SHOW=1` lists the mistakes, with the names of channels.
 
+## What is kept
+
+`feeds::matches` keeps matches in a database of its own, with their league, logos, state and score, and the leagues and teams that the user follows. Each of those can be switched off without being forgotten.
+
+- `refresh_matches` asks only for what can have changed: every minute while a match is on, every half hour around today, twice a day for later days, and never again once a day is over. A failure waits five minutes. Three days of every sport take 42 requests and about 6 seconds the first time.
+- `refresh_leagues` fills the list to choose from: 220 competitions of football, and those of rugby union and cricket that are still running. The other sports come with their matches.
+- `refresh_teams` fills the teams of one league. ESPN has no such list for cricket, so there the teams come with their matches.
+- Lists give nicknames that boards leave out, such as "Gunners", so the teams of a followed league are worth fetching.
+- `cargo run --release -p feeds --example fixtures -- 2027-03-04 2027-03-06` tries all of it with real matches, in a temporary database.
+
 ## Risk
 
 ESPN offers no public agreement for this data, and Disney's terms bar automated access and limit use to personal, noncommercial purposes. It can change or stop without notice. Keep the source replaceable, fetch from each user's own machine, cache, and ask rarely.
@@ -85,5 +95,5 @@ ESPN offers no public agreement for this data, and Disney's terms bar automated 
 ## Not tested
 
 - NRL, AFL and Super Rugby matches against a guide: they are out of season and the guide has none.
-- Live scores while a match is on.
+- Live scores while a match is on. They are read and kept, but only finished and coming matches were seen.
 - ESPN's limits on how often it may be asked.

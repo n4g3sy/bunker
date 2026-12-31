@@ -7,6 +7,7 @@
 mod error;
 pub mod espn;
 pub mod fetch;
+pub mod matches;
 pub mod refresh;
 pub mod store;
 pub mod xtream;

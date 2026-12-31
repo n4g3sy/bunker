@@ -12,7 +12,8 @@ use tv::words::words;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Team {
-    /// "Sydney Sixers".
+    /// "Sydney Sixers". Some leagues only say "Roosters": then it is among the nicknames too, and is
+    /// trusted no more than they are.
     pub name: String,
     /// Other names that stand for this team alone in its sport: "Notre Dame".
     pub aliases: Vec<String>,
@@ -475,7 +476,7 @@ impl<'a> Matcher<'a> {
             names: std::iter::once(&team.name)
                 .chain(&team.aliases)
                 // Both teams of a derby are from the same place.
-                .filter(|n| !other.aliases.contains(n))
+                .filter(|n| !other.aliases.contains(n) && !team.nicknames.contains(n))
                 .filter_map(|n| words.known(n))
                 .collect(),
             nicknames: all(&team.nicknames),
