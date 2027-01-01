@@ -214,18 +214,27 @@ impl Store {
     /// Another name or another place for a source. It keeps its channels until it is refreshed, and what was said of
     /// them: the stars and what is hidden.
     pub fn change(&self, id: i64, name: &str, origin: &Origin) -> Result<()> {
-        let (kind, name, place, file, user, password) = written(name, origin)?;
-        // What the server said was of the other place.
-        self.0.execute(
-            "UPDATE source SET kind = ?2, name = ?3, place = ?4, file = ?5, user = ?6, password = ?7,
-             etag = NULL, modified = NULL WHERE id = ?1",
-            params![id, kind, name, place, file, user, password],
-        )?;
-        Ok(())
+        put_source(&self.0, id, name, origin)
+    }
+
+    /// [`Self::change`], with the channels of the new place: both, or nothing.
+    pub fn change_with_channels(
+        &mut self,
+        id: i64,
+        name: &str,
+        origin: &Origin,
+        list: &Playlist,
+        version: &Version,
+    ) -> Result<usize> {
+        let tx = self.0.transaction()?;
+        put_source(&tx, id, name, origin)?;
+        let count = put_list(&tx, id, None, list, version)?;
+        tx.commit()?;
+        Ok(count)
     }
 
     pub fn sources(&self) -> Result<Vec<Source>> {
-        let mut all = self.0.prepare_cached(SOURCES)?;
+        let mut all = self.0.prepare_cached(&format!("SELECT {SOURCE} FROM source ORDER BY id"))?;
         all.query_map([], source)?.collect::<rusqlite::Result<Vec<_>>>().map_err(Error::from)
     }
 
@@ -291,37 +300,21 @@ impl Store {
 
     /// Puts the channels in the place of the ones this source had. An empty playlist changes nothing.
     pub fn put_channels(&mut self, source: i64, list: &Playlist, version: &Version) -> Result<usize> {
-        if list.channels.is_empty() {
-            return Err(Error::NoChannels);
-        }
+        self.put_channels_of(source, None, list, version)
+    }
+
+    /// [`Self::put_channels`], unless the source is no longer the `origin` they were read from.
+    pub(crate) fn put_channels_of(
+        &mut self,
+        source: i64,
+        origin: Option<&Origin>,
+        list: &Playlist,
+        version: &Version,
+    ) -> Result<usize> {
         let tx = self.0.transaction()?;
-        stamp(&tx, source, version)?;
-        tx.execute("DELETE FROM channel WHERE source = ?1", [source])?;
-        {
-            let mut put =
-                tx.prepare("INSERT INTO channel VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)")?;
-            for (place, c) in list.channels.iter().enumerate() {
-                let headers: Vec<_> = c.headers.iter().map(|(name, value)| (name, value.reveal())).collect();
-                put.execute(params![
-                    source,
-                    place as i64,
-                    c.name,
-                    c.address.reveal(),
-                    c.guide_id,
-                    c.guide_name,
-                    c.number,
-                    c.logo,
-                    json(&c.groups)?,
-                    c.shift_minutes,
-                    c.catchup.as_ref().map(|k| &k.kind),
-                    c.catchup.as_ref().and_then(|k| k.source.as_ref()).map(Address::reveal),
-                    c.catchup.as_ref().and_then(|k| k.days),
-                    json(&headers)?,
-                ])?;
-            }
-        }
+        let count = put_list(&tx, source, origin, list, version)?;
         tx.commit()?;
-        Ok(list.channels.len())
+        Ok(count)
     }
 
     /// The channels of a source, in the order of its playlist.
@@ -476,8 +469,20 @@ impl Store {
     /// `window`. The old one stays until the new one is whole, and for good if it turns out broken
     /// or empty.
     pub fn put_guide(&mut self, source: i64, input: impl BufRead, window: Window, version: &Version) -> Result<Kept> {
+        self.put_guide_of(source, None, input, window, version)
+    }
+
+    /// [`Self::put_guide`], unless the source is no longer the `origin` it was read from.
+    pub(crate) fn put_guide_of(
+        &mut self,
+        source: i64,
+        origin: Option<&Origin>,
+        input: impl BufRead,
+        window: Window,
+        version: &Version,
+    ) -> Result<Kept> {
         let tx = self.0.transaction()?;
-        stamp(&tx, source, version)?;
+        stamp(&tx, source, origin, version)?;
         tx.execute("DELETE FROM station WHERE source = ?1", [source])?;
         let skipped = {
             let mut find = tx.prepare(
@@ -644,8 +649,8 @@ fn written<'a>(name: &'a str, origin: &'a Origin) -> Result<Written<'a>> {
 }
 
 const ADD: &str = "INSERT INTO source (kind, name, place, file, user, password) VALUES (?1, ?2, ?3, ?4, ?5, ?6)";
-const SOURCES: &str = "SELECT id, kind, name, place, file, user, password, etag, modified, refreshed
-                       FROM source ORDER BY id";
+/// What [`source`] reads.
+const SOURCE: &str = "id, kind, name, place, file, user, password, etag, modified, refreshed";
 
 fn source(row: &Row) -> rusqlite::Result<Source> {
     let secret = |i| row.get::<_, Option<String>>(i).map(|s| Address::new(s.unwrap_or_default()));
@@ -683,15 +688,71 @@ fn programme(row: &Row) -> rusqlite::Result<Programme> {
     })
 }
 
-fn stamp(tx: &Transaction, source: i64, version: &Version) -> Result<()> {
+/// The channels of a source in the place of the ones it had.
+fn put_list(
+    tx: &Transaction,
+    source: i64,
+    origin: Option<&Origin>,
+    list: &Playlist,
+    version: &Version,
+) -> Result<usize> {
+    if list.channels.is_empty() {
+        return Err(Error::NoChannels);
+    }
+    stamp(tx, source, origin, version)?;
+    tx.execute("DELETE FROM channel WHERE source = ?1", [source])?;
+    {
+        let mut put =
+            tx.prepare("INSERT INTO channel VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)")?;
+        for (place, c) in list.channels.iter().enumerate() {
+            let headers: Vec<_> = c.headers.iter().map(|(name, value)| (name, value.reveal())).collect();
+            put.execute(params![
+                source,
+                place as i64,
+                c.name,
+                c.address.reveal(),
+                c.guide_id,
+                c.guide_name,
+                c.number,
+                c.logo,
+                json(&c.groups)?,
+                c.shift_minutes,
+                c.catchup.as_ref().map(|k| &k.kind),
+                c.catchup.as_ref().and_then(|k| k.source.as_ref()).map(Address::reveal),
+                c.catchup.as_ref().and_then(|k| k.days),
+                json(&headers)?,
+            ])?;
+        }
+    }
+    Ok(list.channels.len())
+}
+
+/// The name and the place of a source. What the server said was of the other place, and is forgotten.
+fn put_source(sql: &Connection, id: i64, name: &str, origin: &Origin) -> Result<()> {
+    let (kind, name, place, file, user, password) = written(name, origin)?;
+    sql.execute(
+        "UPDATE source SET kind = ?2, name = ?3, place = ?4, file = ?5, user = ?6, password = ?7,
+         etag = NULL, modified = NULL WHERE id = ?1",
+        params![id, kind, name, place, file, user, password],
+    )?;
+    Ok(())
+}
+
+/// Says that the copy of a source is of now. When the source is not at `origin` any more, or is not there, it is
+/// [`Error::Gone`], and the transaction must not go on.
+fn stamp(tx: &Transaction, id: i64, origin: Option<&Origin>, version: &Version) -> Result<()> {
+    // Written before it is read: who reads first may have to give up the transaction to another writer.
     let known = tx
         .query_row(
-            "UPDATE source SET etag = ?2, modified = ?3, refreshed = ?4 WHERE id = ?1 RETURNING id",
-            params![source, version.etag, version.modified, Timestamp::now().as_second()],
-            |_| Ok(()),
+            &format!("UPDATE source SET etag = ?2, modified = ?3, refreshed = ?4 WHERE id = ?1 RETURNING {SOURCE}"),
+            params![id, version.etag, version.modified, Timestamp::now().as_second()],
+            source,
         )
         .optional()?;
-    known.ok_or(Error::Gone)
+    match known {
+        Some(now) if origin.is_none_or(|origin| *origin == now.origin) => Ok(()),
+        _ => Err(Error::Gone),
+    }
 }
 
 pub(crate) fn json(value: &impl serde::Serialize) -> Result<String> {

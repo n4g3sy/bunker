@@ -229,11 +229,16 @@ async fn renew(file: PathBuf, all: bool) -> feeds::Result<()> {
             continue;
         }
         let old = source.refreshed.is_none_or(|at| now.duration_since(at) >= FRESH);
-        if (all || old)
-            && let Err(error) = feeds::refresh(&client, &file, source.id, week()).await
-        {
-            log::warn!("a playlist or a guide is not up to date: {error}");
-            wrong.get_or_insert(error);
+        if !all && !old {
+            continue;
+        }
+        match feeds::refresh(&client, &file, source.id, week()).await {
+            // It was changed or removed meanwhile, and that counts.
+            Ok(_) | Err(feeds::Error::Gone) => {}
+            Err(error) => {
+                log::warn!("a playlist or a guide is not up to date: {error}");
+                wrong.get_or_insert(error);
+            }
         }
     }
     wrong.map_or(Ok(()), Err)

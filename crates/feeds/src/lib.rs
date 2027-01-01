@@ -14,7 +14,7 @@ pub mod store;
 pub mod xtream;
 
 pub use error::{Error, Result};
-pub use refresh::{Refreshed, refresh};
+pub use refresh::{Refreshed, change, refresh};
 pub use store::Store;
 
 use std::path::PathBuf;

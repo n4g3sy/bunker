@@ -5,7 +5,7 @@ use feeds::{Origin, Place, Store};
 use gpui::{AnyElement, Context, Window};
 
 use super::add::{Changes, Form, Wanted};
-use super::{Live, Playlist, Trouble, list, week};
+use super::{Live, Playlist, Trouble, list};
 use crate::i18n::tr;
 
 /// A guide, and where it comes from.
@@ -62,18 +62,15 @@ async fn change(file: std::path::PathBuf, changes: Changes, wanted: Wanted) -> f
     let client = feeds::fetch::client()?;
     let id = changes.playlist;
     let before = Store::open(&file)?.source(id)?;
-    let mut named = Vec::new();
-    Store::open(&file)?.change(id, &wanted.name, &wanted.list)?;
-    if before.origin != wanted.list {
-        match feeds::refresh(&client, &file, id, week()).await {
-            Ok(feeds::Refreshed::Channels { guides, .. }) => named = guides,
-            Ok(_) => {}
-            Err(error) => {
-                Store::open(&file)?.change(id, &before.name, &before.origin)?;
-                return Err(error);
-            }
+    let named = if before.origin == wanted.list {
+        Store::open(&file)?.change(id, &wanted.name, &wanted.list)?;
+        Vec::new()
+    } else {
+        match feeds::change(&client, &file, id, &wanted.name, wanted.list).await? {
+            feeds::Refreshed::Channels { guides, .. } => guides,
+            _ => Vec::new(),
         }
-    }
+    };
     let store = Store::open(&file)?;
     let named = named.into_iter().next().map(|guide| Origin::Guide(Place::Web(guide)));
     match (changes.guide, wanted.guide.or(named)) {
