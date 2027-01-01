@@ -17,11 +17,12 @@ use ui::{TextField, icon, night};
 
 use super::Live;
 use super::hide::Away;
-use super::list::{List, thousands};
+use super::list::{List, Of, thousands};
 use super::look::{logo, press, search, square, toggle};
+use super::order::{Item, Lineup, Place};
 
 const WIDE: f32 = 480.;
-const ROW: f32 = 52.;
+pub const ROW: f32 = 52.;
 /// A playlist with more channels than this opens the window when it is added.
 pub const MANY: usize = 500;
 /// What is hidden, in the list.
@@ -56,7 +57,7 @@ pub struct Picker {
     unfolded: HashSet<usize>,
     lines: Vec<Line>,
     found: Found,
-    scroll: UniformListScrollHandle,
+    pub scroll: UniformListScrollHandle,
 }
 
 /// What the search, the shortcut and the tab leave.
@@ -96,7 +97,24 @@ impl Picker {
         self.tag.take_if(|tag| !self.tags.contains(tag));
     }
 
-    fn arrange(&mut self, list: &List, away: &Away, query: &str) {
+    /// The line of a group.
+    pub fn row_of(&self, group: usize) -> Option<usize> {
+        self.lines.iter().position(|line| matches!(line, Line::Group(g, _) if *g == group))
+    }
+
+    /// What `item` can take the place of, at the line `row` or the nearest one.
+    pub fn near(&self, row: usize, item: Item) -> Option<usize> {
+        let number = |line: &Line| match (*line, item) {
+            (Line::Group(g, _), Item::Group(_)) => Some(g),
+            (Line::Channel(g, k), Item::Channel(of, _)) if of == Of::Group(g) => Some(k),
+            _ => None,
+        };
+        let some = self.lines.iter().enumerate().filter_map(|(at, line)| Some((at, number(line)?)));
+        some.min_by_key(|(at, _)| at.abs_diff(row)).map(|(_, number)| number)
+    }
+
+    /// With `folded`, only the groups.
+    fn arrange(&mut self, list: &List, lineup: &Lineup, away: &Away, query: &str, folded: bool) {
         let query = query.trim().to_lowercase();
         let (lines, found) = (&mut self.lines, &mut self.found);
         (*lines, *found) = Default::default();
@@ -106,14 +124,15 @@ impl Picker {
             Tab::All | Tab::Rules => true,
         };
         let tag = |g: usize| self.tag.as_ref().is_none_or(|tag| self.of.get(g).is_some_and(|of| of.contains(tag)));
-        for (g, group) in list.groups.iter().enumerate().filter(|(g, _)| tag(*g)) {
+        for (g, group) in lineup.groups.iter().filter(|g| tag(**g)).map(|g| (*g, &list.groups[*g])) {
             let whole = group.holds(&query);
-            let mut some = group.channels.iter().copied().filter(fits).peekable();
+            let channels = lineup.channels(list, Of::Group(g));
+            let mut some = channels.iter().copied().filter(fits).peekable();
             if whole {
                 if some.peek().is_none() {
                     continue;
                 }
-                let unfolded = self.unfolded.contains(&g);
+                let unfolded = self.unfolded.contains(&g) && !folded;
                 found.groups.push(g);
                 lines.push(Line::Group(g, unfolded));
                 if unfolded {
@@ -123,8 +142,10 @@ impl Picker {
                 let from = found.channels.len();
                 found.channels.extend(some.filter(|k| list.channels[*k].holds(&query)));
                 if found.channels.len() > from {
-                    lines.push(Line::Group(g, true));
-                    lines.extend(found.channels[from..].iter().map(|k| Line::Channel(g, *k)));
+                    lines.push(Line::Group(g, !folded));
+                    if !folded {
+                        lines.extend(found.channels[from..].iter().map(|k| Line::Channel(g, *k)));
+                    }
                 }
             }
         }
@@ -207,7 +228,8 @@ impl Live {
     pub(super) fn arrange(&mut self, cx: &mut Context<Self>) {
         if self.picker.open {
             let query = self.picker.find.read(cx).text().clone();
-            self.picker.arrange(&self.list, &self.away, &query);
+            let folded = self.drags_groups();
+            self.picker.arrange(&self.list, &self.lineup, &self.away, &query, folded);
             cx.notify();
         }
     }
@@ -222,6 +244,14 @@ impl Live {
             _ => return false,
         }
         true
+    }
+
+    /// Shows the channels of a group under it, or no longer.
+    pub(super) fn unfold(&mut self, group: usize, cx: &mut Context<Self>) {
+        if !self.picker.unfolded.remove(&group) {
+            self.picker.unfolded.insert(group);
+        }
+        self.arrange(cx);
     }
 
     /// Hides or shows all that is listed.
@@ -298,9 +328,9 @@ impl Live {
                     .child(self.picker_bulk(cx))
             });
         let (all, seen) = (self.list.channels.len(), self.list.channels.len() - self.away.channels.len());
-        let hint = match seen == all && !rules {
-            true => "Hide all, then switch on what you watch",
-            false => "What you choose is kept on this PC",
+        let hint = match rules {
+            true => "What you choose is kept on this PC",
+            false => "Switch on what you watch, drag to reorder",
         };
         let foot = div()
             .flex_none()
@@ -493,7 +523,7 @@ impl Live {
     fn picker_row(&self, k: usize, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         match *self.picker.lines.get(k)? {
             Line::Group(g, unfolded) => self.picker_group(k, g, unfolded, window, cx),
-            Line::Channel(_, channel) => self.picker_channel(k, channel, window, cx),
+            Line::Channel(g, channel) => self.picker_channel(k, g, channel, window, cx),
         }
     }
 
@@ -564,18 +594,14 @@ impl Live {
                     .child(div().body(12.5).text_color(night::faint()).child(count)),
             )
             .child(switch)
-            .on_click(cx.listener(move |this, _, _, cx| {
-                if !this.picker.unfolded.remove(&g) {
-                    this.picker.unfolded.insert(g);
-                }
-                this.arrange(cx);
-            }));
-        Some(row.into_any_element())
+            .on_click(cx.listener(move |this, _, _, cx| this.unfold(g, cx)));
+        Some(self.picker_draggable(row, k, Item::Group(g), window, cx))
     }
 
     fn picker_channel(
         &self,
         k: usize,
+        g: usize,
         channel: usize,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -615,7 +641,20 @@ impl Live {
             .children(about.map(|about| div().flex_none().body(12.5).text_color(night::faint()).child(about)))
             .child(icon(glyph, 18., color))
             .on_click(cx.listener(move |this, _, _, cx| this.hide(channel, cx)));
-        Some(row.into_any_element())
+        Some(self.picker_draggable(row, k, Item::Channel(Of::Group(g), channel), window, cx))
+    }
+
+    fn picker_draggable(
+        &self,
+        row: gpui::Stateful<gpui::Div>,
+        k: usize,
+        item: Item,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let (shows, _, down) = self.drawn(item, Place::Picker, (0, k), window, cx);
+        let row = row.relative().top(px(down * ROW)).when(shows < 1., |d| d.opacity(shows));
+        self.draggable(row, item, Place::Picker, cx).into_any_element()
     }
 
     fn rules_list(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -677,6 +716,7 @@ impl Live {
                 |hidden| hidden.rules.fresh = !hidden.rules.fresh,
                 cx,
             ))
+            .child(self.order_rule(cx))
     }
 }
 
@@ -706,21 +746,22 @@ mod tests {
         picker.forget(&list);
         let (mut hidden, none) = (Hidden::default(), HashSet::new());
         let (news, sport) = (0, 1);
-        picker.arrange(&list, &list.away(&hidden, &none), "");
+        let lineup = list.lineup(&feeds::store::Order::new(), &none);
+        picker.arrange(&list, &lineup, &list.away(&hidden, &none), "", false);
         assert_eq!(picker.lines, [Line::Group(news, false), Line::Group(sport, false)]);
 
         // A channel brings its group with it. What was found by itself is not the whole group.
-        picker.arrange(&list, &list.away(&hidden, &none), " DW");
+        picker.arrange(&list, &lineup, &list.away(&hidden, &none), " DW", false);
         assert_eq!(picker.lines, [Line::Group(news, true), Line::Channel(news, 0)]);
         assert_eq!(picker.found, Found { groups: vec![], channels: vec![0] });
 
         list.hide(&mut hidden, &none, 0, true);
         (picker.tab, picker.unfolded) = (Tab::Hidden, HashSet::from([news]));
-        picker.arrange(&list, &list.away(&hidden, &none), "");
+        picker.arrange(&list, &lineup, &list.away(&hidden, &none), "", false);
         assert_eq!(picker.lines, [Line::Group(news, true), Line::Channel(news, 0)]);
 
         (picker.tab, picker.tag) = (Tab::All, Some("Sport".into()));
-        picker.arrange(&list, &list.away(&hidden, &none), "");
+        picker.arrange(&list, &lineup, &list.away(&hidden, &none), "", false);
         assert_eq!(picker.lines, [Line::Group(sport, false)]);
     }
 }

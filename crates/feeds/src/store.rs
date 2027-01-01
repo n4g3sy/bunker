@@ -5,6 +5,7 @@ use std::collections::{HashMap, HashSet};
 use std::io::BufRead;
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 use jiff::{SignedDuration, Timestamp};
@@ -20,7 +21,8 @@ use crate::{Error, Origin, Place, Result};
 const STEPS: [&str; 2] = [include_str!("schema.sql"), include_str!("watched.sql")];
 /// Tables that came later and change none of the others. They leave the version alone, so that an older build still opens
 /// the file.
-const BESIDE: [&str; 3] = [include_str!("favourite.sql"), include_str!("hidden.sql"), include_str!("rules.sql")];
+const BESIDE: [&str; 4] =
+    [include_str!("favourite.sql"), include_str!("hidden.sql"), include_str!("rules.sql"), include_str!("order.sql")];
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Source {
@@ -40,6 +42,29 @@ pub struct Key {
     pub guide: String,
     /// Its place among the channels of the playlist with the same names.
     pub nth: u32,
+}
+
+/// A list that the user can put in another order.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum Listed {
+    Groups,
+    All,
+    Favourites,
+    Group(String),
+}
+
+/// The lists that have an order of their own, each one whole. A group is known by its name alone.
+pub type Order = HashMap<Listed, Arc<[Key]>>;
+
+impl Listed {
+    fn written(&self) -> (u32, &str) {
+        match self {
+            Self::Groups => (0, ""),
+            Self::All => (1, ""),
+            Self::Favourites => (2, ""),
+            Self::Group(name) => (3, name),
+        }
+    }
 }
 
 /// What was said of one channel, against what its groups say.
@@ -138,8 +163,8 @@ impl Store {
         // Nothing to prepare: a refresh that writes for a while does not hold up who only reads.
         let version: u32 = sql.query_row("PRAGMA user_version", [], |row| row.get(0))?;
         let beside = "SELECT count(*) FROM sqlite_master WHERE type = 'table'
-                      AND name IN ('favourite', 'hidden_group', 'hidden_channel', 'hidden_rule', 'seen_group')";
-        if version as usize == STEPS.len() && sql.query_row(beside, [], |row| row.get::<_, u32>(0))? == 5 {
+                      AND name IN ('favourite', 'hidden_group', 'hidden_channel', 'hidden_rule', 'seen_group', 'placed')";
+        if version as usize == STEPS.len() && sql.query_row(beside, [], |row| row.get::<_, u32>(0))? == 6 {
             return Ok(Self(sql));
         }
         let tx = sql.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
@@ -368,6 +393,47 @@ impl Store {
             let mut seen = tx.prepare("INSERT INTO seen_group VALUES (?1, ?2)")?;
             for name in &hidden.seen {
                 seen.execute(params![source, name])?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    // ---- order ---------------------------------------------------------------------------
+
+    pub fn order(&self, source: i64) -> Result<Order> {
+        let mut all = self.0.prepare_cached(
+            "SELECT kind, list, name, guide, nth FROM placed WHERE source = ?1 ORDER BY kind, list, place",
+        )?;
+        let rows = all.query_map([source], |row| {
+            let list = match row.get(0)? {
+                0 => Listed::Groups,
+                1 => Listed::All,
+                2 => Listed::Favourites,
+                _ => Listed::Group(row.get(1)?),
+            };
+            Ok((list, Key { name: row.get(2)?, guide: row.get(3)?, nth: row.get(4)? }))
+        })?;
+        let mut lists: HashMap<Listed, Vec<Key>> = HashMap::new();
+        for row in rows {
+            let (list, key) = row?;
+            lists.entry(list).or_default().push(key);
+        }
+        Ok(lists.into_iter().map(|(list, keys)| (list, keys.into())).collect())
+    }
+
+    /// Gives lists of a source another order. One without any goes back to the order of the playlist.
+    pub fn put_order(&mut self, source: i64, lists: &[(Listed, Option<Arc<[Key]>>)]) -> Result<()> {
+        let tx = self.0.transaction()?;
+        for (list, keys) in lists {
+            let (kind, list) = list.written();
+            tx.execute(
+                "DELETE FROM placed WHERE source = ?1 AND kind = ?2 AND list = ?3",
+                params![source, kind, list],
+            )?;
+            let mut put = tx.prepare_cached("INSERT INTO placed VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)")?;
+            for (place, key) in keys.iter().flat_map(|keys| keys.iter()).enumerate() {
+                put.execute(params![source, kind, list, place as i64, key.name, key.guide, key.nth])?;
             }
         }
         tx.commit()?;

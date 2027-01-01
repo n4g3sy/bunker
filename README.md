@@ -31,7 +31,7 @@ Browse your Silo library with its posters, artwork and cast, then play it with h
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="brand/banners/live-night.svg"><img src="brand/banners/live-day.svg" width="100%" alt="Live TV, with your playlists and your guide"></picture>
 
-Add an M3U playlist or an Xtream login, and your own XMLTV guide. Channels keep their groups, and your favourites get a group of their own. Got a playlist with thousands of channels? Hide everything, switch on the categories you watch, and keep only the best quality of each channel.
+Add an M3U playlist or an Xtream login, and your own XMLTV guide. Channels keep their groups, and your favourites get a group of their own. Got a playlist with thousands of channels? Hide everything, switch on the categories you watch, and keep only the best quality of each channel. Then drag categories, channels and favourites into the order you like.
 
 The guide runs from yesterday to six days ahead, and works with the mouse or the keyboard.
 

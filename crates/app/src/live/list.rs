@@ -170,8 +170,8 @@ impl List {
         (0..self.channels.len()).filter(|k| keys.contains(&self.channels[*k].key())).collect()
     }
 
-    /// The channels to show: those of `of` whose name or programme holds `query`.
-    pub fn pick(&self, of: Of, stars: &HashSet<usize>, query: &str, on: &On) -> Vec<usize> {
+    /// The channels to show: those of `some` whose name or programme holds `query`.
+    pub fn pick(&self, some: &[usize], query: &str, on: &On) -> Vec<usize> {
         let query = query.trim().to_lowercase();
         let fits = |k: &usize| {
             let Some(channel) = self.channels.get(*k) else { return false };
@@ -179,18 +179,13 @@ impl List {
                 || channel.low.contains(&query)
                 || self.on(*k, on).is_some_and(|p| p.title.to_lowercase().contains(&query))
         };
-        match of {
-            Of::Group(group) => {
-                self.groups.get(group).map_or(&[][..], |g| &g.channels).iter().copied().filter(fits).collect()
-            }
-            Of::Favourites => (0..self.channels.len()).filter(|k| stars.contains(k)).filter(fits).collect(),
-            Of::All => (0..self.channels.len()).filter(fits).collect(),
-        }
+        some.iter().copied().filter(fits).collect()
     }
 
-    pub fn groups(&self, query: &str) -> Vec<usize> {
+    /// Those of `some` groups whose name holds `query`.
+    pub fn groups(&self, some: &[usize], query: &str) -> Vec<usize> {
         let query = query.trim().to_lowercase();
-        (0..self.groups.len()).filter(|g| self.groups[*g].low.contains(&query)).collect()
+        some.iter().copied().filter(|g| self.groups[*g].low.contains(&query)).collect()
     }
 
     /// What a channel shows.
@@ -291,7 +286,8 @@ http://h/3
         let news = list.groups.iter().find(|g| g.name == "News").unwrap();
         assert_eq!(news.channels, [0, 1]);
         assert_eq!(news.logo, Some(Art::Web("http://l/dw.png".into())));
-        assert_eq!(list.groups("spo").len(), 1);
+        assert_eq!(list.groups(&[1, 0], "s"), [1, 0]);
+        assert_eq!(list.groups(&[1, 0], "spo").len(), 1);
     }
 
     #[test]
@@ -300,14 +296,11 @@ http://h/3
         let on = on_at(&store, at("2026-12-21T11:00:00Z")).unwrap();
         assert_eq!(list.on(0, &on).unwrap().title, "The Day");
         assert_eq!(list.on(1, &on), None);
-        let stars = HashSet::from([1]);
-        assert_eq!(list.pick(Of::All, &stars, " the DAY", &on), [0]);
-        assert_eq!(list.pick(Of::All, &stars, "sports", &on), [1]);
-        assert_eq!(list.pick(Of::All, &stars, "", &on), [0, 1]);
-        let sport = list.groups.iter().position(|g| g.name == "Sport").unwrap();
-        assert_eq!(list.pick(Of::Group(sport), &stars, "", &on), [1]);
-        assert_eq!(list.pick(Of::Favourites, &stars, "", &on), [1]);
-        assert!(list.pick(Of::Favourites, &stars, "dw", &on).is_empty());
+        assert_eq!(list.pick(&[0, 1], " the DAY", &on), [0]);
+        assert_eq!(list.pick(&[0, 1], "sports", &on), [1]);
+        assert_eq!(list.pick(&[0, 1], "", &on), [0, 1]);
+        assert_eq!(list.pick(&[1, 0], "", &on), [1, 0]);
+        assert!(list.pick(&[1], "dw", &on).is_empty());
         // It ends when the next one starts, and not before.
         let next = on_at(&store, at("2026-12-21T11:30:00Z")).unwrap();
         assert_eq!(list.on(0, &next).unwrap().title, "Later");
