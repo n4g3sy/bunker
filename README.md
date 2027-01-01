@@ -13,6 +13,8 @@
 <p align="center">Bunker is a native Linux player for your <a href="https://github.com/Silo-Server/silo-server">Silo</a> server and your IPTV playlists.<br>
 It's written in Rust, plays through mpv, and uses your graphics card instead of a web browser.</p>
 
+https://github.com/user-attachments/assets/8d56fb95-d8f8-4206-9749-0c68e1c14620
+
 <img src="brand/screens/home.webp" width="100%" alt="Bunker's Home page: a featured film, what's on live TV now, films to continue and recent additions">
 
 > [!IMPORTANT]
