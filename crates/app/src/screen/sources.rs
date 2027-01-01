@@ -326,26 +326,35 @@ impl Screen {
             }
             _ => return None,
         };
+        Some(self.over_page(inside, cx.listener(|this, _, window, cx| this.close_over(window, cx)), window, cx))
+    }
+
+    /// Something to answer over the page, which is dark behind. `leave` is for a click beside it.
+    pub(super) fn over_page(
+        &self,
+        inside: AnyElement,
+        leave: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let (shown, away) = use_opening("sources", 14., window, cx);
         let behind = div().id("sources-behind").absolute().inset_0().bg(night::shade(0.55)).occlude();
-        Some(
-            div()
-                .absolute()
-                .inset_0()
-                .opacity(shown)
-                .child(behind.on_click(cx.listener(|this, _, window, cx| this.close_over(window, cx))))
-                .child(
-                    div().absolute().inset_0().flex().items_center().justify_center().child(
-                        div()
-                            .relative()
-                            .top(px(away))
-                            .occlude()
-                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                            .child(inside),
-                    ),
-                )
-                .into_any_element(),
-        )
+        div()
+            .absolute()
+            .inset_0()
+            .opacity(shown)
+            .child(behind.on_click(leave))
+            .child(
+                div().absolute().inset_0().flex().items_center().justify_center().child(
+                    div()
+                        .relative()
+                        .top(px(away))
+                        .occlude()
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .child(inside),
+                ),
+            )
+            .into_any_element()
     }
 
     fn over_card(&self, over: &Over, cx: &mut Context<Self>) -> AnyElement {

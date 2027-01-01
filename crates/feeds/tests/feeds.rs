@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 
 use feeds::store::{Hidden, Key, Listed, Rules, Word};
 use feeds::xtream::{self, Login};
-use feeds::{Error, Origin, Place, Refreshed, Store, refresh};
+use feeds::{Error, Origin, Place, Refreshed, Store, backup, refresh};
 use flate2::Compression;
 use flate2::write::GzEncoder;
 use jiff::Timestamp;
@@ -403,4 +403,69 @@ fn the_channels_can_be_read_while_a_refresh_writes() {
     let began = std::time::Instant::now();
     assert!(Store::open(&dir.db()).unwrap().sources().unwrap().is_empty());
     assert!(began.elapsed() < std::time::Duration::from_secs(5));
+}
+
+/// As in a file, to another PC.
+fn written(all: Vec<backup::Saved>) -> Vec<backup::Saved> {
+    serde_json::from_str(&serde_json::to_string(&all).unwrap()).unwrap()
+}
+
+#[test]
+fn a_backup_brings_back_what_was_chosen() {
+    let list = |names: [&str; 2]| {
+        tv::playlist::parse(&format!(
+            "#EXTM3U\n#EXTINF:-1 group-title=\"News\",{}\nhttp://h/1\n#EXTINF:-1,{}\nhttp://h/2\n",
+            names[0], names[1]
+        ))
+    };
+    let key = |name: &str| Key { name: name.into(), guide: String::new(), nth: 0 };
+    let mut old = Store::in_memory().unwrap();
+    let login = Origin::Xtream(Login::new("tv.example.org:8080", "me", "s3cret").unwrap());
+    let link = Origin::Playlist(Place::Web(Address::new("http://h/get.php?password=s3cret")));
+    let guide = Origin::Guide(Place::Web(Address::new("http://h/xmltv.php?password=s3cret")));
+    let home = old.add("Home", &login).unwrap();
+    old.add("Home", &guide).unwrap();
+    old.add("Other", &link).unwrap();
+    old.put_channels(home, &list(["One", "Two"]), &Default::default()).unwrap();
+    old.favour(home, &key("Two"), true).unwrap();
+    let hidden = Hidden {
+        groups: HashSet::from(["News".into()]),
+        channels: HashMap::from([(key("One"), Word::Always), (key("Two"), Word::Hidden)]),
+        rules: Rules { copies: true, guide: false, fresh: true },
+        seen: HashSet::from(["News".into()]),
+    };
+    old.hide(home, &hidden).unwrap();
+    let order = [Listed::All, Listed::Group("News".into())].map(|l| (l, Some([key("Two"), key("One")].into())));
+    old.put_order(home, &order).unwrap();
+
+    let all = written(backup::save(&old).unwrap());
+    let mut new = Store::in_memory().unwrap();
+    new.add("Gone", &Origin::Playlist(Place::File("/gone.m3u".into()))).unwrap();
+    assert!(backup::restore(&mut new, &all).unwrap().is_empty());
+    let has = |store: &Store| -> Vec<_> { store.sources().unwrap().into_iter().map(|s| (s.name, s.origin)).collect() };
+    assert_eq!(has(&new), has(&old));
+    let id = new.sources().unwrap()[0].id;
+    let chosen =
+        |store: &Store, id| (store.favourites(id).unwrap(), store.hidden(id).unwrap(), store.order(id).unwrap());
+    assert_eq!(chosen(&new, id), chosen(&old, home));
+
+    // On the PC it came from, the channels stay: the provider may be down.
+    backup::restore(&mut old, &all).unwrap();
+    let id = old.sources().unwrap()[0].id;
+    assert_eq!(old.channels(id).unwrap().len(), 2);
+    assert!(old.source(id).unwrap().refreshed.is_some());
+    assert_eq!(chosen(&old, id), chosen(&new, new.sources().unwrap()[0].id));
+
+    // Without the logins, nothing of them is in it, and the playlists say that they wait.
+    let bare: Vec<_> = all.into_iter().map(backup::Saved::without_login).collect();
+    let text = serde_json::to_string(&bare).unwrap();
+    assert!(["s3cret", "example.org", "http", "\"me\""].iter().all(|secret| !text.contains(secret)), "{text}");
+    let before = has(&old);
+    assert!(backup::restore(&mut old, &written(bare.clone())).unwrap().is_empty());
+    assert_eq!(has(&old), before, "what is there already keeps its login");
+    let mut empty = Store::in_memory().unwrap();
+    assert_eq!(backup::restore(&mut empty, &written(bare)).unwrap(), ["Home", "Other"]);
+    let sources = empty.sources().unwrap();
+    assert!(sources.len() == 2 && sources.iter().all(|s| s.origin.is_blank()));
+    assert_eq!(chosen(&empty, sources[0].id).0, HashSet::from([key("Two")]));
 }

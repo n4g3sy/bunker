@@ -1,5 +1,6 @@
 //! The window: turns what the user does into changes of the state, and draws what the springs say.
 
+mod backup;
 mod calendar;
 mod collections;
 mod controls;
@@ -88,6 +89,9 @@ pub struct Screen {
     /// The button that waits for a second press.
     sure: Option<gpui::SharedString>,
     over: Option<sources::Over>,
+    backup: Option<backup::Panel>,
+    /// The keyboard is on it, rather than on one of its buttons.
+    backup_focus: FocusHandle,
     settings: Settings,
     settings_page: settings::Page,
     key: key::Key,
@@ -283,6 +287,8 @@ impl Screen {
             setup: setup::Setup::default(),
             sure: None,
             over: None,
+            backup: None,
+            backup_focus: cx.focus_handle().tab_index(0).tab_stop(true),
             settings,
             settings_page: settings::Page::default(),
             key: key::Key::new(cx),
@@ -1124,6 +1130,9 @@ impl Screen {
     fn key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         self.wake();
         let stroke = &event.keystroke;
+        if self.backup_key(event, window, cx) {
+            return;
+        }
         if self.setup.on {
             return self.setup_key(event, window, cx);
         }
@@ -1334,6 +1343,7 @@ impl Render for Screen {
                 .children(self.quick_menu(window, cx))
                 .children(self.find_panel(window, cx))
                 .children(self.sources_panel(window, cx))
+                .children(self.backup_panel(window, cx))
                 .children(self.notice(window, cx))
                 .children(self.hello_panel(window, cx))
                 .children(meter::probe(started, !self.library.titles.is_empty(), moving || entering));

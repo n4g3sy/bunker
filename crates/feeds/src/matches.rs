@@ -1,6 +1,7 @@
 //! The local copy of matches, the leagues and teams to choose from, and the ones the user follows.
 //! It is a database of its own: unlike the one of playlists, it holds nothing secret.
 
+use std::collections::HashMap;
 use std::path::Path;
 use std::time::Duration;
 
@@ -9,6 +10,7 @@ use jiff::tz::Offset;
 use jiff::{SignedDuration, Timestamp, ToSpan};
 use reqwest::Client;
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
+use serde::{Deserialize, Serialize};
 use sport::Fixture;
 use tv::guide::Window;
 
@@ -21,7 +23,8 @@ const STEPS: [&str; 1] = [include_str!("matches.sql")];
 /// Matches stay this long after they end.
 const KEPT: SignedDuration = SignedDuration::from_hours(24 * 30);
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct League {
     pub id: String,
     /// "soccer", "cricket": see [`Board::sport`].
@@ -34,7 +37,8 @@ pub struct League {
     pub(crate) path: Option<String>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Team {
     pub id: String,
     pub name: String,
@@ -97,6 +101,23 @@ pub enum Favourite {
 pub struct Followed {
     pub leagues: Vec<(League, bool)>,
     pub teams: Vec<(Team, bool)>,
+}
+
+/// What is followed, as a backup keeps it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Kept {
+    pub leagues: Vec<(League, bool)>,
+    pub teams: Vec<KeptTeam>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct KeptTeam {
+    pub team: Team,
+    /// The ones it plays in: its matches are looked for there.
+    pub leagues: Vec<League>,
+    pub on: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -360,6 +381,41 @@ impl Matches {
         let mut all = self.0.prepare_cached(&sql)?;
         let teams = all.query_map([], |row| Ok((team(row, 0)?, row.get(8)?)))?.collect::<rusqlite::Result<_>>()?;
         Ok(Followed { leagues, teams })
+    }
+
+    /// The same with what a new database needs to show it, for a backup.
+    pub fn keep(&self) -> Result<Kept> {
+        let Followed { leagues, teams } = self.followed()?;
+        let known: HashMap<String, League> = self.leagues()?.into_iter().map(|l| (l.id.clone(), l)).collect();
+        let mut plays: HashMap<String, Vec<String>> =
+            self.everyone()?.into_iter().map(|(team, leagues)| (team.id, leagues)).collect();
+        let teams = teams.into_iter().map(|(team, on)| {
+            let leagues = plays.remove(&team.id).unwrap_or_default();
+            KeptTeam { leagues: leagues.iter().filter_map(|id| known.get(id).cloned()).collect(), team, on }
+        });
+        Ok(Kept { teams: teams.collect(), leagues })
+    }
+
+    /// Follows what a backup kept, and nothing else.
+    pub fn replace(&mut self, kept: &Kept) -> Result<()> {
+        let tx = self.0.transaction()?;
+        tx.execute("DELETE FROM followed", [])?;
+        let follow = |id: &str, team: bool, on: bool| {
+            tx.execute("INSERT OR REPLACE INTO followed VALUES (?1, ?2, ?3)", params![id, team, on])
+        };
+        for (league, on) in &kept.leagues {
+            put_league(&tx, league)?;
+            follow(&league.id, false, *on)?;
+        }
+        for KeptTeam { team, leagues, on } in &kept.teams {
+            for league in leagues {
+                put_league(&tx, league)?;
+                put_team(&tx, team, league)?;
+            }
+            follow(&team.id, true, *on)?;
+        }
+        tx.commit()?;
+        Ok(())
     }
 
     // ---- when to ask ---------------------------------------------------------------------
@@ -819,6 +875,23 @@ mod tests {
         assert_eq!((named.teams[0].0.name.as_str(), named.teams[0].1), ("Away", true));
         store.unfollow(&league).unwrap();
         assert_eq!(store.favourites().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn what_is_followed_comes_back_from_a_backup() {
+        let mut old = Matches::in_memory().unwrap();
+        let league = League { id: "l".into(), sport: "soccer".into(), name: "League".into(), ..League::default() };
+        old.put_leagues(std::slice::from_ref(&league)).unwrap();
+        old.put_teams(&league, &[side("a", "Ants"), side("b", "Bees")]).unwrap();
+        old.follow(&Favourite::League("l".into()), false).unwrap();
+        old.follow(&Favourite::Team("b".into()), true).unwrap();
+        let kept: Kept = serde_json::from_str(&serde_json::to_string(&old.keep().unwrap()).unwrap()).unwrap();
+        let mut new = Matches::in_memory().unwrap();
+        new.follow(&Favourite::Team("z".into()), true).unwrap();
+        new.replace(&kept).unwrap();
+        assert_eq!(new.favourites().unwrap(), old.favourites().unwrap());
+        assert_eq!(new.followed().unwrap(), old.followed().unwrap(), "with the names, before anything was asked");
+        assert_eq!(new.leagues_ahead().unwrap(), [league]);
     }
 
     #[test]
