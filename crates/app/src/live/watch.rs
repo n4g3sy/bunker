@@ -127,6 +127,8 @@ impl Live {
                     _ = this.update(cx, |this, cx| {
                         this.starting = false;
                         match made {
+                            // The page was left while it was made: a film may be waiting for its turn.
+                            Ok(_) if !this.open => {}
                             Ok(engine) => {
                                 this.listen(&engine, cx);
                                 this.engine = Some(engine);

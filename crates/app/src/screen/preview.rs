@@ -154,6 +154,7 @@ impl Screen {
     /// Leaves the sound card, the network and the graphics card to something else.
     pub(super) fn drop_preview(&mut self) {
         self.preview.take_engine();
+        self.preview.ahead = None;
     }
 
     /// Follows the title in the picture.
