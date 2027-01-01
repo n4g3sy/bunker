@@ -438,7 +438,11 @@ impl Screen {
                         if wanted == on {
                             this.unmark(&before, mark, !on);
                         }
-                        this.complain(tr("Silo n’a pas enregistré. Réessaie.", "Silo did not save it. Try again."), cx);
+                        this.silo_failed(
+                            tr("Silo n’a pas enregistré. Réessaie.", "Silo did not save it. Try again."),
+                            &error,
+                            cx,
+                        );
                     }
                     _ => {}
                 }
@@ -510,7 +514,11 @@ impl Screen {
                         *episode = was;
                     }
                 }
-                this.complain(tr("Silo n’a pas enregistré. Réessaie.", "Silo did not save it. Try again."), cx);
+                this.silo_failed(
+                    tr("Silo n’a pas enregistré. Réessaie.", "Silo did not save it. Try again."),
+                    &error,
+                    cx,
+                );
             });
         })
         .detach();
@@ -539,7 +547,11 @@ impl Screen {
                 Ok(()) => this.backend.iter().for_each(|b| b.show_again()),
                 Err(error) => {
                     log::warn!("a title stays in the row: {error}");
-                    this.complain(tr("Silo n’a pas enregistré. Réessaie.", "Silo did not save it. Try again."), cx);
+                    this.silo_failed(
+                        tr("Silo n’a pas enregistré. Réessaie.", "Silo did not save it. Try again."),
+                        &error,
+                        cx,
+                    );
                 }
             });
         })
@@ -588,7 +600,7 @@ impl Screen {
                     }
                     Some(Err(error)) => {
                         log::warn!("a request was refused: {error}");
-                        this.complain(requests::refusal(&error), cx);
+                        this.silo_failed(requests::refusal(&error), &error, cx);
                     }
                     None => {}
                 }
@@ -641,7 +653,11 @@ impl Screen {
                 }
                 let Err(error) = sent else { return };
                 log::warn!("a rating was refused: {error}");
-                this.complain(tr("Silo n’a pas enregistré. Réessaie.", "Silo did not save it. Try again."), cx);
+                this.silo_failed(
+                    tr("Silo n’a pas enregistré. Réessaie.", "Silo did not save it. Try again."),
+                    &error,
+                    cx,
+                );
             });
         })
         .detach();

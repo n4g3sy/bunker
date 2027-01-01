@@ -43,6 +43,7 @@ use crate::desktop::{Now, Remote};
 use crate::engine::Engine;
 use crate::heap;
 use crate::menu::{self, To};
+use crate::report::{self, Fault};
 use crate::settings::{Kept, Settings};
 use crate::state::Page;
 pub use choose::MANY;
@@ -139,7 +140,7 @@ pub struct Live {
     form: Option<add::Form>,
     /// What runs for a while.
     doing: Option<SharedString>,
-    trouble: Option<SharedString>,
+    trouble: Option<Trouble>,
     watch: Option<watch::Watch>,
     /// The channel plays in a window of its own.
     small: bool,
@@ -162,6 +163,35 @@ fn sentence(error: &feeds::Error) -> SharedString {
     let mut letters = text.chars();
     let first = letters.next().map(|c| c.to_uppercase().to_string()).unwrap_or_default();
     format!("{first}{}.", letters.as_str()).into()
+}
+
+/// What went wrong, and its report when it can be a fault of the app.
+#[derive(Clone)]
+pub struct Trouble {
+    pub text: SharedString,
+    pub fault: Option<Fault>,
+}
+
+impl Trouble {
+    /// `lead` says what was not done, for people and for the report.
+    fn of(lead: &'static str, error: &feeds::Error) -> Self {
+        Self { text: format!("{lead} {}", sentence(error)).into(), fault: Fault::of_feed(lead, error) }
+    }
+
+    /// Same where the page tells what was not done. The report has to say it.
+    fn plain(lead: &'static str, error: &feeds::Error) -> Self {
+        Self { text: sentence(error), fault: Fault::of_feed(lead, error) }
+    }
+
+    /// On one line, with a way to report it.
+    fn line(self, id: &'static str) -> gpui::Div {
+        div()
+            .min_w_0()
+            .flex()
+            .gap(px(10.))
+            .child(div().min_w_0().truncate().text_color(night::warning()).child(self.text))
+            .children(self.fault.map(|fault| report::link(id, fault)))
+    }
 }
 
 /// The programmes to keep: enough for a guide of the week, and for what has just been on.
@@ -428,7 +458,7 @@ impl Live {
                     }
                     Err(error) => {
                         log::error!("channels: {error}");
-                        this.trouble = Some(sentence(&error));
+                        this.trouble = Some(Trouble::plain("The channels could not be read.", &error));
                     }
                 }
                 cx.notify();
@@ -525,7 +555,7 @@ impl Live {
             let done = work.await;
             _ = this.update(cx, |this, cx| {
                 this.doing = None;
-                this.trouble = done.err().map(|e| format!("Not everything was refreshed. {}", sentence(&e)).into());
+                this.trouble = done.err().map(|e| Trouble::of("Not everything was refreshed.", &e));
                 this.read(false, cx);
             });
         })
@@ -549,7 +579,8 @@ impl Live {
                     }
                     Err(error) => {
                         if let Some(form) = &mut this.form {
-                            (form.busy, form.trouble) = (false, Some(sentence(&error)));
+                            (form.busy, form.trouble) =
+                                (false, Some(Trouble::plain("The playlist was not added.", &error)));
                         }
                     }
                 }
@@ -578,7 +609,7 @@ impl Live {
                 match done {
                     Ok(_) => this.read(false, cx),
                     Err(error) => {
-                        this.trouble = Some(format!("The TV guide was not added. {}", sentence(&error)).into());
+                        this.trouble = Some(Trouble::of("The TV guide was not added.", &error));
                         cx.notify();
                     }
                 }
@@ -607,7 +638,7 @@ impl Live {
         cx.spawn(async move |this, cx| {
             let done = work.await;
             _ = this.update(cx, |this, cx| {
-                this.trouble = done.err().map(|e| sentence(&e));
+                this.trouble = done.err().map(|e| Trouble::plain("The playlist was not removed.", &e));
                 this.read(false, cx);
             });
         })
@@ -647,7 +678,7 @@ impl Live {
         cx.spawn(async move |this, cx| {
             if let Err(error) = work.await {
                 _ = this.update(cx, |this, cx| {
-                    this.trouble = Some(format!("The favourite was not saved. {}", sentence(&error)).into());
+                    this.trouble = Some(Trouble::of("The favourite was not saved.", &error));
                     cx.notify();
                 });
             }
@@ -1078,9 +1109,10 @@ impl Live {
 
     /// What runs, or what went wrong.
     fn note(&self) -> Option<gpui::Div> {
-        let note = self.trouble.clone().map(|t| (t, night::warning()));
-        let (text, color) = note.or_else(|| self.doing.clone().map(|d| (d, night::muted())))?;
-        Some(div().min_w_0().truncate().body(14.).text_color(color).child(text))
+        if let Some(trouble) = self.trouble.clone() {
+            return Some(trouble.line("report-note").body(14.));
+        }
+        Some(div().min_w_0().truncate().body(14.).text_color(night::muted()).child(self.doing.clone()?))
     }
 
     /// Instead of the channels, when there are none.
@@ -1344,7 +1376,7 @@ impl Live {
                     .text_color(night::muted())
                     .child("Add an M3U playlist or an Xtream login. Bunker brings no channels of its own."),
             )
-            .children(self.trouble.clone().map(|t| div().medium(14.).text_color(night::warning()).child(t)))
+            .children(self.trouble.clone().map(|t| t.line("report-note").medium(14.)))
             .child(
                 look::action("first-playlist", "Add a playlist", true)
                     .on_click(cx.listener(|this, _, window, cx| this.open_form(window, cx))),

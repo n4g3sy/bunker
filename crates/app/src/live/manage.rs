@@ -5,7 +5,7 @@ use feeds::{Origin, Place, Store};
 use gpui::{AnyElement, Context, Window};
 
 use super::add::{Changes, Form, Wanted};
-use super::{Live, Playlist, list, sentence, week};
+use super::{Live, Playlist, Trouble, list, week};
 use crate::i18n::tr;
 
 /// A guide, and where it comes from.
@@ -161,7 +161,8 @@ impl Live {
                     }
                     Err(error) => {
                         if let Some(form) = &mut this.form {
-                            (form.busy, form.trouble) = (false, Some(sentence(&error)));
+                            (form.busy, form.trouble) =
+                                (false, Some(Trouble::plain("The playlist was not changed.", &error)));
                         }
                     }
                 }
@@ -194,7 +195,7 @@ impl Live {
 
     /// What runs or went wrong, as words.
     pub fn says(&self) -> Option<(gpui::SharedString, bool)> {
-        self.trouble.clone().map(|t| (t, true)).or_else(|| self.doing.clone().map(|d| (d, false)))
+        self.trouble.clone().map(|t| (t.text, true)).or_else(|| self.doing.clone().map(|d| (d, false)))
     }
 
     #[cfg(test)]

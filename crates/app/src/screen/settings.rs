@@ -21,6 +21,7 @@ use crate::data::{capital, language};
 use crate::i18n::{count, tr};
 use crate::knob::{Knob, PICTURE, STYLE};
 use crate::live::look::press;
+use crate::report;
 use crate::settings::{AHEAD, MULTIVIEW, NEXT, Settings, Show};
 use crate::update::{self, Update, Way};
 
@@ -73,6 +74,14 @@ const TRAILERS: [(&str, &str); 3] = [
         "For Chrome, Helium and similar browsers, yt-dlp also needs the python-secretstorage package.",
     ),
 ];
+
+/// What happens after the button.
+const REPORTS: (&str, &str) = (
+    "Un rapport s’ouvre sur GitHub dans ton navigateur, avec la version de Bunker, ta distribution, ton bureau et ta \
+     carte graphique. Rien n’est publié avant que tu l’envoies. Les listes, adresses et identifiants n’y sont jamais.",
+    "A report opens on GitHub in your browser, with your Bunker version, distro, desktop and graphics card filled in. \
+     Nothing is posted until you submit it. Bunker never adds your playlists, addresses or logins.",
+);
 
 /// What the settings page needs besides the settings themselves.
 pub(super) struct Page {
@@ -385,6 +394,20 @@ impl Screen {
                     cx,
                 )
             },
+            Line {
+                name: tr("Accès anticipé", "Early access").into(),
+                note: Some(
+                    tr("Bunker est récent : il reste des défauts", "Bunker is new, so some things may still break")
+                        .into(),
+                ),
+                control: Some(
+                    Button::new("report-problem", Look::Tile)
+                        .small()
+                        .label(tr("Signaler un problème", "Report a problem"))
+                        .on_click(|_, window, cx| report::open(None, window, cx))
+                        .into_any_element(),
+                ),
+            },
         ]
     }
 
@@ -478,7 +501,11 @@ impl Screen {
                 if let Some(Err(error)) = sent {
                     log::warn!("a habit was not kept: {error}");
                     this.set(|s| apply_habit(s, key, &known), window, cx);
-                    this.complain(tr("Silo n’a pas enregistré. Réessaie.", "Silo did not save it. Try again."), cx);
+                    this.silo_failed(
+                        tr("Silo n’a pas enregistré. Réessaie.", "Silo did not save it. Try again."),
+                        &error,
+                        cx,
+                    );
                 }
             });
         })
@@ -570,6 +597,10 @@ impl Screen {
                     .child(title(tr("Interface", "Interface")).pt(px(16.)));
             }
             page = page.child(card(self.lines(cx)));
+            if here == ABOUT {
+                page =
+                    page.child(div().px(px(4.)).body(13.5).text_color(night::muted()).child(tr(REPORTS.0, REPORTS.1)));
+            }
             if here == NOTICES {
                 let note = tr(
                     "Les alertes arrivent tant que Bunker est ouvert, même réduit ou derrière une autre fenêtre. Rien \

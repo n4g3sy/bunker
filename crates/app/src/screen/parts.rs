@@ -12,6 +12,7 @@ use super::Screen;
 use crate::data;
 use crate::i18n::tr;
 use crate::layout::{self, LEFT, RIGHT};
+use crate::report;
 use crate::state::{Page, View};
 
 pub(super) const RAIL: [(&str, &str, &str); 9] = [
@@ -434,7 +435,13 @@ impl Screen {
         let opacity = fade("notice", show && self.trouble.is_none(), window, cx);
         let said = fade("trouble", self.trouble.is_some(), window, cx);
         if self.trouble.is_some() || said >= 0.02 {
-            return Some(self.bar(said, self.said.clone(), None, cx));
+            let report = self.fault.clone().map(|fault| {
+                Button::new("report", Look::Tile)
+                    .small()
+                    .label(tr("Signaler", "Report this"))
+                    .on_click(move |_, window, cx| report::open(Some(&fault), window, cx))
+            });
+            return Some(self.bar(said, self.said.clone(), report, cx));
         }
         if opacity < 0.02 {
             return None;

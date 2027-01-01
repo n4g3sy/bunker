@@ -30,6 +30,7 @@ use crate::layout::{self, Box2};
 use crate::meter;
 use crate::pictures;
 use crate::play::{self, Load, Order, Place, Refusal, Told, Window as Reach, Worth};
+use crate::report::Fault;
 use crate::settings::Sight;
 use crate::state::{State, Tab, View};
 use crate::timeline::Timeline;
@@ -793,7 +794,7 @@ impl Screen {
                             log::error!("no player: {error}");
                             this.close_film(window, cx);
                             let text = tr("La vidéo ne démarre pas sur ce PC.", "Video does not start on this PC.");
-                            this.complain(text, cx);
+                            this.fail(Fault::new(text), cx);
                         }
                     });
                 });
@@ -1032,7 +1033,7 @@ impl Screen {
         if p.local() || p.tries.0 > TRIES {
             let text = tr("La lecture s’est arrêtée : ce fichier ne se lit pas.", "Playback stopped: unreadable file.");
             self.close_film(window, cx);
-            return self.complain(text, cx);
+            return self.fail(Fault::coded(text, why), cx);
         }
         (p.seeking, p.waiting, p.moved) = (Some(at), true, Instant::now());
         // Before the first picture this way of playing does not work. After it, the connection was cut.
@@ -1063,7 +1064,10 @@ impl Screen {
                 }
                 p.search = Search::No;
                 let place = p.let_go();
-                self.complain(tr("Silo n’a pas pu changer la lecture.", "Silo could not change the playback."), cx);
+                self.fail(
+                    Fault::new(tr("Silo n’a pas pu changer la lecture.", "Silo could not change the playback.")),
+                    cx,
+                );
                 if let Some(at) = place {
                     self.seek_here(at, false, cx);
                 }
@@ -1081,8 +1085,15 @@ impl Screen {
                 {
                     return cx.notify();
                 }
+                let fault = match &refusal {
+                    Refusal::Offline => None,
+                    // The file is gone from the server.
+                    Refusal::Server(reason) if reason.starts_with("source_") => None,
+                    Refusal::Server(reason) => Some(Fault::coded(text, reason)),
+                    Refusal::Other => Some(Fault::new(text)),
+                };
                 self.close_film(window, cx);
-                self.complain(text, cx);
+                self.complain_with(text, fault, cx);
             }
             Told::Gone { paused_too_long } => {
                 // Asked again when the user comes back.
@@ -1098,7 +1109,7 @@ impl Screen {
             }
             Told::NoSubtitle => {
                 (p.subtitle, p.search) = (Subtitle::Nothing, Search::No);
-                self.complain(tr("Ces sous-titres ne viennent pas.", "These subtitles cannot be fetched."), cx);
+                self.fail(Fault::new(tr("Ces sous-titres ne viennent pas.", "These subtitles cannot be fetched.")), cx);
             }
             Told::Found(found) => p.search = Search::Found(found),
         }
@@ -1615,7 +1626,7 @@ impl Screen {
                 }
                 Err(error) => {
                     log::error!("an image cannot be kept: {error}");
-                    this.complain(tr("L’image ne s’enregistre pas.", "The image cannot be saved."), cx);
+                    this.fail(Fault::new(tr("L’image ne s’enregistre pas.", "The image cannot be saved.")), cx);
                 }
             });
         })

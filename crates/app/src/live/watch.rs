@@ -22,6 +22,7 @@ use super::{Live, Told};
 use crate::desktop::Now;
 use crate::engine::Engine;
 use crate::heap;
+use crate::report::{self, Fault};
 use crate::screen::Seen;
 use crate::settings::Sight;
 
@@ -72,6 +73,8 @@ pub struct Watch {
     moved: Instant,
     pub full: bool,
     again: Task<()>,
+    /// Once it is lost, when it can be a fault of the app.
+    fault: Option<Fault>,
 }
 
 /// How long to wait before the channel is asked for again.
@@ -123,6 +126,7 @@ impl Live {
             moved: Instant::now(),
             full,
             again: Task::ready(()),
+            fault: None,
         });
         self.hot = self.shown.iter().position(|k| *k == channel);
         self.guide.at = None;
@@ -152,6 +156,7 @@ impl Live {
                                 log::error!("no player: {error}");
                                 if let Some(watch) = &mut this.watch {
                                     watch.stage = Stage::Lost;
+                                    watch.fault = Some(Fault::new("Video does not start on this PC."));
                                 }
                             }
                         }
@@ -236,6 +241,7 @@ impl Live {
         log::info!("the channel stopped, try {}: {}", watch.tries, tv_safe(why));
         let Some(wait) = pause(watch.tries) else {
             watch.stage = Stage::Lost;
+            watch.fault = Fault::of_channel("A channel does not play.", why);
             return self.tell_desktop(cx);
         };
         watch.tries += 1;
@@ -560,6 +566,8 @@ impl Live {
             let _dark = night::on_side(false);
             super::look::action("again", "Try again", false).on_click(cx.listener(|this, _, _, cx| this.insist(cx)))
         });
+        let fault = watch.fault.clone().filter(|_| watch.stage == Stage::Lost);
+        let report = fault.map(|fault| report::link("report-channel", fault).text_color(film::ink()));
         let panel = div()
             .flex()
             .items_center()
@@ -571,6 +579,7 @@ impl Live {
             .medium(15.)
             .text_color(film::ink())
             .child(text)
+            .children(report)
             .children(again);
         Some(div().absolute().inset_0().flex().items_center().justify_center().child(panel).into_any_element())
     }
