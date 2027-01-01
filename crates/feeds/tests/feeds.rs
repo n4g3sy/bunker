@@ -7,7 +7,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use feeds::store::{Hidden, Key, Rules, Word};
+use feeds::store::{Hidden, Key, Listed, Rules, Word};
 use feeds::xtream::{self, Login};
 use feeds::{Error, Origin, Place, Refreshed, Store, refresh};
 use flate2::Compression;
@@ -342,6 +342,34 @@ fn what_is_hidden_is_kept_and_goes_with_its_playlist() {
 }
 
 #[test]
+fn an_order_is_kept_list_by_list_and_goes_with_its_playlist() {
+    let dir = Dir::new("order");
+    let mut store = Store::open(&dir.db()).unwrap();
+    let add = |store: &Store| store.add("Mine", &Origin::Playlist(Place::File("l".into()))).unwrap();
+    let (id, other) = (add(&store), add(&store));
+    let keys = |names: &[&str]| -> Arc<[Key]> {
+        names.iter().map(|n| Key { name: (*n).into(), guide: String::new(), nth: 1 }).collect()
+    };
+    let sport = Listed::Group("Sport".into());
+    let (groups, channels) = (keys(&["Sport", "News"]), keys(&["Golf", "Cricket", "Afl"]));
+    let lists = [
+        (Listed::Groups, Some(groups)),
+        (sport.clone(), Some(keys(&["Golf"]))),
+        (Listed::Group("News".into()), Some(keys(&["One"]))),
+        (Listed::Favourites, Some(keys(&["Two", "One"]))),
+    ];
+    store.put_order(id, &lists).unwrap();
+    store.put_order(id, &[(sport.clone(), Some(channels.clone())), (Listed::Groups, None)]).unwrap();
+    store.put_channels(id, &tv::playlist::parse(LIST), &feeds::fetch::Version::default()).unwrap();
+    let order = Store::open(&dir.db()).unwrap().order(id).unwrap();
+    assert_eq!((order.len(), &order[&sport]), (3, &channels));
+    assert_eq!(order[&Listed::Favourites], keys(&["Two", "One"]));
+    assert!(store.order(other).unwrap().is_empty());
+    store.remove(id).unwrap();
+    assert!(store.order(id).unwrap().is_empty());
+}
+
+#[test]
 fn groups_that_come_later_are_hidden_when_asked() {
     let mut hidden = Hidden { rules: Rules { fresh: true, ..Rules::default() }, ..Hidden::default() };
     assert!(hidden.meet(["News", "Sport"].into_iter()));
@@ -355,12 +383,15 @@ fn groups_that_come_later_are_hidden_when_asked() {
 }
 
 #[test]
-fn a_file_from_before_the_hidden_channels_gets_their_tables() {
+fn a_file_from_before_the_later_tables_gets_them() {
     let dir = Dir::new("older");
     drop(Store::open(&dir.db()).unwrap());
     let sql = rusqlite::Connection::open(dir.db()).unwrap();
-    sql.execute_batch("DROP TABLE hidden_group; DROP TABLE hidden_channel; DROP TABLE hidden_rule").unwrap();
-    assert_eq!(Store::open(&dir.db()).unwrap().hidden(1).unwrap(), Hidden::default());
+    sql.execute_batch("DROP TABLE hidden_group; DROP TABLE hidden_channel; DROP TABLE hidden_rule; DROP TABLE placed")
+        .unwrap();
+    let store = Store::open(&dir.db()).unwrap();
+    assert_eq!(store.hidden(1).unwrap(), Hidden::default());
+    assert!(store.order(1).unwrap().is_empty());
 }
 
 #[test]
