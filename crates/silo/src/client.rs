@@ -44,6 +44,8 @@ struct Session {
 #[derive(Clone)]
 pub struct Client {
     http: reqwest::Client,
+    /// For what may start a conversion.
+    patient: reqwest::Client,
     base: Url,
     session: Arc<Session>,
     profile: Option<Proof>,
@@ -96,7 +98,13 @@ pub fn origin(typed: &str) -> Vec<Url> {
     parse(format!("https://{typed}")).into_iter().chain(plain).collect()
 }
 
-fn http() -> Result<reqwest::Client> {
+/// How long the server may be silent.
+const SILENCE: Duration = Duration::from_secs(20);
+/// The same when it has to convert a film first: it gives FFmpeg 30 seconds for the start, and stops it when nobody
+/// waits any more.
+const CONVERSION: Duration = Duration::from_secs(45);
+
+fn http(silence: Duration) -> Result<reqwest::Client> {
     // The session must not follow a redirection to somebody else.
     let policy = reqwest::redirect::Policy::custom(|attempt| {
         let same = attempt.previous().last().is_some_and(|from| from.origin() == attempt.url().origin());
@@ -105,7 +113,7 @@ fn http() -> Result<reqwest::Client> {
     reqwest::Client::builder()
         .user_agent(concat!("Bunker/", env!("CARGO_PKG_VERSION")))
         .connect_timeout(Duration::from_secs(6))
-        .read_timeout(Duration::from_secs(20))
+        .read_timeout(silence)
         .redirect(policy)
         .build()
         .map_err(|error| Error::Unexpected(error.to_string()))
@@ -114,7 +122,7 @@ fn http() -> Result<reqwest::Client> {
 impl Client {
     /// Finds the server behind what was typed. HTTPS first.
     pub async fn discover(typed: &str) -> Result<(Url, SystemInfo)> {
-        let http = http()?;
+        let http = http(SILENCE)?;
         let mut last = Error::NotSilo;
         for base in origin(typed) {
             let answer = http.get(format!("{base}api/v2/system/info")).send().await;
@@ -145,7 +153,7 @@ impl Client {
             refreshing: tokio::sync::Mutex::new(()),
             keep: Box::new(keep),
         };
-        Ok(Self { http: http()?, base, session: Arc::new(session), profile })
+        Ok(Self { http: http(SILENCE)?, patient: http(CONVERSION)?, base, session: Arc::new(session), profile })
     }
 
     pub fn base(&self) -> &Url {
@@ -210,6 +218,12 @@ impl Client {
 
     pub(crate) async fn post<T: DeserializeOwned>(&self, path: &str, body: &impl Serialize) -> Result<T> {
         let answer = self.send(As::Profile, false, || self.http.post(self.url(path)).json(body)).await?;
+        Ok(answer.json().await?)
+    }
+
+    /// For what the server only answers once it converted the start of a film.
+    pub(crate) async fn post_patiently<T: DeserializeOwned>(&self, path: &str, body: &impl Serialize) -> Result<T> {
+        let answer = self.send(As::Profile, false, || self.patient.post(self.url(path)).json(body)).await?;
         Ok(answer.json().await?)
     }
 
@@ -367,6 +381,22 @@ async fn checked(answer: Response) -> Result<Response> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// With shorter times than the real ones.
+    #[tokio::test]
+    async fn only_a_conversion_is_waited_for() {
+        let mock = mock_silo::Mock::start(mock_silo::Options::default()).unwrap();
+        let mut client = Client::new(Url::parse(&mock.url()).unwrap(), None, None, || {}).unwrap();
+        client.sign_in(mock_silo::USERNAME, mock_silo::PASSWORD).await.unwrap();
+        client.http = http(Duration::from_millis(300)).unwrap();
+        mock.set_slow(Some(Duration::from_millis(900)));
+        let body = serde_json::json!({});
+        let usual = client.post::<serde_json::Value>("/playback/start", &body).await;
+        assert!(matches!(usual, Err(Error::Offline)));
+        // The mock does not take an empty question, but it is heard.
+        let patient = client.post_patiently::<serde_json::Value>("/playback/start", &body).await;
+        assert!(matches!(patient, Ok(_) | Err(Error::Refused { .. })));
+    }
 
     #[test]
     fn an_address_is_completed() {

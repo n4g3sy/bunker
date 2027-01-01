@@ -15,7 +15,7 @@ use reqwest::Method;
 use reqwest::header::RANGE;
 use serde_json::{Value, json};
 use silo::playback::{Again, Attempt, Decoder, Machine, Opened, PROGRESSIVE, Wanted, uuid};
-use silo::types::{ItemDetail, ProgressSyncItem};
+use silo::types::{ItemDetail, ProgressSyncItem, SubtitlePreferenceUpdate, SubtitleSignatureUpdate};
 use silo::{Change, Client, Poll, Proof, Tokens, Url};
 use tokio::sync::OnceCell;
 
@@ -824,6 +824,25 @@ async fn everything_else_the_app_reads_is_readable() {
     assert!(matches!(whole, silo::Error::Refused { status: 404, .. }), "{whole}");
     serde_json::from_value::<ItemDetail>(client.item(&series.content_id).await.unwrap()).unwrap();
     client.watch(&episodes[0].content_id).await.unwrap();
+
+    // The subtitles of an episode are found again in the next one by what describes them.
+    let signature = SubtitleSignatureUpdate {
+        source: "embedded".into(),
+        language: Some("eng".into()),
+        codec: Some("subrip".into()),
+        label: Some("English (SDH)".into()),
+        forced: false,
+        hearing_impaired: true,
+    };
+    let wanted = SubtitlePreferenceUpdate {
+        subtitle_track_index: 1,
+        subtitle_language: Some("eng".into()),
+        subtitle_mode: Some("always".into()),
+        track_signature: Some(signature),
+    };
+    client.prefer_subtitle(&series.content_id, &wanted).await.unwrap();
+    let kept = client.watch(&episodes[1].content_id).await.unwrap().effective_subtitle_track_signature.unwrap();
+    assert_eq!((kept.label.as_deref(), kept.forced, kept.hearing_impaired), (Some("English (SDH)"), false, true));
 
     let detail: ItemDetail = serde_json::from_value(client.item(&film.id).await.unwrap()).unwrap();
     let actor = detail.cast.iter().find(|c| c.name == "Ada Quill").unwrap();
