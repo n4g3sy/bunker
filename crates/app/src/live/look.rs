@@ -84,7 +84,8 @@ impl RenderOnce for Popping {
 
 /// A button with words.
 pub fn action(id: &'static str, label: &'static str, main: bool) -> Stateful<Div> {
-    let (back, over) = if main { (night::blue(), night::blue()) } else { (night::control(), night::raised()) };
+    let (back, over) = if main { (night::accent(), night::accent()) } else { (night::control(), night::raised()) };
+    let ink = if main { night::on_accent() } else { night::ink() };
     press(id, label)
         .h(px(if main { 46. } else { 42. }))
         .px(px(18.))
@@ -97,8 +98,53 @@ pub fn action(id: &'static str, label: &'static str, main: bool) -> Stateful<Div
         .hover(move |s| s.bg(over))
         .medium(14.5)
         .font_weight(FontWeight::SEMIBOLD)
-        .text_color(night::ink())
+        .text_color(ink)
         .child(label)
+}
+
+/// A choice between a few words that share the whole width. The light part goes from one to the other.
+pub fn pills(
+    items: &[(&'static str, &'static str)],
+    chosen: usize,
+    back: Rgba,
+    window: &mut Window,
+    cx: &mut App,
+    on_pick: impl Fn(usize, &mut Window, &mut App) + Clone + 'static,
+) -> Div {
+    let part = 1. / items.len().max(1) as f32;
+    let id = SharedString::from(format!("{}-at", items.first().map_or("pills", |i| i.0)));
+    let at = use_spring(id, chosen as f32, Tune::PANEL, window, cx);
+    let light = div().absolute().inset_0().p(px(4.)).child(
+        div().relative().size_full().child(
+            div()
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .left(gpui::relative(part * at))
+                .w(gpui::relative(part))
+                .rounded(px(10.))
+                .bg(night::ink()),
+        ),
+    );
+    let items = items.iter().enumerate().map(|(k, (id, label))| {
+        let under = (1. - (at - k as f32).abs()).clamp(0., 1.);
+        let pick = on_pick.clone();
+        press(*id, *label)
+            .role(gpui::accesskit::Role::RadioButton)
+            .flex_1()
+            .h(px(38.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(10.))
+            .medium(14.)
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(mix(night::muted(), night::bg(), under))
+            .child(*label)
+            .on_click(move |_, window, cx| pick(k, window, cx))
+    });
+    let items: Vec<_> = items.collect();
+    div().relative().flex().p(px(4.)).rounded(px(13.)).bg(back).child(light).children(items)
 }
 
 /// A field to search with.
@@ -167,8 +213,8 @@ impl RenderOnce for Switch {
             .h(px(24.))
             .flex_none()
             .rounded_full()
-            .bg(mix(night::control(), night::blue(), full))
-            .child(knob.bg(mix(night::faint(), night::ink(), full)))
+            .bg(mix(night::control(), night::accent(), full))
+            .child(knob.bg(mix(night::faint(), night::on_accent(), full)))
     }
 }
 

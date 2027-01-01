@@ -4,8 +4,8 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Context, FontWeight, MouseButton, MouseDownEvent, ScrollHandle, Window, div, point, px, rgba};
 use jiff::Span;
 use jiff::civil::Date;
-use ui::theme::{Theme, Type};
-use ui::{art, night};
+use ui::theme::{Type, theme};
+use ui::{art, night, night::film};
 
 use super::Screen;
 use super::front::{EDGE, Shown};
@@ -185,7 +185,7 @@ impl Screen {
                     .child(div().heading(20., "Geist T18").text_color(night::ink()).child(day_name(day.date, today)))
                     .child(div().pt(px(3.)).body(14.).text_color(night::muted()).child(day_date(day.date, today)))
                     .when(day.date == today, |d| {
-                        d.child(div().mt(px(3.)).size(px(7.)).rounded_full().bg(night::blue()))
+                        d.child(div().mt(px(3.)).size(px(7.)).rounded_full().bg(night::accent()))
                     });
                 let lines = day.things.chunks(columns).enumerate().map(|(n, things)| {
                     let near = shown.near(top + DAY_HEAD + n as f32 * row, row);
@@ -287,10 +287,14 @@ impl Screen {
             .items_center()
             .justify_center()
             .rounded(px(14.))
-            .when(now, |d| d.bg(night::blue()))
+            .when(now, |d| d.bg(night::accent()))
             .medium(15.)
             .font_weight(FontWeight::SEMIBOLD)
-            .text_color(if past { night::muted() } else { night::ink() })
+            .text_color(match now {
+                true => night::on_accent(),
+                false if past => night::muted(),
+                false => night::ink(),
+            })
             .child(date.day().to_string());
         // The month is said where it starts, and on the first day of the page.
         let month = (date.day() == 1 || date == self.calendar.start).then(|| month_name(date));
@@ -322,7 +326,7 @@ impl Screen {
 
     fn entry(&self, k: usize, thing: &Thing, width: f32, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let image = thing.art.as_ref().and_then(|a| art::get(a, DECODED.0, DECODED.1, window, cx));
-        let picture = div().flex_none().w(px(STAMP.0)).h(px(STAMP.1)).child(art::cover(image, 7., &Theme::dark()));
+        let picture = div().flex_none().w(px(STAMP.0)).h(px(STAMP.1)).child(art::cover(image, 7., &theme(cx)));
         let note =
             |text: String| div().body(12.).line_height(px(15.)).text_color(night::muted()).truncate().child(text);
         let words = div()
@@ -384,14 +388,13 @@ impl Screen {
             (false, true) => vec![thing.note.clone()],
             (false, false) => vec![thing.note.clone(), thing.time.clone()],
         };
-        let picture =
-            div().relative().w(px(w)).h(px(h)).child(art::cover(image, 14., &Theme::dark())).children(name).when(
-                thing.progress > 0.,
-                |d| {
-                    let share = line(thing.progress, 4., night::track(), night::ink());
-                    d.child(div().absolute().left(px(10.)).right(px(10.)).bottom(px(10.)).child(share))
-                },
-            );
+        let picture = div().relative().w(px(w)).h(px(h)).child(art::cover(image, 14., &theme(cx))).children(name).when(
+            thing.progress > 0.,
+            |d| {
+                let share = line(thing.progress, 4., film::track(), film::ink());
+                d.child(div().absolute().left(px(10.)).right(px(10.)).bottom(px(10.)).child(share))
+            },
+        );
         let words = div()
             .pt(px(9.))
             .child(

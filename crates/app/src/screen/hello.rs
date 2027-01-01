@@ -37,24 +37,33 @@ pub(super) enum Step {
 
 pub(super) struct Hello {
     pub step: Step,
-    server: Option<Url>,
-    address: Entity<TextField>,
-    user: Entity<TextField>,
-    password: Entity<TextField>,
-    pin: Entity<TextField>,
-    waiting: Option<Waiting>,
-    profiles: Vec<Profile>,
+    pub server: Option<Url>,
+    pub address: Entity<TextField>,
+    pub user: Entity<TextField>,
+    pub password: Entity<TextField>,
+    pub pin: Entity<TextField>,
+    pub waiting: Option<Waiting>,
+    pub profiles: Vec<Profile>,
     /// The profile under the pointer or reached with the arrows.
     picked: Option<usize>,
-    chosen: Option<Who>,
+    pub chosen: Option<Who>,
+    /// The server that is left for another one. Giving up leads back to it.
+    before: Option<Before>,
+    /// It was asked from the settings: they come back if nothing changes.
+    from_settings: bool,
     /// The session ended and nobody signed in again: the step to go on with.
     pub ended: Option<Step>,
-    problem: Option<String>,
-    busy: bool,
+    pub problem: Option<String>,
+    pub busy: bool,
     entered: Entrance,
     /// What was asked to the server. Dropped when the user goes elsewhere.
     task: Option<Task<()>>,
     keeping: Task<()>,
+}
+
+struct Before {
+    client: Client,
+    session: Option<Session>,
 }
 
 /// A line of the panel and its height: the panel is as tall as what it holds, and moves when it changes.
@@ -83,6 +92,8 @@ impl Hello {
             profiles: Vec::new(),
             picked: None,
             chosen: None,
+            before: None,
+            from_settings: false,
             ended: None,
             problem: None,
             busy: false,
@@ -123,8 +134,14 @@ pub(super) fn host(server: &Url) -> String {
 impl Screen {
     /// Shows the sign-in from the step that makes sense.
     pub(super) fn greet(&mut self, step: Step, window: &mut Window, cx: &mut Context<Self>) {
+        if self.state.view != View::Hello {
+            self.hello.from_settings = self.state.page == crate::state::Page::Settings;
+        }
         self.state.view = View::Hello;
         self.state.close_drawer();
+        if self.settings.setting_up {
+            self.setup.show_silo();
+        }
         if let Some(account) = self.backend.as_ref().and_then(|b| b.account.as_ref()) {
             self.hello.server = account.server.as_ref().and_then(|s| Url::parse(s).ok());
             self.hello.chosen = account.profile.clone();
@@ -133,7 +150,44 @@ impl Screen {
         self.changed(cx);
     }
 
-    fn step(&mut self, step: Step, window: &mut Window, cx: &mut Context<Self>) {
+    /// Another server, or the same one at another address. The one of now stays until somebody signed in there.
+    pub(super) fn change_server(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.greet(Step::Server, window, cx);
+        if let Some(server) = &self.hello.server {
+            let address = host(server);
+            self.hello.address.update(cx, |field, cx| {
+                field.set_text(address, cx);
+                field.select_all(cx);
+            });
+        }
+    }
+
+    /// Nobody signed in on the other server.
+    pub(super) fn back_to_server(&mut self, cx: &mut Context<Self>) {
+        let Some(before) = self.hello.before.take() else { return };
+        let server = before.client.base().clone();
+        if let Some(backend) = &mut self.backend {
+            match backend.connect(server.clone(), before.session) {
+                Ok(_) => backend.serve(),
+                Err(error) => log::warn!("the server of before: {error}"),
+            }
+        }
+        self.hello.server = Some(server);
+        self.keep_session(cx);
+    }
+
+    /// Somebody signed in elsewhere: the session of before is over, there and in the keyring.
+    fn leave_before(&mut self, now: Option<&Url>, cx: &mut Context<Self>) {
+        let Some(before) = self.hello.before.take().filter(|b| Some(b.client.base()) != now) else { return };
+        let Some(backend) = &self.backend else { return };
+        if backend.session_file().is_none() {
+            cx.delete_credentials(before.client.base().as_ref()).detach();
+        }
+        let left = backend.run(async move { tokio::time::timeout(SIGN_OUT, before.client.sign_out()).await.is_ok() });
+        cx.background_executor().spawn(async move { _ = left.await }).detach();
+    }
+
+    pub(super) fn step(&mut self, step: Step, window: &mut Window, cx: &mut Context<Self>) {
         let hello = &mut self.hello;
         (hello.step, hello.problem, hello.busy, hello.task) = (step, None, false, None);
         hello.entered = Entrance::now();
@@ -239,7 +293,7 @@ impl Screen {
         match self.hello.step {
             Step::Password => self.step(Step::Browser, window, cx),
             Step::Pin if !self.hello.profiles.is_empty() => self.step(Step::Profiles, window, cx),
-            _ if self.library.titles.is_empty() && !watched => {
+            _ if self.library.titles.is_empty() && !watched && self.hello.before.is_none() => {
                 // The list may have failed to load: there has to be a way out.
                 if matches!(self.hello.step, Step::Browser | Step::Profiles) {
                     self.step(Step::Server, window, cx);
@@ -247,8 +301,12 @@ impl Screen {
             }
             _ => {
                 self.drop_waiting();
+                self.back_to_server(cx);
                 self.state.view = View::Home;
                 self.motion.restart();
+                if std::mem::take(&mut self.hello.from_settings) {
+                    self.go(crate::state::Page::Settings, window, cx);
+                }
                 self.changed(cx);
             }
         }
@@ -259,6 +317,12 @@ impl Screen {
         let work = async move { Client::discover(&typed).await };
         self.ask(work, window, cx, |this, (server, info), window, cx| {
             log::info!("Silo {}", info.server_version);
+            let watched = |b: &&mut crate::backend::Backend| b.account.as_ref().is_some_and(|a| a.profile.is_some());
+            if this.hello.before.is_none() {
+                let before = this.backend.as_mut().filter(watched);
+                let before = before.and_then(|b| Some(Before { client: b.client.clone()?, session: b.session() }));
+                this.hello.before = before;
+            }
             let connected = this.backend.as_mut().map(|b| b.connect(server.clone(), None));
             if let Some(Err(error)) = connected {
                 this.hello.problem = Some(explain(&error));
@@ -402,7 +466,7 @@ impl Screen {
         }));
     }
 
-    fn choose(&mut self, profile: Profile, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn choose(&mut self, profile: Profile, window: &mut Window, cx: &mut Context<Self>) {
         self.hello.chosen = Some(Who { id: profile.id.clone(), name: profile.name });
         if profile.has_pin {
             self.hello.pin.update(cx, |field, cx| field.set_text("", cx));
@@ -429,8 +493,15 @@ impl Screen {
         });
     }
 
+    /// Somebody is signed in, here or on the server of before.
+    pub(super) fn is_known(&self) -> bool {
+        let account = self.backend.as_ref().and_then(|b| b.account.as_ref());
+        account.is_some_and(|a| a.server.is_some() && a.profile.is_some())
+    }
+
     /// Only the files of this PC.
-    fn without_server(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn without_server(&mut self, cx: &mut Context<Self>) {
+        self.leave_before(None, cx);
         if let Some(backend) = &mut self.backend {
             backend.leave_server();
         }
@@ -442,6 +513,7 @@ impl Screen {
         if let Some(backend) = &mut self.backend {
             backend.enter(Account { server: Some(server.to_string()), profile: Some(who) }, Some(proof));
         }
+        self.leave_before(Some(&server), cx);
         self.keep_session(cx);
         self.arrive(cx);
     }
@@ -469,6 +541,8 @@ impl Screen {
         self.state.page = crate::state::Page::Home;
         self.motion.restart();
         self.read_key(cx);
+        self.setup.arrived(self.client().is_some());
+        self.look_for_extras(cx);
         self.changed(cx);
     }
 
@@ -482,8 +556,11 @@ impl Screen {
     pub(super) fn resume_session(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(backend) = &self.backend else { return };
         let server = match &backend.account {
-            None => return self.greet(Step::Server, window, cx),
-            Some(Account { server: None, .. }) => return self.read_key(cx),
+            None => return self.begin_setup(window, cx),
+            Some(Account { server: None, .. }) => {
+                self.resume_setup(window, cx);
+                return self.read_key(cx);
+            }
             Some(Account { server: Some(server), .. }) => server.clone(),
         };
         let from_file = backend.session_file().map(|file| std::fs::read(file).ok());
@@ -514,6 +591,9 @@ impl Screen {
                         if let Some(backend) = &mut this.backend {
                             backend.serve();
                         }
+                        this.resume_setup(window, cx);
+                        this.look_for_extras(cx);
+                        cx.notify();
                     }
                     Some(Ok(_)) => {
                         this.greet(Step::Browser, window, cx);
@@ -654,22 +734,28 @@ impl Screen {
         };
         let server = hello.server.as_ref().map(host).unwrap_or_default();
         let mut lines = match hello.step {
-            Step::Server => vec![
-                title(tr("Ton serveur Silo", "Your Silo server").into()),
-                says(tr("L’adresse que tu ouvres dans ton navigateur.", "The address you open in your browser.")),
-                field(&hello.address),
-                main(tr("Continuer", "Continue"), cx),
-                (
-                    44.,
-                    Button::new("hello-pc", Look::Tile)
-                        .label(tr("Continuer sans serveur", "Continue without a server"))
-                        .wide()
-                        // Leaving the server while the session ends would leave the session in the keyring.
-                        .disabled(busy)
-                        .on_click(cx.listener(|this, _, _, cx| this.without_server(cx)))
-                        .into_any_element(),
-                ),
-            ],
+            Step::Server => {
+                let mut lines = vec![
+                    title(tr("Ton serveur Silo", "Your Silo server").into()),
+                    says(tr("L’adresse que tu ouvres dans ton navigateur.", "The address you open in your browser.")),
+                    field(&hello.address),
+                    main(tr("Continuer", "Continue"), cx),
+                ];
+                // Somebody signed in removes the server in the settings.
+                if !self.is_known() {
+                    lines.push((
+                        44.,
+                        Button::new("hello-pc", Look::Tile)
+                            .label(tr("Continuer sans serveur", "Continue without a server"))
+                            .wide()
+                            // Leaving the server while the session ends would leave the session in the keyring.
+                            .disabled(busy)
+                            .on_click(cx.listener(|this, _, _, cx| this.without_server(cx)))
+                            .into_any_element(),
+                    ));
+                }
+                lines
+            }
             Step::Browser => {
                 let mut lines = vec![title(server)];
                 match &hello.waiting {
@@ -721,7 +807,13 @@ impl Screen {
         lines
     }
 
-    fn profile_row(&self, i: usize, profile: &Profile, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn profile_row(
+        &self,
+        i: usize,
+        profile: &Profile,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let t = theme(cx);
         let grow =
             use_spring(("profile", i), if self.hello.picked == Some(i) { 1.05 } else { 1. }, Tune::PANEL, window, cx);

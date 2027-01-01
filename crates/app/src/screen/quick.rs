@@ -177,8 +177,8 @@ impl Screen {
         rows.push(row("info", tr("Fiche", "Details"), false, Deed::Page));
         if !self.offline {
             let wanted = match film.wanted {
-                true => tr("Retirer de la liste à voir", "Remove from watchlist"),
-                false => tr("À voir plus tard", "Add to watchlist"),
+                true => tr("Retirer de la liste à voir", "Remove from Watch later"),
+                false => tr("À voir plus tard", "Watch later"),
             };
             let seen = match film.seen {
                 true => tr("Marquer non vu", "Mark as not watched"),

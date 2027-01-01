@@ -9,7 +9,7 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Context, MouseButton, Task, Window, div, px, rgba};
 use player::{LoadRequest, PlayerEvent};
 use ui::anim::{ease_out, since, use_opening};
-use ui::night;
+use ui::night::film;
 use ui::theme::Type;
 
 use super::Screen;
@@ -325,14 +325,14 @@ impl Screen {
                 .items_center()
                 .justify_center()
                 .body(15.)
-                .text_color(night::muted())
+                .text_color(film::muted())
                 .child(text)
         });
-        let control = (night::control(), night::raised(), night::ink());
+        let control = (film::control(), film::raised(), film::ink());
         let (glyph, name) =
             if trailer.paused { ("play", tr("Lecture", "Play")) } else { ("pause", tr("Pause", "Pause")) };
         let time =
-            |at: f64| div().flex_none().body(14.).text_color(night::muted()).child(library::text::clock(at as f32));
+            |at: f64| div().flex_none().body(14.).text_color(film::muted()).child(library::text::clock(at as f32));
         let share = if trailer.length > 0. { (trailer.at / trailer.length) as f32 } else { 0. };
         let address = trailer.address.clone();
         let bar = div()
@@ -346,7 +346,7 @@ impl Screen {
                     .on_click(cx.listener(|this, _, _, cx| this.pause_trailer(cx))),
             )
             .child(time(trailer.at))
-            .child(div().flex_1().child(line(share, 3., night::control(), night::ink())))
+            .child(div().flex_1().child(line(share, 3., film::control(), film::ink())))
             .child(time(trailer.length))
             .child(action("trailer-out", tr("Dans le navigateur", "Open in browser"), false).on_click(cx.listener(
                 move |this, _, _, cx| {
@@ -364,7 +364,7 @@ impl Screen {
             .w(px(wide))
             .rounded(px(20.))
             .overflow_hidden()
-            .bg(night::card())
+            .bg(film::card())
             .occlude()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(

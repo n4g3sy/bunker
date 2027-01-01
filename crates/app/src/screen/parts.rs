@@ -144,7 +144,7 @@ impl Screen {
                         .disabled(self.offline)
                         .on_click(cx.listener(move |this, _, _, cx| this.mark(mark, cx)))
                 };
-                d.child(mark("later", "book", tr("À voir", "Watchlist"), film.wanted, Mark::Wanted))
+                d.child(mark("later", "book", tr("À voir plus tard", "Watch later"), film.wanted, Mark::Wanted))
                     .child(mark("seen", "check", tr("Vu", "Watched"), film.seen, Mark::Seen))
                     .child(mark("liked", "heart", tr("Favori", "Favourite"), film.liked, Mark::Liked))
                     .children(self.company_button(film, cx))

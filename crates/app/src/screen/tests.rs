@@ -11,10 +11,11 @@ use silo::downloads::Device;
 use silo::settings::{AUDIO_LANGUAGE, SUBTITLE_MODE};
 use silo::{Client, Proof, Url};
 
+use super::setup::Stage as SetupStage;
 use super::*;
 use crate::asked::{Leave, Stage};
 use crate::backend::{Account, Session, Who};
-use crate::settings::Show;
+use crate::settings::{Mode, Show};
 
 mod dated;
 mod player;
@@ -45,6 +46,13 @@ impl<'a> Walk<'a> {
     }
 
     fn start_with(options: Options, cx: &'a mut TestAppContext) -> Self {
+        let mut walk = Self::open(options, true, cx);
+        walk.until("the library is read", |s| s.whole && s.home.collections.len() > 6 && !s.home.requests.is_empty());
+        walk
+    }
+
+    /// The app, signed in or as it is the first time.
+    fn open(options: Options, known: bool, cx: &'a mut TestAppContext) -> Self {
         // The network has its own threads.
         cx.executor().allow_parking();
         let mock = Mock::start(options).unwrap();
@@ -59,10 +67,12 @@ impl<'a> Walk<'a> {
         let proof = Proof { id: PROFILE.into(), token: None };
         let client = client.acting_as(Some(proof.clone()));
         let session = Session { tokens: client.tokens().unwrap(), profile: Some(proof) };
-        std::fs::write(root.join("session.json"), serde_json::to_vec(&session).unwrap()).unwrap();
         let who = Who { id: PROFILE.into(), name: "Camille".into() };
         let account = Account { server: Some(url.into()), profile: Some(who) };
-        std::fs::write(root.join("data/account.json"), serde_json::to_vec(&account).unwrap()).unwrap();
+        if known {
+            std::fs::write(root.join("session.json"), serde_json::to_vec(&session).unwrap()).unwrap();
+            std::fs::write(root.join("data/account.json"), serde_json::to_vec(&account).unwrap()).unwrap();
+        }
         let (tell, news) = flume::unbounded();
         let backend = Backend::open_within(&root, tell).unwrap();
         cx.update(|cx| ui::art::init(Arc::new(|_: &Art| Err(artwork::Error::Missing)), cx));
@@ -70,9 +80,7 @@ impl<'a> Walk<'a> {
         let (screen, cx) = cx
             .add_window_view(|window, cx| Screen::new(Library::default(), Some((backend, news)), settings, window, cx));
         cx.simulate_resize(size(px(1440.), px(900.)));
-        let mut walk = Self { screen, cx, mock, client, wait, root };
-        walk.until("the library is read", |s| s.whole && s.home.collections.len() > 6 && !s.home.requests.is_empty());
-        walk
+        Self { screen, cx, mock, client, wait, root }
     }
 
     fn get<T>(&mut self, read: impl FnOnce(&Screen) -> T) -> T {
@@ -634,6 +642,15 @@ fn every_setting_does_something(cx: &mut TestAppContext) {
     // Last on the reduced ones, without which this test would wait for springs.
     w.choices("motion", 2, |s| s.reduced);
     w.choices("zoom", 3, |s| s.size);
+    for scheme in ui::Scheme::ALL.into_iter().rev() {
+        w.click(&format!("scheme-{}", scheme.id()));
+        assert_eq!(w.get(|s| s.settings.scheme()), scheme);
+    }
+    for (id, mode) in [("mode-auto", Mode::Auto), ("mode-light", Mode::Light), ("mode-dark", Mode::Dark)] {
+        w.click(id);
+        assert_eq!(w.get(|s| s.settings.mode), mode);
+        assert_eq!(ui::night::worn().bg, ui::Scheme::Bunker.palette(mode == Mode::Light).bg);
+    }
     let wide = w.get(|s| s.motion.frame.w);
     assert!((wide - 1440. / 1.15).abs() < 1., "{wide}");
     w.click("section-6");
@@ -670,10 +687,10 @@ fn the_account_can_be_left(cx: &mut TestAppContext) {
     w.click("change-profile");
     assert_eq!(w.get(|s| s.state.view), View::Hello);
     w.keys("escape");
-    w.at(View::Home, false, Page::Home);
-    w.click("go-settings");
-    w.click("section-4");
+    w.at(View::Home, true, Page::Settings);
     w.screen.update(w.cx, |s, _| s.left = Some(("a-film".into(), 2400.)));
+    w.click("sign-out");
+    assert_eq!(w.get(|s| s.state.view), View::Home, "it asks first");
     w.click("sign-out");
     w.until("the account is forgotten", |s| s.backend.as_ref().unwrap().account.is_none());
     assert!(w.get(|s| s.left.is_none()), "the next viewer would start where this one stopped");
@@ -858,4 +875,175 @@ fn a_poster_travels_to_its_page_and_back(cx: &mut TestAppContext) {
     w.screen.update_in(w.cx, |s, window, cx| s.calm_down(true, window, cx));
     w.click(&format!("wall-{first}"));
     assert!(w.get(|s| s.titled() && s.hop.is_none()));
+}
+
+const LIST: &str = "#EXTM3U\n\
+    #EXTINF:-1 tvg-id=\"one\" group-title=\"News\",One\nhttp://127.0.0.1:1/1\n\
+    #EXTINF:-1 tvg-id=\"two\" group-title=\"Sport\",Two\nhttp://127.0.0.1:1/2\n";
+
+impl Walk<'_> {
+    fn playlist(&self, name: &str) -> String {
+        let file = self.root.join(name);
+        std::fs::write(&file, LIST).unwrap();
+        file.to_str().unwrap().to_owned()
+    }
+
+    fn types(&mut self, text: &str) {
+        self.cx.simulate_input(text);
+        self.pass();
+    }
+
+    fn lists(&mut self) -> Vec<String> {
+        self.screen.read_with(self.cx, |s, cx| s.live.as_ref().map(|l| l.read(cx).names()).unwrap_or_default())
+    }
+
+    #[track_caller]
+    fn lists_become(&mut self, names: &[&str]) {
+        let started = Instant::now();
+        while self.lists() != names {
+            assert!(started.elapsed() < Duration::from_secs(20), "never: {names:?}, but {:?}", self.lists());
+            self.pass();
+        }
+        self.pass();
+    }
+
+    /// From the first question to the profile.
+    fn signs_in(&mut self) {
+        let url = self.mock.url();
+        self.types(&url);
+        self.keys("enter");
+        self.until("the server answers", |s| s.hello.step == hello::Step::Browser);
+        self.click("setup-skip");
+        self.types(mock_silo::USERNAME);
+        self.keys("tab");
+        self.types(mock_silo::PASSWORD);
+        self.keys("enter");
+        self.until("the profiles are there", |s| s.hello.step == hello::Step::Profiles);
+        self.keys("enter");
+        self.until("somebody is signed in", |s| s.setup.stage == SetupStage::More);
+    }
+}
+
+#[gpui::test]
+fn the_first_launch_sets_everything_up(cx: &mut TestAppContext) {
+    let mut w = Walk::open(Options::default(), false, cx);
+    w.until("the first question", |s| s.setup.on && s.state.view == View::Hello);
+    w.signs_in();
+    w.click("server-collections");
+    assert!(!w.get(|s| s.settings.server_collections));
+    w.click("server-collections");
+    w.until("what the server has is known", |s| s.setup.requests.is_some() && s.setup.ratings.is_some());
+    w.click("setup-main");
+    w.until("the channels are asked for", |s| s.setup.stage == SetupStage::Tv);
+    let file = w.playlist("list.m3u");
+    w.pass();
+    w.types(&file);
+    w.keys("enter");
+    w.until("the channels are there", |s| s.setup.stage == SetupStage::Found);
+    w.click("setup-choose");
+    assert!(w.cx.update(|_, cx| w.screen.read(cx).live.as_ref().unwrap().read(cx).is_choosing()));
+    w.keys("escape");
+    w.click("setup-main");
+    w.click("scheme-gruvbox");
+    w.click("mode-light");
+    w.click("setup-main");
+    assert_eq!(w.get(|s| s.setup.stage), SetupStage::Done);
+    // One step again, and back.
+    w.click("again-theme");
+    w.click("mode-dark");
+    w.click("setup-main");
+    w.click("setup-main");
+    w.at(View::Home, false, Page::Home);
+    assert!(w.get(|s| !s.setup.on && !s.settings.setting_up && s.settings.scheme() == ui::Scheme::Gruvbox));
+}
+
+#[gpui::test]
+fn the_setup_can_be_skipped(cx: &mut TestAppContext) {
+    let mut w = Walk::open(Options::default(), false, cx);
+    w.until("the first question", |s| s.setup.on && s.state.view == View::Hello);
+    for stage in [SetupStage::Tv, SetupStage::Theme] {
+        w.click("setup-skip");
+        assert_eq!(w.get(|s| s.setup.stage), stage);
+    }
+    w.keys("escape");
+    assert_eq!(w.get(|s| s.setup.stage), SetupStage::Tv);
+    w.click("setup-skip");
+    w.keys("enter enter");
+    w.at(View::Home, false, Page::Home);
+    assert!(w.get(|s| !s.setup.on));
+}
+
+#[gpui::test]
+fn the_playlists_change_in_the_settings_and_everything_can_start_over(cx: &mut TestAppContext) {
+    let mut w = Walk::start(cx);
+    w.click("go-settings");
+    w.click("section-4");
+    w.until("the extras are known", |s| s.setup.requests.is_some());
+    let (first, second) = (w.playlist("first.m3u"), w.playlist("second.m3u"));
+    w.screen.update_in(w.cx, |s, window, cx| {
+        let live = s.make_live(window, cx).unwrap();
+        live.update(cx, |live, cx| live.open_form(window, cx));
+    });
+    w.pass();
+    w.types(&first);
+    w.keys("enter");
+    w.lists_become(&[tr("Ma liste", "My playlist")]);
+    let id = w.screen.read_with(w.cx, |s, cx| s.live.as_ref().unwrap().read(cx).listed()[0].id);
+    // Changed: another file under the same playlist.
+    let lower = |w: &mut Walk| {
+        w.screen.update(w.cx, |s, cx| {
+            s.settings_page.scroll.set_offset(gpui::point(px(0.), px(-4000.)));
+            cx.notify();
+        });
+        w.pass();
+        w.pass();
+    };
+    w.screen.update_in(w.cx, |s, window, cx| {
+        s.live.clone().unwrap().update(cx, |live, cx| live.open_change(id, window, cx));
+    });
+    w.pass();
+    w.click("add-link");
+    w.types(&second);
+    w.keys("enter");
+    let started = Instant::now();
+    while !w.screen.read_with(w.cx, |s, cx| s.live.as_ref().unwrap().read(cx).listed()[0].about.contains("second")) {
+        assert!(started.elapsed() < Duration::from_secs(20), "the playlist never changes");
+        w.pass();
+    }
+    // Starting over asks for the word.
+    lower(&mut w);
+    w.click("start-over");
+    w.types("oui");
+    w.keys("enter");
+    assert!(w.get(|s| s.over.is_some() && s.is_known()));
+    w.keys("escape");
+    assert!(w.get(|s| s.over.is_none()));
+    w.screen.update_in(w.cx, |s, window, cx| s.set(|s| s.scheme = "gruvbox".into(), window, cx));
+    w.click("start-over");
+    w.types(tr("SUPPRIMER", "DELETE"));
+    w.click("over-delete");
+    w.until("the account is forgotten", |s| s.backend.as_ref().unwrap().account.is_none());
+    w.until("the setup is back", |s| s.setup.on && s.setup.stage == SetupStage::Silo && !s.hello.busy);
+    assert!(w.get(|s| s.settings.scheme() == ui::Scheme::Bunker && s.settings.setting_up));
+    assert!(w.lists().is_empty());
+    assert!(!w.root.join("session.json").exists());
+    w.click("setup-skip");
+    w.until("there is no playlist left", |s| s.setup.stage == SetupStage::Tv);
+    w.pass();
+    assert!(w.lists().is_empty());
+}
+
+#[gpui::test]
+fn another_server_waits_for_a_sign_in(cx: &mut TestAppContext) {
+    let mut w = Walk::start(cx);
+    w.click("go-settings");
+    w.click("section-4");
+    w.click("change-server");
+    w.types(&w.mock.url());
+    w.keys("enter");
+    w.until("the server answers", |s| s.hello.step == hello::Step::Browser);
+    w.keys("escape");
+    w.at(View::Home, true, Page::Settings);
+    assert!(w.get(|s| s.is_known()));
+    assert!(w.wait.block_on(w.client.profiles()).is_ok(), "the session of before is over");
 }

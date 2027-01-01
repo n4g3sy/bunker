@@ -15,10 +15,10 @@ use ui::anim::use_opening;
 use ui::theme::Type;
 use ui::{TextField, icon, night};
 
+use super::Live;
 use super::hide::Away;
 use super::list::{List, thousands};
 use super::look::{logo, press, search, square, toggle};
-use super::{GROUPS, Live, MENU};
 
 const WIDE: f32 = 480.;
 const ROW: f32 = 52.;
@@ -184,7 +184,7 @@ fn channels(n: usize) -> String {
 }
 
 impl Live {
-    pub(super) fn open_picker(&mut self, tab: Tab, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn open_picker(&mut self, tab: Tab, window: &mut Window, cx: &mut Context<Self>) {
         (self.picker.open, self.picker.tab, self.picker.tag, self.menu) = (true, tab, None, false);
         self.picker.find.update(cx, |field, cx| field.set_text("", cx));
         window.focus(&self.picker.find.focus_handle(cx), cx);
@@ -213,7 +213,7 @@ impl Live {
     }
 
     /// Returns whether the window had something to do with the key.
-    pub(super) fn picker_key(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+    pub fn picker_key(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
         match key {
             "escape" if !self.picker.find.read(cx).text().is_empty() => {
                 self.picker.find.update(cx, |field, cx| field.set_text("", cx));
@@ -247,7 +247,8 @@ impl Live {
 
     // ---- drawing -------------------------------------------------------------------------
 
-    pub(super) fn picker_window(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// `left` is where it opens.
+    pub fn picker_window(&mut self, left: f32, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         if !self.picker.open {
             return None;
         }
@@ -296,8 +297,8 @@ impl Live {
                     .children(self.picker_tags(cx))
                     .child(self.picker_bulk(cx))
             });
-        let (all, left) = (self.list.channels.len(), self.list.channels.len() - self.away.channels.len());
-        let hint = match left == all && !rules {
+        let (all, seen) = (self.list.channels.len(), self.list.channels.len() - self.away.channels.len());
+        let hint = match seen == all && !rules {
             true => "Hide all, then switch on what you watch",
             false => "What you choose is kept on this PC",
         };
@@ -314,7 +315,7 @@ impl Live {
                     .flex_1()
                     .child(div().medium(16.).font_weight(FontWeight::BOLD).text_color(night::ink()).child(format!(
                         "{} of {} shown",
-                        thousands(left),
+                        thousands(seen),
                         thousands(all)
                     )))
                     .child(div().body(13.).text_color(night::faint()).child(hint)),
@@ -336,7 +337,7 @@ impl Live {
             );
         let panel = div()
             .absolute()
-            .left(px(MENU + GROUPS + 16. - away))
+            .left(px(left - away))
             .top(px(16.))
             .bottom(px(16.))
             .w(px(WIDE))
@@ -404,10 +405,10 @@ impl Live {
                 .flex()
                 .items_center()
                 .rounded(px(10.))
-                .bg(if on { night::blue() } else { night::raised() })
+                .bg(if on { night::accent() } else { night::raised() })
                 .when(!on, |d| d.hover(|s| s.bg(night::control())))
                 .medium(13.)
-                .text_color(if on { night::ink() } else { night::muted() })
+                .text_color(if on { night::on_accent() } else { night::muted() })
                 .child(label)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.picker.tag = tag.clone();

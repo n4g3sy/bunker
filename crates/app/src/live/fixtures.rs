@@ -38,7 +38,7 @@ const LINE_H: f32 = 62.;
 const CHIP_H: f32 = 36.;
 
 fn on_now() -> Rgba {
-    rgb(0xff7c9f)
+    night::live_ink()
 }
 
 /// What is known of the matches, and what the page shows of them.
@@ -170,10 +170,10 @@ fn chip(id: impl Into<gpui::ElementId>, label: SharedString, picture: Option<Any
         .items_center()
         .gap(px(8.))
         .rounded(px(11.))
-        .bg(if on { night::blue() } else { night::card() })
+        .bg(if on { night::accent() } else { night::card() })
         .medium(13.5)
         .font_weight(FontWeight::SEMIBOLD)
-        .text_color(if on { night::ink() } else { night::muted() })
+        .text_color(if on { night::on_accent() } else { night::muted() })
         .when(!on, |d| d.hover(|s| s.bg(night::raised())))
         .children(picture)
         .child(label)
@@ -816,7 +816,7 @@ impl Live {
             .rounded(px(16.))
             .bg(night::card())
             .border_2()
-            .border_color(if self.is_current(game) { night::blue() } else { night::card() })
+            .border_color(if self.is_current(game) { night::accent() } else { night::card() })
             .hover(|s| s.bg(night::raised()))
             .child(
                 div()

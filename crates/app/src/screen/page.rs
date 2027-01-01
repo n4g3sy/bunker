@@ -11,8 +11,8 @@ use library::sheet::{Episode, SeasonState};
 use ui::anim::{Entrance, use_pop, use_spring};
 use ui::controls::sized;
 use ui::spring::Tune;
-use ui::theme::{Theme, Type, mix};
-use ui::{Paragraph, Stars, art, icon, night};
+use ui::theme::{Type, mix, theme};
+use ui::{Paragraph, Stars, art, icon, night, night::film};
 
 use super::Screen;
 use super::front::{EDGE, SCENE, SCENE_GAP, caption};
@@ -60,7 +60,7 @@ fn heading(name: impl Into<SharedString>) -> gpui::Div {
 
 /// The mark of a site that rates titles. The one of TMDB is its own, which it asks to be shown. The star and the tomato
 /// are ours: IMDb and Rotten Tomatoes keep their logos to those they allow.
-fn site(name: &str) -> AnyElement {
+pub(super) fn site(name: &str) -> AnyElement {
     let mark = |glyph, color| icon(glyph, 19., rgb(color));
     match name.to_lowercase().as_str() {
         "imdb" => mark("star", 0xf5c518).into_any_element(),
@@ -118,7 +118,7 @@ impl Screen {
             .right_0()
             .top_0()
             .h(px(PICTURE))
-            .child(art::cover_at(image, 0., 0.2, &Theme::dark()))
+            .child(art::cover_at(image, 0., 0.2, &theme(cx)))
             .children(run)
             .child(div().absolute().left_0().right_0().bottom_0().h(px(PICTURE * 0.42)).bg(fade(1., 0.72)))
             .child(div().absolute().left_0().right_0().top_0().h(px(PICTURE * 0.58)).bg(fade(0.72, 0.12)));
@@ -141,7 +141,7 @@ impl Screen {
                     .w(px(POSTER.0))
                     .h(px(POSTER.1))
                     .opacity(if hops { 0. } else { come })
-                    .child(art::cover(poster, 16., &Theme::dark())),
+                    .child(art::cover(poster, 16., &theme(cx))),
             )
             .child(self.what_it_is(&film, here, wide, window, cx).opacity(come));
         let mut parts: Vec<AnyElement> = Vec::new();
@@ -233,7 +233,7 @@ impl Screen {
         cx: &mut Context<Self>,
     ) -> gpui::Div {
         let sheet = &self.page.sheet;
-        let soft = gpui::rgb(0xd6d7db);
+        let soft = film::soft();
         let name = match film.logo.as_ref().and_then(|a| art::get(a, LOGO.0, 1., window, cx)) {
             Some(image) => {
                 let size = image.size(0);
@@ -358,17 +358,24 @@ impl Screen {
             let of = |part: &str| SharedString::from(format!("{id}-{part}-{}", film.id));
             let full = use_spring(of("full"), f32::from(on), Tune::FADE, window, cx).clamp(0., 1.);
             let size = use_pop(of("pop"), on, window, cx);
-            let (back, over) = (mix(night::control(), night::blue(), full), mix(night::raised(), night::blue(), full));
+            let (back, over) =
+                (mix(night::control(), night::accent(), full), mix(night::raised(), night::accent(), full));
             let act = move |this: &mut Self, _: &mut Window, cx: &mut Context<Self>| {
                 if !this.offline {
                     this.mark(mark, cx);
                 }
             };
-            around(id, name, sized(icon(glyph, 20., night::ink()), size), 42., (back, over))
-                .relative()
-                .when(self.offline, |d| d.opacity(0.5).active(|s| s.opacity(0.5)))
-                .child(self.spot(("deed", k), 12., None, cx, act))
-                .on_click(cx.listener(move |this, _, window, cx| act(this, window, cx)))
+            around(
+                id,
+                name,
+                sized(icon(glyph, 20., mix(night::ink(), night::on_accent(), full)), size),
+                42.,
+                (back, over),
+            )
+            .relative()
+            .when(self.offline, |d| d.opacity(0.5).active(|s| s.opacity(0.5)))
+            .child(self.spot(("deed", k), 12., None, cx, act))
+            .on_click(cx.listener(move |this, _, window, cx| act(this, window, cx)))
         };
         let watch = |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| this.watch(window, cx);
         let again = |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| this.watch_again(window, cx);
@@ -389,7 +396,7 @@ impl Screen {
                         .gap(px(8.))
                         .rounded(px(12.))
                         .bg(night::ink())
-                        .hover(|s| s.bg(gpui::white()))
+                        .hover(|s| s.bg(night::ink_over()))
                         .medium(14.5)
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(night::bg())
@@ -417,7 +424,16 @@ impl Screen {
                     .child(self.spot(("deed", 2), 12., None, cx, act))
                     .on_click(cx.listener(move |this, _, window, cx| pressed(this, window, cx)))
             }))
-            .child(mark("later", 3, "book", tr("À voir", "Watchlist"), film.wanted, Mark::Wanted, window, cx))
+            .child(mark(
+                "later",
+                3,
+                "book",
+                tr("À voir plus tard", "Watch later"),
+                film.wanted,
+                Mark::Wanted,
+                window,
+                cx,
+            ))
             .child(mark("seen", 4, "check", tr("Vu", "Watched"), film.seen, Mark::Seen, window, cx))
             .child(mark("liked", 5, "heart", tr("Favori", "Favourite"), film.liked, Mark::Liked, window, cx))
             .children(self.company_button(film, cx))
@@ -526,7 +542,7 @@ impl Screen {
                 div()
                     .relative()
                     .h(px(height))
-                    .child(art::cover(image, 14., &Theme::dark()))
+                    .child(art::cover(image, 14., &theme(cx)))
                     .child(
                         div()
                             .absolute()
@@ -537,11 +553,11 @@ impl Screen {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .child(icon("play", 34., night::ink()))
+                            .child(icon("play", 34., film::ink()))
                             .group_hover("episode", |s| s.visible()),
                     )
                     .when(progress > 0., |d| {
-                        let share = line(progress, 4., night::track(), night::ink());
+                        let share = line(progress, 4., film::track(), film::ink());
                         d.child(div().absolute().left(px(10.)).right(px(10.)).bottom(px(10.)).child(share))
                     })
                     .child(self.spot(("episode", k), 14., None, cx, act)),
@@ -571,7 +587,7 @@ impl Screen {
                     div()
                         .relative()
                         .h(px((width * 9. / 16.).round()))
-                        .child(art::cover(image, 14., &Theme::dark()))
+                        .child(art::cover(image, 14., &theme(cx)))
                         .child(self.spot(("scene", k), 14., None, cx, act)),
                 )
                 .child(div().pt(px(8.)).body(13.).text_color(night::muted()).child(at))
@@ -610,7 +626,7 @@ impl Screen {
                     div()
                         .relative()
                         .h(px(FACE.1))
-                        .child(art::cover_at(image, 14., 0.2, &Theme::dark()))
+                        .child(art::cover_at(image, 14., 0.2, &theme(cx)))
                         .children(nobody)
                         .child(self.spot(("member", k), 14., None, cx, act)),
                 )

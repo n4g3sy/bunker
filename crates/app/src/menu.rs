@@ -91,7 +91,7 @@ pub fn menu(
             })
             // A newer version is out: the settings say which.
             .when(id == "go-settings" && Update::is_out(cx), |d| {
-                let dot = div().debug_selector(|| "update-dot".into()).size(px(8.)).rounded_full().bg(night::blue());
+                let dot = div().debug_selector(|| "update-dot".into()).size(px(8.)).rounded_full().bg(night::accent());
                 d.child(if wide { dot.ml_auto() } else { dot.absolute().top(px(9.)).right(px(9.)) })
             })
             .when(!on, |d| d.on_click(move |_, window, cx| go(to, window, cx)))

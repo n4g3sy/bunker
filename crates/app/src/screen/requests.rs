@@ -15,7 +15,7 @@ use silo::types::{
 };
 use ui::anim::use_pop;
 use ui::controls::sized;
-use ui::theme::{Theme, Type};
+use ui::theme::{Type, theme};
 use ui::{Button, Look, TextField, art, icon, night};
 
 use super::Screen;
@@ -755,7 +755,7 @@ impl Screen {
                     .m(px(sunk))
                     .w(px(width - 2. * sunk))
                     .h(px(tall - 2. * sunk))
-                    .child(art::cover(image, 14., &Theme::dark()))
+                    .child(art::cover(image, 14., &theme(cx)))
                     .children(name)
                     .child(shine.group_hover("ask", |s| s.visible()))
                     .child(self.spot((ASK, k), 14., None, cx, move |this, _, cx| this.choose_request(k, cx))),
@@ -1071,8 +1071,8 @@ impl Screen {
             .justify_center()
             .rounded(px(7.))
             .border_1()
-            .border_color(if on { night::blue() } else { night::faint() })
-            .when(on, |d| d.bg(night::blue()).child(icon("check", 15., night::ink())));
+            .border_color(if on { night::accent() } else { night::faint() })
+            .when(on, |d| d.bg(night::accent()).child(icon("check", 15., night::on_accent())));
         let turn = move |this: &mut Self, cx: &mut Context<Self>| {
             if !this.asks.picked.remove(&n) {
                 this.asks.picked.insert(n);
