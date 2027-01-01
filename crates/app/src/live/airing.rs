@@ -92,9 +92,12 @@ fn known(store: &Store) -> Result<Option<Vec<Known>>> {
         guides.push((source.id, store.stations(source.id)?));
     }
     let finders: Vec<_> = guides.iter().map(|(id, guide)| (*id, Finder::new(guide))).collect();
+    let mut own = HashMap::new();
+    for source in &sources {
+        own.insert(source.id, store.guide_of(source.id)?.flatten());
+    }
     let read = |source: i64, channel: Channel, watched: bool| {
-        let station =
-            finders.iter().find_map(|(id, finder)| Some((*id, finder.find(&channel, None).station()?.to_owned())));
+        let station = Station::of(&channel, &finders, own.get(&source).copied().flatten());
         Known { source, logo: picture(channel.logo), name: channel.name.into(), station, watched }
     };
     let mut known: Vec<Known> = Vec::new();
@@ -137,7 +140,7 @@ fn lines(store: &Store, known: &[Known], now: Timestamp) -> Result<Vec<Line>> {
         }
         let moment = Hours { from: now, to: now + SignedDuration::from_secs(1) };
         let programme = match &channel.station {
-            Some((guide, station)) => store.programmes(*guide, station, moment)?.into_iter().next(),
+            Some(station) => station.programmes(store, moment)?.into_iter().next(),
             None => None,
         };
         // The channels of one network show the same thing.

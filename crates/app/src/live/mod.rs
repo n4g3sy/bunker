@@ -115,6 +115,8 @@ struct Playlist {
     id: i64,
     name: SharedString,
     origin: Origin,
+    /// Another playlist can have the same.
+    guide: Option<i64>,
     /// It waits for its login, or for its file.
     lost: bool,
 }
@@ -245,10 +247,8 @@ async fn bring(file: PathBuf, wanted: add::Wanted) -> feeds::Result<(i64, Option
         }
     };
     let named = guides.into_iter().next().map(|guide| Origin::Guide(feeds::Place::Web(guide)));
-    let Some(guide) = wanted.guide.or(named) else { return Ok((id, None)) };
-    let store = Store::open(&file)?;
-    let known = store.sources()?.into_iter().find(|s| s.origin == guide).map(|s| s.id);
-    Ok((id, Some(known.map_or_else(|| store.add(&wanted.name, &guide), Ok)?)))
+    let guide = wanted.guide.or(named);
+    Ok((id, Store::open(&file)?.use_guide(id, &wanted.name, guide.as_ref())?))
 }
 
 /// Reads again what is older than [`FRESH`], or everything. Answers with the first thing that went wrong.
@@ -299,16 +299,20 @@ fn read(file: &std::path::Path, wanted: Option<i64>) -> feeds::Result<Read> {
         guides.into_iter().map(|s| manage::Guide { id: s.id, name: s.name.into(), origin: s.origin }).collect();
     let playlists: Vec<_> = lists
         .into_iter()
-        .map(|s| Playlist { id: s.id, lost: s.is_lost(), name: s.name.into(), origin: s.origin })
-        .collect();
+        .map(|s| {
+            let guide = store.guide_of(s.id)?.flatten();
+            Ok(Playlist { id: s.id, lost: s.is_lost(), name: s.name.into(), origin: s.origin, guide })
+        })
+        .collect::<feeds::Result<_>>()?;
     let known = wanted.filter(|id| playlists.iter().any(|p| p.id == *id));
     let playlist = known.or(playlists.first().map(|p| p.id));
     let list = playlist.map(|id| List::read(&store, id)).transpose()?.unwrap_or_default();
+    let on = list::on_at(&store, &list, now)?;
     let stars = playlist.map(|id| store.favourites(id)).transpose()?.unwrap_or_default();
     let stars = list.starred(&stars);
     let hidden = playlist.map(|id| store.hidden(id)).transpose()?.unwrap_or_default();
     let order = playlist.map(|id| store.order(id)).transpose()?.unwrap_or_default();
-    Ok(Read { playlists, guides, playlist, list, stars, hidden, order, on: list::on_at(&store, now)?, due })
+    Ok(Read { playlists, guides, playlist, list, stars, hidden, order, on, due })
 }
 
 impl Live {
@@ -562,6 +566,15 @@ impl Live {
         self.guide.forget();
         self.search_again(cx);
         self.pick(cx);
+        let names = self.named();
+        let forgotten = self.multi.forget_others(&names);
+        if self.multi.seat_waiting(&names, self.playlist, &self.list) {
+            self.multi.settle();
+            self.start_seats(cx);
+        }
+        if forgotten {
+            self.keep_multi(cx);
+        }
         if self.list.channels.is_empty() {
             self.leave_multi(cx);
         }
@@ -570,11 +583,14 @@ impl Live {
     /// Reads what is on now.
     fn look(&mut self, cx: &mut Context<Self>) {
         self.looked = Instant::now();
-        let file = self.file.clone();
-        let work = self.run_blocking(move || list::on_at(&Store::open(&file)?, Timestamp::now()));
+        let (file, list) = (self.file.clone(), self.list.clone());
+        let of = list.clone();
+        let work = self.run_blocking(move || list::on_at(&Store::open(&file)?, &list, Timestamp::now()));
         cx.spawn(async move |this, cx| {
             let on = work.await;
             _ = this.update(cx, |this, cx| match on {
+                // Another list came meanwhile, with what is on.
+                Ok(_) if !Arc::ptr_eq(&this.list, &of) => {}
                 Ok(on) => {
                     this.on = Arc::new(on);
                     // What was found by its programme changes with it.
@@ -687,12 +703,14 @@ impl Live {
         self.past.retain(|(of, _)| *of != playlist);
         let file = self.file.clone();
         let work = self.run_blocking(move || {
-            let store = Store::open(&file)?;
+            let mut store = Store::open(&file)?;
             store.remove(playlist)?;
             // The guides came with the playlists: without any, they serve nobody.
             let sources = store.sources()?;
             if sources.iter().all(|s| matches!(s.origin, Origin::Guide(_))) {
-                sources.iter().try_for_each(|s| store.remove(s.id))?;
+                for source in sources {
+                    store.remove(source.id)?;
+                }
             }
             Ok(())
         });

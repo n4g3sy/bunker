@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 use tv::playlist::Address;
 
-use crate::store::{Chosen, Hidden, Key, Listed, Rules, Word};
+use crate::store::{Chosen, Hidden, Key, Listed, Rules, Used, Word};
 use crate::xtream::Login;
 use crate::{Origin, Place, Result, Store};
 
@@ -62,6 +62,8 @@ pub struct Saved {
     new_groups_hidden: bool,
     seen_groups: Vec<String>,
     order: Vec<(Of, Vec<Named>)>,
+    /// Of a playlist: its place in the list of what was saved.
+    guide: Used,
 }
 
 fn named(key: &Key) -> Named {
@@ -96,7 +98,7 @@ impl Saved {
     }
 
     fn of(chosen: Chosen) -> Self {
-        let Chosen { name, origin, favourites, hidden, order } = chosen;
+        let Chosen { name, origin, favourites, hidden, order, guide } = chosen;
         let text = |address: &Address| Some(address.reveal().to_owned()).filter(|text| !text.is_empty());
         let (kind, place, login) = match origin {
             Origin::Playlist(place) => (Kind::Playlist, Some(place), None),
@@ -136,6 +138,7 @@ impl Saved {
             new_groups_hidden: hidden.rules.fresh,
             seen_groups: sorted(hidden.seen.into_iter()),
             order: order.iter().map(|(of, keys)| (list(of), keys.iter().map(named).collect())).collect(),
+            guide,
         }
     }
 
@@ -176,17 +179,24 @@ impl Saved {
                 seen: self.seen_groups.iter().cloned().collect(),
             },
             order: self.order.iter().map(|(of, keys)| (list(of), keys.iter().map(key).collect())).collect(),
+            guide: self.guide,
         }
     }
 }
 
 /// Everything there is, with its links and logins.
 pub fn save(store: &Store) -> Result<Vec<Saved>> {
-    let all = store.sources()?.into_iter().map(|source| {
+    let sources = store.sources()?;
+    let ids: Vec<_> = sources.iter().map(|s| s.id).collect();
+    let all = sources.into_iter().map(|source| {
         Ok(Saved::of(Chosen {
             favourites: store.favourites(source.id)?,
             hidden: store.hidden(source.id)?,
             order: store.order(source.id)?,
+            guide: match store.guide_of(source.id)? {
+                None => Used::Unknown,
+                Some(guide) => guide.and_then(|id| ids.iter().position(|i| *i == id)).map_or(Used::None, Used::At),
+            },
             name: source.name,
             origin: source.origin,
         }))

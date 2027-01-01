@@ -186,6 +186,24 @@ struct Seat {
 }
 
 impl Seat {
+    fn new(id: u64, held: Held) -> Self {
+        Self {
+            id,
+            held,
+            engine: None,
+            starting: false,
+            stage: Stage::Opening,
+            since: Instant::now(),
+            tries: 0,
+            before: 0,
+            aspect: SHAPE,
+            size: (0, 0),
+            dressed: Vec::new(),
+            again: Task::ready(()),
+            listening: Vec::new(),
+        }
+    }
+
     /// Closes its stream at once.
     fn rest(&mut self) {
         self.listening.clear();
@@ -201,6 +219,9 @@ pub struct Multi {
     layout: Layout,
     /// Those after the windows of the layout wait for a larger one, without a stream.
     seats: [Option<Seat>; MOST],
+    /// The channels of the last time whose playlist was not on screen yet, in the windows they had. Something else in
+    /// its window takes the place of one.
+    waiting: [Option<KeptChannel>; MOST],
     /// The window that is heard.
     sound: usize,
     /// The window that the next channel goes to.
@@ -225,6 +246,7 @@ impl Default for Multi {
             on: false,
             layout: Layout::default(),
             seats: [const { None }; MOST],
+            waiting: [const { None }; MOST],
             sound: 0,
             aim: None,
             listing: false,
@@ -252,6 +274,61 @@ impl Multi {
         self.seats.iter_mut().flatten().for_each(|seat| seat.held.follow(playlist, list));
     }
 
+    /// Forgets the channels of the playlists that are no longer there. Returns whether there were any.
+    pub fn forget_others(&mut self, lists: &[(i64, SharedString)]) -> bool {
+        let is_gone = |kept: &KeptChannel| !lists.iter().any(|(here, _)| is_of(kept, *here, lists));
+        let mut gone = false;
+        for (seat, waiting) in self.seats.iter_mut().zip(&mut self.waiting) {
+            gone |= seat.take_if(|s| lists.iter().all(|(id, _)| *id != s.held.playlist)).is_some();
+            gone |= waiting.take_if(|kept| is_gone(kept)).is_some();
+        }
+        gone
+    }
+
+    /// Gives their windows to the channels that waited for the playlist on screen. Returns whether some have one.
+    pub fn seat_waiting(&mut self, lists: &[(i64, SharedString)], here: Option<i64>, list: &List) -> bool {
+        let Some(here) = here else { return false };
+        let mut some = false;
+        for k in 0..MOST {
+            let Some(kept) = self.waiting[k].take_if(|kept| is_of(kept, here, lists)) else { continue };
+            let key = Key { name: kept.name, guide: kept.guide, nth: kept.nth };
+            let held = list.find(&key).and_then(|channel| Held::new(here, list, channel));
+            let twice = |held: &Held| {
+                self.seats.iter().flatten().any(|s| s.held.playlist == held.playlist && s.held.key == held.key)
+            };
+            if let Some(held) = held.filter(|held| self.seats[k].is_none() && !twice(held)) {
+                self.last += 1;
+                self.seats[k] = Some(Seat::new(self.last, held));
+                some = true;
+            }
+        }
+        some
+    }
+
+    /// What the settings keep of each window.
+    fn kept(&mut self, lists: &[(i64, SharedString)]) -> Vec<Option<KeptChannel>> {
+        let channel = |held: &Held| KeptChannel {
+            playlist: held.playlist,
+            list: lists
+                .iter()
+                .find(|(id, _)| *id == held.playlist)
+                .map(|(_, name)| name.to_string())
+                .unwrap_or_default(),
+            name: held.key.name.clone(),
+            guide: held.key.guide.clone(),
+            nth: held.key.nth,
+        };
+        let windows = self.seats.iter().zip(&mut self.waiting);
+        windows
+            .map(|(seat, waiting)| {
+                if seat.is_some() {
+                    *waiting = None;
+                }
+                seat.as_ref().map(|seat| channel(&seat.held)).or_else(|| waiting.clone())
+            })
+            .collect()
+    }
+
     fn shown(&self) -> &[Option<Seat>] {
         &self.seats[..self.layout.windows()]
     }
@@ -271,6 +348,7 @@ impl Multi {
     /// The sound follows its channel, and goes to another when that one left.
     fn swap(&mut self, a: usize, b: usize) {
         self.seats.swap(a, b);
+        self.waiting.swap(a, b);
         self.sound = match self.sound {
             s if s == a => b,
             s if s == b => a,
@@ -279,7 +357,7 @@ impl Multi {
     }
 
     /// The one that is heard is among those that show.
-    fn settle(&mut self) {
+    pub fn settle(&mut self) {
         let windows = self.layout.windows();
         if self.sound >= windows && self.seats[self.sound].is_some() {
             // An empty window takes it, rather than the place of another.
@@ -372,32 +450,20 @@ impl Live {
         }
         let kept = self.settings.multi.clone();
         self.multi.layout = Layout::from_id(&kept.layout).unwrap_or_default();
-        for (k, kept) in kept.channels.into_iter().take(MOST).enumerate() {
-            let lists = || self.playlists.iter().map(|p| (p.id, p.name.as_ref()));
-            let Some(kept) = kept.filter(|kept| self.playlist.is_some_and(|here| is_of(kept, here, lists()))) else {
-                continue;
-            };
-            let key = Key { name: kept.name, guide: kept.guide, nth: kept.nth };
-            if let Some(channel) = self.list.find(&key) {
-                self.multi.seats[k] = self.seat(channel);
-            }
+        for (waiting, kept) in self.multi.waiting.iter_mut().zip(kept.channels) {
+            *waiting = kept;
         }
+        let names = self.named();
+        self.multi.forget_others(&names);
+        self.multi.seat_waiting(&names, self.playlist, &self.list);
     }
 
-    fn keep_multi(&mut self, cx: &mut Context<Self>) {
-        let channel = |seat: &Seat| KeptChannel {
-            playlist: seat.held.playlist,
-            list: self
-                .playlists
-                .iter()
-                .find(|p| p.id == seat.held.playlist)
-                .map(|p| p.name.to_string())
-                .unwrap_or_default(),
-            name: seat.held.key.name.clone(),
-            guide: seat.held.key.guide.clone(),
-            nth: seat.held.key.nth,
-        };
-        let channels = self.multi.seats.iter().map(|seat| seat.as_ref().map(channel)).collect();
+    pub(super) fn named(&self) -> Vec<(i64, SharedString)> {
+        self.playlists.iter().map(|p| (p.id, p.name.clone())).collect()
+    }
+
+    pub(super) fn keep_multi(&mut self, cx: &mut Context<Self>) {
+        let channels = self.multi.kept(&self.named());
         let kept = Kept { layout: self.multi.layout.id().into(), channels };
         self.settings.multi = kept.clone();
         cx.emit(Told::Multi(self.settings.multiview, kept));
@@ -434,21 +500,7 @@ impl Live {
     fn seat(&mut self, channel: usize) -> Option<Seat> {
         let held = Held::new(self.playlist?, &self.list, channel)?;
         self.multi.last += 1;
-        Some(Seat {
-            id: self.multi.last,
-            held,
-            engine: None,
-            starting: false,
-            stage: Stage::Opening,
-            since: Instant::now(),
-            tries: 0,
-            before: 0,
-            aspect: SHAPE,
-            size: (0, 0),
-            dressed: Vec::new(),
-            again: Task::ready(()),
-            listening: Vec::new(),
-        })
+        Some(Seat::new(self.multi.last, held))
     }
 
     pub(super) fn say_in_multi(&mut self, note: &'static str, cx: &mut Context<Self>) {
@@ -533,7 +585,7 @@ impl Live {
     }
 
     fn clear_seats(&mut self, cx: &mut Context<Self>) {
-        self.multi.seats = Default::default();
+        (self.multi.seats, self.multi.waiting) = Default::default();
         (self.multi.sound, self.multi.aim, self.multi.note) = (0, None, None);
         self.keep_multi(cx);
         self.tell_desktop(cx);
@@ -554,7 +606,7 @@ impl Live {
     // ---- the players ---------------------------------------------------------------------
 
     /// Makes the players that are missing. They all draw in one place: two of them cannot draw at the same time.
-    fn start_seats(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn start_seats(&mut self, cx: &mut Context<Self>) {
         if !self.multi.on || self.most() == 0 || self.multi.playing() == 0 {
             return;
         }
@@ -1331,13 +1383,13 @@ impl Live {
 
 /// Whether a channel was kept from the playlist `here`. Its name counts first, then its number: a restored backup
 /// changes the number, and the user can change the name.
-fn is_of<'a>(kept: &KeptChannel, here: i64, lists: impl Iterator<Item = (i64, &'a str)>) -> bool {
+fn is_of(kept: &KeptChannel, here: i64, lists: &[(i64, SharedString)]) -> bool {
     let (mut named, mut same) = (Vec::new(), false);
     for (id, name) in lists {
-        if name == kept.list {
-            named.push(id);
+        if name.as_ref() == kept.list {
+            named.push(*id);
         }
-        same |= id == kept.playlist;
+        same |= *id == kept.playlist;
     }
     match (named.contains(&kept.playlist), named.is_empty()) {
         (true, _) => here == kept.playlist,
@@ -1380,11 +1432,53 @@ mod tests {
         }
     }
 
+    fn names(lists: &[(i64, &str)]) -> Vec<(i64, SharedString)> {
+        lists.iter().map(|(id, name)| (*id, SharedString::from(name.to_string()))).collect()
+    }
+
+    fn list(names: &[&str]) -> List {
+        let text: String = names.iter().map(|n| format!("#EXTINF:-1,{n}\nhttp://h/{n}\n")).collect();
+        let mut store = feeds::Store::in_memory().unwrap();
+        let id = store.add("l", &feeds::Origin::Playlist(feeds::Place::File("l".into()))).unwrap();
+        let text = tv::playlist::parse(&format!("#EXTM3U\n{text}"));
+        store.put_channels(id, &text, &feeds::fetch::Version::default()).unwrap();
+        List::read(&store, id).unwrap()
+    }
+
+    #[test]
+    fn channels_wait_for_their_playlist() {
+        let lists = names(&[(1, "Home"), (2, "Other")]);
+        let (home, other) = (list(&["One", "Two"]), list(&["Three", "Four"]));
+        let kept = |playlist, list: &str, name: &str| {
+            Some(KeptChannel { playlist, list: list.into(), name: name.into(), guide: String::new(), nth: 0 })
+        };
+        let all = [kept(1, "Home", "One"), kept(2, "Other", "Three"), kept(2, "Other", "Four"), None];
+        let titles = |multi: &mut Multi| -> Vec<String> {
+            multi.kept(&lists).into_iter().map(|k| k.map(|k| k.name).unwrap_or_default()).collect()
+        };
+        let mut multi = Multi { waiting: all, ..Multi::default() };
+        assert!(multi.seat_waiting(&lists, Some(1), &home));
+        assert_eq!(multi.seats.iter().filter(|s| s.is_some()).count(), 1);
+        assert_eq!(titles(&mut multi), ["One", "Three", "Four", ""], "nothing is lost when it is kept again");
+
+        // The user puts another channel in the second window.
+        multi.seats[1] = Some(Seat::new(9, Held::new(1, &home, 1).unwrap()));
+        assert_eq!(titles(&mut multi), ["One", "Two", "Four", ""]);
+        assert!(multi.seat_waiting(&lists, Some(2), &other));
+        assert_eq!(titles(&mut multi), ["One", "Two", "Four", ""]);
+        assert!(multi.seats[2].is_some() && !multi.seat_waiting(&lists, Some(2), &other));
+
+        multi.waiting[3] = kept(2, "Other", "Three");
+        assert!(!multi.forget_others(&lists));
+        assert!(multi.forget_others(&names(&[(1, "Home")])));
+        assert_eq!(titles(&mut multi), ["One", "Two", "", ""]);
+    }
+
     #[test]
     fn a_kept_channel_finds_its_playlist_again() {
         let of = |list: &str, here, lists: &[(i64, &str)]| {
             let kept = KeptChannel { playlist: 1, list: list.into(), name: "One".into(), guide: String::new(), nth: 0 };
-            is_of(&kept, here, lists.iter().copied())
+            is_of(&kept, here, &names(lists))
         };
         let before = [(1, "Home"), (2, "Other")];
         assert!(of("Home", 1, &before) && !of("Home", 2, &before));

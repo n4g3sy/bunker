@@ -71,31 +71,13 @@ async fn change(file: std::path::PathBuf, changes: Changes, wanted: Wanted) -> f
             _ => Vec::new(),
         }
     };
-    let store = Store::open(&file)?;
     let named = named.into_iter().next().map(|guide| Origin::Guide(Place::Web(guide)));
-    match (changes.guide, wanted.guide.or(named)) {
-        (Some((guide, old)), Some(new)) => {
-            store.change(guide, &wanted.name, &new)?;
-            Ok((old != new).then_some(guide))
-        }
-        // Its field was emptied.
-        (Some((guide, _)), None) => store.remove(guide).map(|()| None),
-        (None, None) => Ok(None),
-        (None, Some(new)) => {
-            let known = store.sources()?.into_iter().any(|s| s.origin == new);
-            if known { Ok(None) } else { store.add(&wanted.name, &new).map(Some) }
-        }
-    }
+    Store::open(&file)?.use_guide(id, &wanted.name, wanted.guide.or(named).as_ref())
 }
 
 impl Live {
-    /// The guide that was added with a playlist: it has its name, and came right after it.
     fn guide_of(&self, playlist: &Playlist) -> Option<&Guide> {
-        let next = self.playlists.iter().filter(|p| p.id > playlist.id && p.name == playlist.name).map(|p| p.id).min();
-        self.guides
-            .iter()
-            .filter(|g| g.name == playlist.name && g.id > playlist.id && next.is_none_or(|next| g.id < next))
-            .min_by_key(|g| g.id)
+        self.guides.iter().find(|g| Some(g.id) == playlist.guide)
     }
 
     pub fn listed(&self) -> Vec<Listed> {
@@ -132,7 +114,7 @@ impl Live {
     /// Opens the form with what a playlist has.
     pub fn open_change(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
         let Some(playlist) = self.playlists.iter().find(|p| p.id == id) else { return };
-        let guide = self.guide_of(playlist).map(|g| (g.id, g.origin.clone()));
+        let guide = self.guide_of(playlist).map(|g| g.origin.clone());
         let (name, origin) = (playlist.name.clone(), playlist.origin.clone());
         let form = Form::filled(&name, &origin, Changes { playlist: id, guide }, cx);
         window.focus(&gpui::Focusable::focus_handle(form.first(), cx), cx);

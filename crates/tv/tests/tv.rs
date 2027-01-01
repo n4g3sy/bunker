@@ -123,3 +123,10 @@ fn headings_and_empty_event_channels_are_told_apart() {
         assert_eq!(list.channels[0].role(), role, "{name}");
     }
 }
+
+#[test]
+fn a_playlist_can_shift_all_its_channels() {
+    let text = "#EXTM3U tvg-shift=\"2\"\n#EXTINF:-1,A\nhttp://h/1\n#EXTINF:-1 tvg-shift=\"0\",B\nhttp://h/2\n";
+    let shifts: Vec<_> = tv::playlist::parse(text).channels.iter().map(|c| c.shift_minutes).collect();
+    assert_eq!(shifts, [120, 0]);
+}

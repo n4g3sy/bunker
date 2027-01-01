@@ -95,9 +95,12 @@ pub struct Catchup {
 pub fn parse(text: &str) -> Playlist {
     let mut list = Playlist::default();
     let mut next: Option<Pending> = None;
+    // Of the channels that do not say their own.
+    let mut late = 0;
     for line in text.trim_start_matches('\u{feff}').lines().map(str::trim).filter(|l| !l.is_empty()) {
         if let Some(rest) = tag(line, "#EXTM3U") {
             let (attrs, _) = attributes(rest);
+            late = get(&attrs, "tvg-shift").and_then(shift).unwrap_or(late);
             for key in ["url-tvg", "x-tvg-url"] {
                 for url in get(&attrs, key).iter().flat_map(|v| v.split(',')).map(str::trim).filter(|u| !u.is_empty()) {
                     let url = Address::new(url);
@@ -123,7 +126,7 @@ pub fn parse(text: &str) -> Playlist {
                 p.header(name, value.trim());
             }
         } else if !line.starts_with('#')
-            && let Some(channel) = next.take().and_then(|p| p.finish(line))
+            && let Some(channel) = next.take().and_then(|p| p.finish(line, late))
         {
             list.channels.push(channel);
         }
@@ -154,7 +157,7 @@ impl Pending {
         self.headers.push((name.to_owned(), Address::new(value)));
     }
 
-    fn finish(mut self, line: &str) -> Option<Channel> {
+    fn finish(mut self, line: &str, late: i32) -> Option<Channel> {
         // Kodi's way to send headers: `http://host/1.ts|User-Agent=x&Referer=y`.
         let url = match line.split_once('|') {
             Some((url, extra)) => {
@@ -184,7 +187,7 @@ impl Pending {
             guide_name: own("tvg-name"),
             number: own("tvg-chno").or_else(|| own("channel-number")),
             logo: own("tvg-logo"),
-            shift_minutes: own("tvg-shift").as_deref().and_then(shift).unwrap_or(0),
+            shift_minutes: own("tvg-shift").as_deref().and_then(shift).unwrap_or(late),
             catchup,
             groups: self.groups,
             headers: self.headers,
