@@ -24,7 +24,7 @@ use ui::{icon, night};
 
 use super::games::{self, Filter, Phase, Row, Shows, Side, Where, both_scores, new_scores};
 use super::look::{action, logo, press, square};
-use super::{EDGE, GAP, Live, MENU, sentence, teams};
+use super::{EDGE, GAP, Live, MENU, Trouble, teams};
 
 /// The source is asked again this often. It decides by itself what can have changed.
 const ASK: Duration = Duration::from_secs(20);
@@ -69,7 +69,7 @@ pub struct Fixtures {
     asking: bool,
     finding: bool,
     asked: Option<Instant>,
-    trouble: Option<SharedString>,
+    trouble: Option<Trouble>,
     pub teams: Option<teams::Teams>,
 }
 
@@ -330,11 +330,12 @@ impl Live {
             _ = this.update(cx, |this, cx| {
                 this.sport.asking = false;
                 this.sport.trouble = match done {
-                    Ok(asked) if asked.answered == 0 && asked.failed > 0 => {
-                        Some("The matches could not be refreshed. Trying again soon.".into())
-                    }
+                    Ok(asked) if asked.answered == 0 && asked.failed > 0 => Some(Trouble {
+                        text: "The matches could not be refreshed. Trying again soon.".into(),
+                        fault: None,
+                    }),
                     Ok(_) => None,
-                    Err(error) => Some(sentence(&error)),
+                    Err(error) => Some(Trouble::plain("The matches could not be refreshed.", &error)),
                 };
                 // Another day was chosen meanwhile.
                 if this.sport.day != day {
@@ -401,7 +402,7 @@ impl Live {
                     }
                     Err(error) => {
                         log::error!("matches: {error}");
-                        sport.trouble = Some(sentence(&error));
+                        sport.trouble = Some(Trouble::plain("The matches could not be read.", &error));
                     }
                 }
                 cx.notify();
@@ -454,7 +455,8 @@ impl Live {
                     Ok(_) => {}
                     Err(error) => {
                         log::error!("channels of matches: {error}");
-                        this.sport.trouble = Some(sentence(&error));
+                        this.sport.trouble =
+                            Some(Trouble::plain("The channels of the matches were not found.", &error));
                         return cx.notify();
                     }
                 }
@@ -720,7 +722,7 @@ impl Live {
             .text_color(night::muted())
             .child(text)
             .children(choose)
-            .children(sport.trouble.clone().map(|t| div().text_color(night::warning()).child(t)))
+            .children(sport.trouble.clone().map(|t| t.line("report-sport")))
             .into_any_element()
     }
 
@@ -736,7 +738,7 @@ impl Live {
                     .flex()
                     .justify_between()
                     .child(*title)
-                    .children(trouble.map(|t| div().body(13.5).text_color(night::warning()).child(t)))
+                    .children(trouble.map(|t| t.line("report-sport").body(13.5)))
                     .into_any_element()
             }
             Row::Live(a, b) => {

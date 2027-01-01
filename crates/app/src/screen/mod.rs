@@ -65,6 +65,7 @@ use crate::meter;
 use crate::motion::Motion;
 use crate::pad;
 use crate::picture::{self, Picture};
+use crate::report::Fault;
 use crate::settings::Settings;
 use crate::state::{Page, State, View};
 use hello::{Hello, Step};
@@ -77,6 +78,8 @@ const SLOP: f32 = 7.;
 const WHEEL_PAUSE: Duration = Duration::from_millis(500);
 /// How long an error stays.
 const TROUBLE: Duration = Duration::from_secs(6);
+/// Same when there is a button to reach.
+const TROUBLE_TOLD: Duration = Duration::from_secs(12);
 
 /// How long the app waits for mpv before it ends.
 const GOODBYE: Duration = Duration::from_secs(2);
@@ -107,6 +110,8 @@ pub struct Screen {
     whole: bool,
     /// Something the user asked for did not work. Goes away by itself.
     trouble: Option<String>,
+    /// The same for a report, when it can be a fault of the app.
+    fault: Option<Fault>,
     /// The last of them, which still shows while it goes.
     said: String,
     /// The page of the current title, and the work that reads it.
@@ -301,6 +306,7 @@ impl Screen {
             daylight: false,
             whole: true,
             trouble: None,
+            fault: None,
             said: String::new(),
             page: title::Open::default(),
             reading: Task::ready(()),
@@ -437,10 +443,10 @@ impl Screen {
                 if let Some(step) = self.hello.ended.filter(|_| self.playing.is_none()) {
                     self.greet(step, window, cx);
                 }
-                self.complain(tr("Cette vidéo ne se lit pas.", "This video cannot be read."), cx);
+                self.fail(Fault::new(tr("Cette vidéo ne se lit pas.", "This video cannot be read.")), cx);
             }
-            News::Unreadable => self.complain(
-                tr("La bibliothèque de ce PC ne s’ouvre pas.", "The library on this PC cannot be opened."),
+            News::Unreadable => self.fail(
+                Fault::new(tr("La bibliothèque de ce PC ne s’ouvre pas.", "The library on this PC cannot be opened.")),
                 cx,
             ),
         }
@@ -796,12 +802,28 @@ impl Screen {
 
     /// Says what went wrong, for a few seconds.
     fn complain(&mut self, text: &str, cx: &mut Context<Self>) {
+        self.complain_with(text, None, cx);
+    }
+
+    /// Same for what can be a fault of the app: it can be reported from there.
+    fn fail(&mut self, fault: Fault, cx: &mut Context<Self>) {
+        self.complain_with(fault.said(), Some(fault), cx);
+    }
+
+    /// Same for what the server answered. It is not always a fault.
+    fn silo_failed(&mut self, text: &'static str, error: &silo::Error, cx: &mut Context<Self>) {
+        self.complain_with(text, Fault::of_silo(text, error), cx);
+    }
+
+    fn complain_with(&mut self, text: &str, fault: Option<Fault>, cx: &mut Context<Self>) {
+        let time = if fault.is_some() { TROUBLE_TOLD } else { TROUBLE };
+        self.fault = fault;
         self.trouble = Some(text.to_owned());
         self.said.replace_range(.., text);
         cx.notify();
         let text = text.to_owned();
         cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(TROUBLE).await;
+            cx.background_executor().timer(time).await;
             _ = this.update(cx, |this, cx| {
                 if this.trouble.as_ref() == Some(&text) {
                     this.trouble = None;

@@ -21,6 +21,7 @@ mod pad;
 mod picture;
 mod pictures;
 mod play;
+mod report;
 mod screen;
 mod settings;
 mod state;
