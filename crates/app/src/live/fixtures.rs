@@ -18,10 +18,11 @@ use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp, ToSpan};
 use library::Art;
 use tv::guide::Window as Hours;
+use ui::anim::{ease_out, since};
 use ui::theme::{Type, mix};
 use ui::{icon, night};
 
-use super::games::{self, Filter, Phase, Row, Shows, Where};
+use super::games::{self, Filter, Phase, Row, Shows, Side, Where, both_scores, new_scores};
 use super::look::{action, logo, press, square};
 use super::{EDGE, GAP, Live, MENU, sentence, teams};
 
@@ -61,6 +62,8 @@ pub struct Fixtures {
     /// Channels that show the same are open under this one.
     open: Option<usize>,
     hides: bool,
+    /// Scores that have just changed: what was there, and since when.
+    changed: HashMap<(String, Side), (String, Instant)>,
     /// Read once at least.
     ready: bool,
     asking: bool,
@@ -68,6 +71,22 @@ pub struct Fixtures {
     asked: Option<Instant>,
     trouble: Option<SharedString>,
     pub teams: Option<teams::Teams>,
+}
+
+/// How long a score takes to give its place to the next one, and to be a match like the others again.
+const ROLL: Duration = Duration::from_millis(250);
+const GLOW: Duration = Duration::from_millis(1200);
+
+/// A score in letters of `size`. One that has just changed goes up, and the new one comes from under it.
+fn rolling(score: String, size: f32, changed: Option<&(String, Instant)>, window: &Window, cx: &gpui::App) -> Div {
+    let line = bold(size).flex_none();
+    let Some((was, at)) = changed.filter(|(_, at)| since(*at) < ROLL) else { return line.child(score) };
+    window.request_animation_frame();
+    let gone = ease_out(since(*at).as_secs_f32() / ROLL.as_secs_f32());
+    let way = if cx.reduce_motion() { 0. } else { size };
+    line.relative()
+        .child(div().relative().top(px(way * (1. - gone))).opacity(gone).child(score))
+        .child(div().absolute().right_0().top(px(-way * gone)).opacity(1. - gone).child(was.clone()))
 }
 
 fn today() -> Date {
@@ -176,6 +195,7 @@ impl Fixtures {
             found: HashMap::new(),
             open: None,
             hides: false,
+            changed: HashMap::new(),
             ready: false,
             asking: false,
             finding: false,
@@ -187,6 +207,13 @@ impl Fixtures {
 
     pub fn file(&self) -> PathBuf {
         self.file.clone()
+    }
+
+    /// Notes which scores are not what they were, before `games` takes their place.
+    fn compare(&mut self, games: &[Match]) {
+        let now = Instant::now();
+        self.changed.retain(|_, (_, at)| at.elapsed() < GLOW);
+        self.changed.extend(new_scores(&self.games, games).into_iter().map(|(of, was)| (of, (was, now))));
     }
 
     fn arrange(&mut self) {
@@ -350,6 +377,7 @@ impl Live {
                         let leagues = favourites.leagues.iter().map(|(l, _)| l.id.clone());
                         sport.followed = leagues.chain(favourites.teams.iter().map(|(t, _)| t.id.clone())).collect();
                         (sport.favourites, sport.of_day, sport.ready) = (favourites, of_day, true);
+                        sport.compare(&games);
                         sport.games = Arc::new(games);
                         // What was filtered with is not followed any more.
                         if matches!(&sport.filter, Filter::Team(id) if !sport.followed.contains(id)) {
@@ -745,14 +773,24 @@ impl Live {
     fn live_card(&self, at: usize, now: Timestamp, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let Some(game) = self.sport.games.get(at) else { return div().flex_1().into_any_element() };
         let hides = self.sport.hides;
-        let side = |team: &Team, score: &Option<String>| {
+        let side = |team: &Team, score: &Option<String>, side: Side| {
+            let changed = self.sport.changed.get(&(game.fixture.id.clone(), side)).filter(|_| !hides);
+            let glow = changed.map_or(0., |(_, at)| 1. - since(*at).as_secs_f32() / GLOW.as_secs_f32()).max(0.);
+            if glow > 0. {
+                window.request_animation_frame();
+            }
             let score = score.clone().filter(|s| !hides && !s.is_empty() && game.state != State::Planned);
             // Cricket writes sentences.
             let size = if score.as_ref().is_some_and(|s| s.len() > 6) { 14. } else { 19. };
             div()
+                .relative()
                 .flex()
                 .items_center()
                 .gap(px(12.))
+                .when(glow > 0., |d| {
+                    let light = Rgba { a: 0.12 * glow, ..night::ink() };
+                    d.child(div().absolute().inset(px(-5.)).rounded(px(10.)).bg(light))
+                })
                 .child(badge(team, 30., window, cx))
                 .child(
                     div()
@@ -763,7 +801,7 @@ impl Live {
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(team.name.clone()),
                 )
-                .children(score.map(|s| bold(size).flex_none().child(s)))
+                .children(score.map(|s| rolling(s, size, changed, window, cx)))
         };
         let id = game.fixture.id.clone();
         press(("game", at), format!("{} v {}", game.home.name, game.away.name))
@@ -796,8 +834,8 @@ impl Live {
                             .child(when(game, now, hides)),
                     ),
             )
-            .child(side(&game.home, &game.home_score))
-            .child(side(&game.away, &game.away_score))
+            .child(side(&game.home, &game.home_score, Side::Home))
+            .child(side(&game.away, &game.away_score, Side::Away))
             .child(
                 div()
                     .h(px(24.))
@@ -879,14 +917,7 @@ impl Live {
 
     fn score(&self, game: &Match) -> Option<String> {
         let shown = !self.sport.hides && !matches!(game.state, State::Planned | State::Off);
-        // Cricket adds the overs: "384 & 329/8 (88.1 ov)".
-        let known = |s: &Option<String>| {
-            s.as_deref().and_then(|s| s.split(" (").next()).filter(|s| !s.is_empty()).map(str::to_owned)
-        };
-        match (known(&game.home_score), known(&game.away_score)) {
-            (Some(home), Some(away)) if shown => Some(format!("{home} : {away}")),
-            _ => None,
-        }
+        both_scores(game).filter(|_| shown)
     }
 
     fn where_to_watch(&self, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -904,8 +935,11 @@ impl Live {
                 .child(badge(team, 84., window, cx))
                 .child(bold(15.).h(px(42.)).text_center().line_clamp(2).child(team.name.clone()))
         };
-        let middle = self.score(game).unwrap_or_else(|| "v".into());
+        let score = self.score(game);
+        let changed = self.sport.changed.get(&(game.fixture.id.clone(), Side::Both)).filter(|_| score.is_some());
+        let middle = score.unwrap_or_else(|| "v".into());
         let size = if middle.len() > 9 { 14. } else { 26. };
+        let middle = rolling(middle, size, changed, window, cx);
         let half = |from, to| {
             div().flex_1().h_full().bg(linear_gradient(90., linear_color_stop(from, 0.), linear_color_stop(to, 1.)))
         };
@@ -950,7 +984,7 @@ impl Live {
                             .items_center()
                             .gap(px(8.))
                             .child(side(&game.home))
-                            .child(bold(size).max_w(px(130.)).flex_none().mb(px(46.)).text_center().child(middle))
+                            .child(middle.max_w(px(130.)).mb(px(46.)).text_center())
                             .child(side(&game.away)),
                     ),
             );

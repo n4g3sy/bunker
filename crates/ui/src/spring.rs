@@ -28,7 +28,9 @@ impl Tune {
     pub const CONTROLS: Self = Self::new(90., 1.);
     /// Opacities: quick, and never past their goal.
     pub const FADE: Self = Self::new(320., 1.);
-    /// What leaves the place where something else comes in.
+    /// What sinks under the button of the mouse.
+    pub const PRESS: Self = Self::new(900., 1.);
+    /// What leaves the place where something else comes in, and menus, which are read at once.
     pub const LEAVE: Self = Self::new(1500., 1.);
 
     pub const fn new(stiffness: f32, ratio: f32) -> Self {
@@ -42,6 +44,11 @@ impl Tune {
 
     pub fn scene(index: usize) -> Self {
         Self::new((200. - 9. * index as f32).max(90.), 0.92)
+    }
+
+    /// Whether it only moves opacities, which those who ask for less motion keep.
+    fn fades(self) -> bool {
+        [Self::FADE, Self::CONTROLS, Self::LEAVE].contains(&self)
     }
 
     fn config(self) -> SpringConfig {
@@ -106,13 +113,15 @@ impl Spring {
         self.state.position == self.goal && self.state.velocity == 0.
     }
 
-    /// Moves by `dt` seconds. Returns whether it still moves.
+    /// Moves by `dt` seconds. Returns whether it still moves. With `reduced` motion, only what fades takes any time, and
+    /// never a long one.
     pub fn step(&mut self, dt: f32, reduced: bool) -> bool {
         if self.at_rest() {
             return false;
         }
-        let config = self.tune.config();
-        if reduced || config.is_settled(self.state, self.goal, self.epsilon) {
+        let slow = reduced && self.tune == Tune::CONTROLS;
+        let config = if slow { Tune::FADE } else { self.tune }.config();
+        if reduced && !self.tune.fades() || config.is_settled(self.state, self.goal, self.epsilon) {
             self.jump(self.goal);
             return false;
         }
@@ -162,5 +171,16 @@ mod tests {
         spring.goal = 10.;
         assert!(!spring.step(0.001, true));
         assert_eq!(spring.get(), 10.);
+    }
+
+    #[test]
+    fn reduced_motion_keeps_short_fades() {
+        for tune in [Tune::FADE, Tune::CONTROLS] {
+            let mut spring = Spring::unit(0., tune);
+            spring.goal = 1.;
+            assert!(spring.step(0.016, true) && spring.get() < 0.5);
+            (0..20).for_each(|_| _ = spring.step(0.016, true));
+            assert!(spring.get() > 0.95, "over after a third of a second: {}", spring.get());
+        }
     }
 }

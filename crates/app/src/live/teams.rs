@@ -5,8 +5,8 @@ use std::collections::HashMap;
 use feeds::matches::{Favourite, Followed, League, Matches, Team, refresh_leagues, refresh_teams};
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, Context, Div, Entity, FontWeight, SharedString, Stateful, Subscription, UniformListScrollHandle,
-    Window, div, px, uniform_list,
+    AnyElement, Context, Entity, FontWeight, SharedString, Subscription, UniformListScrollHandle, Window, div, px,
+    uniform_list,
 };
 use jiff::Timestamp;
 use library::Art;
@@ -17,7 +17,7 @@ use ui::{TextField, icon, night};
 
 use super::fixtures::{badge, crest};
 use super::games::{KNOWN, known, short, sport_name};
-use super::look::{action, press, search};
+use super::look::{action, popping, press, search, toggle};
 use super::{EDGE, GAP, Live, MENU, sentence};
 
 const SIDE: f32 = 340.;
@@ -135,27 +135,9 @@ fn picture(league: &League) -> Option<Art> {
     league.logo_dark.clone().or_else(|| league.logo.clone()).map(Art::Web)
 }
 
-/// Something that is on or off.
-fn switch(on: bool) -> Div {
-    let knob = div().size(px(18.)).rounded_full().bg(if on { night::ink() } else { night::faint() });
-    div()
-        .w(px(40.))
-        .h(px(24.))
-        .p(px(3.))
-        .flex_none()
-        .flex()
-        .rounded_full()
-        .bg(if on { night::blue() } else { night::control() })
-        .when(on, |d| d.justify_end())
-        .child(knob)
-}
-
-fn star(on: bool) -> gpui::Svg {
-    if on { icon("star", 18., night::warning()) } else { icon("unstar", 18., night::faint()) }
-}
-
-fn toggle(id: impl Into<gpui::ElementId>, name: impl Into<SharedString>, on: bool) -> Stateful<Div> {
-    press(id, name).role(gpui::accesskit::Role::Switch).aria_toggled(on.into()).rounded_full().child(switch(on))
+fn star(of: &str, on: bool) -> impl IntoElement + use<> {
+    let glyph = if on { icon("star", 18., night::warning()) } else { icon("unstar", 18., night::faint()) };
+    popping(format!("pop-{of}"), on, glyph)
 }
 
 impl Teams {
@@ -431,7 +413,7 @@ impl Live {
                     .aria_toggled(on.into())
                     .child(badge(team, 32., window, cx))
                     .child(words(team.name.clone().into(), league.clone()))
-                    .child(div().w(px(40.)).flex().justify_center().child(star(on)))
+                    .child(div().w(px(40.)).flex().justify_center().child(star(&team.id, on)))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.follow(vec![what.clone()], (!on).then_some(true), cx);
                     }));
@@ -445,7 +427,7 @@ impl Live {
         let row = row(("league", at).into(), name.clone(), here)
             .child(crest(picture(league).as_ref(), &league.name, 32., window, cx))
             .child(words(name.clone(), sport_name(&league.sport).into()))
-            .child(toggle(("league-on", at), format!("Follow {name}"), on).on_click(cx.listener(
+            .child(toggle(("league-on", at), &league.id, format!("Follow {name}"), on).on_click(cx.listener(
                 move |this, _, _, cx| {
                     cx.stop_propagation();
                     this.follow(vec![what.clone()], Some(!on), cx);
@@ -484,7 +466,7 @@ impl Live {
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(team.name.clone()),
                 )
-                .child(div().absolute().top(px(9.)).right(px(9.)).child(star(on)))
+                .child(div().absolute().top(px(9.)).right(px(9.)).child(star(&team.id, on)))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.follow(vec![what.clone()], (!on).then_some(true), cx);
                 }))
@@ -588,9 +570,10 @@ impl Live {
                             .on_click(cx.listener(move |this, _, _, cx| this.follow(vec![gone.clone()], None, cx))),
                     )
                     .child(
-                        toggle(gpui::ElementId::Name(format!("on-{id}").into()), format!("Show {name}"), on).on_click(
-                            cx.listener(move |this, _, _, cx| this.follow(vec![what.clone()], Some(!on), cx)),
-                        ),
+                        toggle(gpui::ElementId::Name(format!("on-{id}").into()), id, format!("Show {name}"), on)
+                            .on_click(
+                                cx.listener(move |this, _, _, cx| this.follow(vec![what.clone()], Some(!on), cx)),
+                            ),
                     );
                 rows.push(row.into_any_element());
             }

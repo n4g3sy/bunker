@@ -23,8 +23,9 @@ use crate::knob::{Knob, PICTURE, STYLE};
 use crate::live::look::press;
 use crate::menu::To;
 use crate::settings::{NEXT, Settings, Show};
+use crate::update::{self, Update};
 
-const SECTIONS: [(&str, &str); 7] = [
+const SECTIONS: [(&str, &str); 8] = [
     ("Lecture", "Playback"),
     ("Image", "Picture"),
     ("Son", "Sound"),
@@ -32,12 +33,14 @@ const SECTIONS: [(&str, &str); 7] = [
     ("Sources", "Sources"),
     ("Apparence", "Appearance"),
     ("Raccourcis", "Shortcuts"),
+    ("À propos", "About"),
 ];
 /// The order they are shown in.
-const ORDER: [usize; 7] = [SOURCES, 0, 1, 2, 3, 5, 6];
+const ORDER: [usize; 8] = [SOURCES, 0, 1, 2, 3, 5, 6, ABOUT];
 pub(super) const SOUND: usize = 2;
 pub(crate) const SUBTITLES: usize = 3;
 pub(super) const SOURCES: usize = 4;
+const ABOUT: usize = 7;
 /// Between the output of the sound and its language.
 const HEARING: [Knob; 4] = [Knob::Raw, Knob::Night, Knob::Voices, Knob::AudioDelay];
 /// Longest choice shown on one line.
@@ -161,8 +164,15 @@ impl Screen {
     /// Makes the window look as the settings say.
     pub(super) fn dress(&self, window: &mut Window, cx: &mut Context<Self>) {
         cx.set_global(Theme::dark());
-        cx.set_reduce_motion(self.settings.reduced);
+        cx.set_reduce_motion(self.settings.reduced || self.calm);
         window.set_zoom(self.settings.zoom(), cx);
+    }
+
+    /// The desktop asks for less motion, or no longer does.
+    pub fn calm_down(&mut self, calm: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.calm = calm;
+        self.dress(window, cx);
+        cx.notify();
     }
 
     /// Changes the settings: what they decide follows, and they are written.
@@ -185,6 +195,93 @@ impl Screen {
                 log::error!("the settings cannot be written: {error}");
             }
         });
+    }
+
+    /// Asks whether a newer version is out, soon after the app opens and then once a day.
+    pub(super) fn watch_updates(&self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            let mut wait = update::FIRST;
+            loop {
+                cx.background_executor().timer(wait).await;
+                wait = update::AGAIN;
+                let asked = this.update(cx, |this, cx| {
+                    if this.settings.updates {
+                        this.look_for_update(cx);
+                    }
+                });
+                if asked.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn look_for_update(&self, cx: &mut Context<Self>) {
+        let Some(backend) = self.backend.as_ref().filter(|_| Update::get(cx) != Update::Asking) else { return };
+        let before = Update::get(cx);
+        cx.set_global(Update::Asking);
+        cx.notify();
+        let asked = backend.run(async {
+            match feeds::fetch::client() {
+                Ok(client) => update::look(&client, update::LATEST).await,
+                Err(_) => Update::Failed,
+            }
+        });
+        cx.spawn(async move |_, cx| {
+            let found = match (asked.await.unwrap_or(Update::Failed), before) {
+                // What was found stays true without a network.
+                (Update::Failed, Update::Out(version)) => Update::Out(version),
+                (found, _) => found,
+            };
+            cx.update(|cx| {
+                cx.set_global(found);
+                // The menu is also next to the channels, which are drawn apart.
+                cx.refresh_windows();
+            });
+        })
+        .detach();
+    }
+
+    fn about_lines(&self, cx: &mut Context<Self>) -> Vec<Line> {
+        let update = Update::get(cx);
+        let note: SharedString = match &update {
+            Update::Unknown => tr("Pas encore vérifié", "Not checked yet").into(),
+            Update::Asking => tr("Vérification…", "Checking…").into(),
+            Update::None => tr("À jour", "Up to date").into(),
+            Update::Out(version) => match tr("fr", "en") {
+                "fr" => format!("La version {version} est sortie").into(),
+                _ => format!("Version {version} is out").into(),
+            },
+            Update::Failed => tr("GitHub ne répond pas", "GitHub is not answering").into(),
+        };
+        let button = match update {
+            Update::Out(_) => Button::new("get-update", Look::Tile)
+                .small()
+                .label(tr("Voir la version", "View release"))
+                .on_click(|_, _, cx| cx.open_url(update::PAGE)),
+            _ => Button::new("check-update", Look::Tile)
+                .small()
+                .label(tr("Vérifier", "Check now"))
+                .on_click(cx.listener(|this, _, _, cx| this.look_for_update(cx))),
+        };
+        let note_of_check = tr("Une fois par jour, auprès de GitHub", "Once a day, from GitHub");
+        vec![
+            Line {
+                name: format!("{} {}", crate::NAME, update::HERE).into(),
+                note: Some(note),
+                control: Some(button.into_any_element()),
+            },
+            Line {
+                note: Some(note_of_check.into()),
+                ..self.toggle(
+                    tr("Vérifier les mises à jour", "Check for updates"),
+                    self.settings.updates,
+                    |s, on| s.updates = on > 0,
+                    cx,
+                )
+            },
+        ]
     }
 
     pub(super) fn open_section(&mut self, section: usize, cx: &mut Context<Self>) {
@@ -531,14 +628,19 @@ impl Screen {
                 lines
             }
             SOURCES => self.account_lines(cx),
+            ABOUT => self.about_lines(cx),
             5 => {
                 let motion = [tr("Complètes", "Full"), tr("Réduites", "Reduced")];
                 let sizes = ["90 %", "100 %", "115 %"];
+                let asked = tr("Ton bureau demande des animations réduites", "Your desktop asks for reduced motion");
                 vec![
-                    line(
-                        tr("Animations", "Animations"),
-                        self.choice("motion", motion, s.reduced as usize, |s, k| s.reduced = k > 0, cx),
-                    ),
+                    Line {
+                        note: self.calm.then(|| asked.into()),
+                        ..line(
+                            tr("Animations", "Animations"),
+                            self.choice("motion", motion, s.reduced as usize, |s, k| s.reduced = k > 0, cx),
+                        )
+                    },
                     line(
                         tr("Taille de l’interface", "Interface size"),
                         self.choice("zoom", sizes, s.size, |s, k| s.size = k, cx),

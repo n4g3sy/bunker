@@ -1,10 +1,12 @@
 //! What is on now, for the home page: the channels that were watched last, then the first ones that show something. It
 //! reads a few lines of the database and not the whole playlist, which only the page of the channels needs.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use feeds::store::Key;
 use feeds::{Origin, Result, Store};
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, EventEmitter, FontWeight, SharedString, Task, Window, div, px};
@@ -76,6 +78,11 @@ pub struct Airing {
 
 impl EventEmitter<Asked> for Airing {}
 
+/// What a channel is remembered by, when it is the one at `nth` of those with the same names.
+fn key(channel: &Channel, nth: u32) -> Key {
+    Key { name: channel.name.clone(), guide: channel.guide_id.clone().unwrap_or_default(), nth }
+}
+
 /// The channels that may be shown. None without a playlist.
 fn known(store: &Store) -> Result<Option<Vec<Known>>> {
     let sources = store.sources()?;
@@ -90,8 +97,25 @@ fn known(store: &Store) -> Result<Option<Vec<Known>>> {
             finders.iter().find_map(|(id, finder)| Some((*id, finder.find(&channel, None).station()?.to_owned())));
         Known { source, logo: picture(channel.logo), name: channel.name.into(), station, watched }
     };
-    let mut known: Vec<Known> = store.last_watched(SHOWN)?.into_iter().map(|(id, c)| read(id, c, true)).collect();
-    for channel in store.first_channels(first.id, FIRST)?.into_iter().filter(|c| c.role() == Role::Station) {
+    let mut known: Vec<Known> = Vec::new();
+    for (id, channel) in store.last_watched(SHOWN)? {
+        // It is remembered by its name: the first one that has it.
+        let key = key(&channel, 0);
+        if !store.hidden(id)?.hides(&key, &channel.groups, store.favourites(id)?.contains(&key)) {
+            known.push(read(id, channel, true));
+        }
+    }
+    let (hidden, stars) = (store.hidden(first.id)?, store.favourites(first.id)?);
+    // Whole groups can be hidden at the start of the playlist.
+    let first_ones = if hidden.is_empty() { FIRST } else { usize::MAX >> 1 };
+    let mut same: HashMap<Key, u32> = HashMap::new();
+    for channel in store.first_channels(first.id, first_ones)?.into_iter().filter(|c| c.role() == Role::Station) {
+        let mut key = key(&channel, 0);
+        let count = same.entry(key.clone()).or_default();
+        key.nth = std::mem::replace(count, *count + 1);
+        if hidden.hides(&key, &channel.groups, stars.contains(&key)) {
+            continue;
+        }
         let channel = read(first.id, channel, false);
         // The same station often comes in several qualities.
         let new = known.iter().all(|k| k.station != channel.station && k.name != channel.name);
@@ -323,6 +347,19 @@ mod tests {
     #![allow(clippy::unwrap_used)]
 
     use super::*;
+    use feeds::store::Hidden;
+
+    #[test]
+    fn what_is_hidden_is_left_out() {
+        let (mut store, _) = super::super::list::sample();
+        let source = store.sources().unwrap().into_iter().find(|s| !matches!(s.origin, Origin::Guide(_))).unwrap().id;
+        store.watched(source, "DW News", Timestamp::UNIX_EPOCH).unwrap();
+        assert_eq!(known(&store).unwrap().unwrap().len(), 1);
+        store.hide(source, &Hidden { groups: ["News".to_owned()].into(), ..Hidden::default() }).unwrap();
+        assert_eq!(known(&store).unwrap().unwrap(), []);
+        store.hide(source, &Hidden::default()).unwrap();
+        assert_eq!(known(&store).unwrap().unwrap().len(), 1);
+    }
 
     #[test]
     fn what_was_watched_comes_first() {

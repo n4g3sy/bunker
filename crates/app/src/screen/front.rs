@@ -15,6 +15,8 @@ use gpui::{
 use library::Art;
 use library::db::Mark;
 use library::model::{Only, Sort};
+use ui::anim::{use_opening, use_spring_from};
+use ui::spring::Tune;
 use ui::theme::{Theme, Type};
 use ui::{art, icon, night};
 
@@ -29,13 +31,13 @@ use crate::state::{Page, View};
 
 pub(super) const EDGE: f32 = 36.;
 /// Height of what is above the pages.
-const HEAD: f32 = 64.;
+pub(super) const HEAD: f32 = 64.;
 const HERO: f32 = 420.;
 /// What is on, next to the first picture. Under it when the window is narrower than this.
 const AIRING: f32 = 356.;
 const BESIDE: f32 = 1080.;
 /// Narrower than this, the menu has no words.
-const WORDS: f32 = 1040.;
+pub(super) const WORDS: f32 = 1040.;
 
 /// Scenes of what is under way: their least width, height, and how many lines.
 pub(super) const SCENE: (f32, f32) = (230., 150.);
@@ -274,7 +276,7 @@ impl Screen {
         let room = self.motion.frame.w - if words { menu::WIDE } else { menu::NARROW } - 2. * EDGE;
         let main = match self.state.page {
             _ if self.titled() => self.title_page(room, window, cx),
-            _ if self.walled() => self.wall_page(room, cx),
+            _ if self.walled() => self.wall_page(room, window, cx),
             Page::Collections => self.collections_front(room, window, cx),
             Page::Requests => self.requests_front(room, window, cx),
             Page::ThisPc => self.pc_front(room, window, cx),
@@ -612,22 +614,24 @@ impl Screen {
         });
         let open = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
             // A poster goes from here to its place on the page of its title.
-            if let Some(b) = this.spots.place((group, title)).filter(|b| b.size.height > b.size.width) {
-                let [x, y, w, h] = [b.left(), b.top(), b.size.width, b.size.height].map(f32::from);
-                this.motion.lift_off(title, [x, y, w, h]);
-            }
+            this.hop_to_page((group, title), cx);
             this.open_title(title, window, cx);
         };
+        let sunk = self.sunk((group, title), w);
         press((group, title), film.title.clone())
             .w(px(w))
             .rounded(px(14.))
             .group("tile")
+            // It sinks instead.
+            .active(|s| s)
             .when(self.offline && !film.here, |d| d.opacity(0.35))
             .child(
                 div()
                     .relative()
-                    .w(px(w))
-                    .h(px(h))
+                    .m(px(sunk))
+                    .w(px(w - 2. * sunk))
+                    .h(px(h - 2. * sunk))
+                    .when(self.hops_to((group, title)), |d| d.opacity(0.))
                     .child(art::cover(image, 14., &Theme::dark()))
                     .children(name)
                     .child(
@@ -645,8 +649,53 @@ impl Screen {
                     })
                     .child(self.spot((group, title), 14., None, cx, open)),
             )
+            .on_mouse_down(MouseButton::Left, self.holds((group, title), cx))
             .on_mouse_down(MouseButton::Right, self.asks_menu(title, cx))
             .on_click(cx.listener(move |this, _, window, cx| open(this, window, cx)))
+    }
+
+    /// A picture under the button of the mouse sinks a little, until it is let go.
+    pub(super) fn holds(
+        &self,
+        id: super::walk::Id,
+        cx: &Context<Self>,
+    ) -> impl Fn(&MouseDownEvent, &mut Window, &mut gpui::App) + 'static + use<> {
+        let screen = cx.entity().downgrade();
+        move |_, _, cx| {
+            _ = screen.update(cx, |this, cx| {
+                this.held = Some((id, true));
+                cx.notify();
+            });
+        }
+    }
+
+    pub(super) fn let_go(&mut self, cx: &mut Context<Self>) {
+        if let Some((_, down)) = self.held.as_mut().filter(|(_, down)| *down) {
+            *down = false;
+            cx.notify();
+        }
+    }
+
+    pub(super) fn step_held(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((id, down)) = self.held else { return };
+        self.sunk = use_spring_from(
+            SharedString::from(format!("held-{}-{}", id.0, id.1)),
+            0.,
+            f32::from(down),
+            Tune::PRESS,
+            window,
+            cx,
+        )
+        .clamp(0., 1.);
+        if !down && self.sunk < 0.005 {
+            self.held = None;
+        }
+    }
+
+    /// How far the edges of a picture this wide are from their place.
+    pub(super) fn sunk(&self, id: super::walk::Id, width: f32) -> f32 {
+        const DEEP: f32 = 0.015;
+        if self.held.is_some_and(|(held, _)| held == id) { width * DEEP * self.sunk } else { 0. }
     }
 
     fn scene(&self, title: usize, width: f32, window: &Window, cx: &mut Context<Self>) -> AnyElement {
@@ -673,7 +722,7 @@ impl Screen {
             .into_any_element()
     }
 
-    fn wall_page(&mut self, room: f32, cx: &mut Context<Self>) -> AnyElement {
+    fn wall_page(&mut self, room: f32, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let columns = (((room + LARGE_GAP) / (LARGE.0 + LARGE_GAP)) as usize).max(1);
         self.front.columns = columns;
         let gap = if columns > 1 { (room - columns as f32 * LARGE.0) / (columns - 1) as f32 } else { 0. };
@@ -711,7 +760,7 @@ impl Screen {
             })
             .children(empty)
             .child(rows.track_scroll(&self.front.wall).flex_1().min_h_0())
-            .children(self.choices(cx))
+            .children(self.choices(window, cx))
             .into_any_element()
     }
 
@@ -783,7 +832,7 @@ impl Screen {
     }
 
     /// The list that is open under the buttons.
-    fn choices(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn choices(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let choice = self.front.choice?;
         let section = self.state.page.section().unwrap_or_default();
         let only = self.chosen();
@@ -842,11 +891,13 @@ impl Screen {
                 }))
         });
         let rows: Vec<_> = rows.collect();
+        let (shown, away) = use_opening(&format!("choices-{}", choice as usize), 8., window, cx);
         let list = div()
             .id("choices")
             .absolute()
             .right(px(self.motion.frame.w) - self.front.edges[choice as usize].get())
-            .top(px(58.))
+            .top(px(58. - away))
+            .opacity(shown)
             .w(px(240.))
             .max_h(px((self.motion.frame.h - 180.).max(160.)))
             .overflow_y_scroll()

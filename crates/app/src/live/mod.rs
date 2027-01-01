@@ -5,30 +5,36 @@
 
 mod add;
 pub mod airing;
+mod choose;
 mod fixtures;
 mod games;
 mod guide;
+mod hide;
 mod list;
 pub mod look;
 mod teams;
 mod watch;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use feeds::store::Hidden;
 use feeds::{Origin, Refreshed, Store};
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, Context, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, KeyDownEvent, Render,
+    AnyElement, Context, Entity, EventEmitter, FocusHandle, Focusable, Font, FontWeight, KeyDownEvent, Render,
     ScrollStrategy, SharedString, Subscription, Task, UniformListScrollHandle, Window, div, px, uniform_list,
 };
 use jiff::{SignedDuration, Timestamp};
 use tokio::runtime::Handle;
+use tokio::task::JoinHandle;
 use tv::guide::Window as Hours;
+use ui::anim::{use_opening, use_spring};
 use ui::input::Changed;
-use ui::theme::Type;
+use ui::spring::Tune;
+use ui::theme::{Type, mix};
 use ui::{TextField, icon, night};
 
 use crate::desktop::{Now, Remote};
@@ -38,7 +44,7 @@ use crate::menu::{self, To};
 use crate::settings::Settings;
 use crate::state::Page;
 use list::{List, Of, On, thousands};
-use look::{Last, line, logo, press, search, square};
+use look::{Last, line, logo, popping, press, search, square};
 
 /// Playlists and guides are read again after this long.
 const FRESH: SignedDuration = SignedDuration::from_hours(12);
@@ -87,6 +93,15 @@ pub struct Live {
     group: Of,
     /// The channels with a star.
     stars: HashSet<usize>,
+    /// What is hidden of each playlist that was read. What the database has is older, or the same.
+    hidden: HashMap<i64, Hidden>,
+    away: hide::Away,
+    /// What was hidden before each change, to take it back.
+    past: Vec<(i64, Hidden)>,
+    picker: choose::Picker,
+    /// A playlist that was just added: with many channels, one starts by choosing.
+    greet: Option<i64>,
+    saving: Option<JoinHandle<()>>,
     guide: guide::Guide,
     /// A channel that was asked for before its playlist was read.
     wanted: Option<(i64, SharedString)>,
@@ -174,6 +189,7 @@ struct Read {
     playlist: Option<i64>,
     list: List,
     stars: HashSet<usize>,
+    hidden: Hidden,
     on: On,
     old: bool,
 }
@@ -193,13 +209,15 @@ fn read(file: &std::path::Path, wanted: Option<i64>) -> feeds::Result<Read> {
     let list = playlist.map(|id| List::read(&store, id)).transpose()?.unwrap_or_default();
     let stars = playlist.map(|id| store.favourites(id)).transpose()?.unwrap_or_default();
     let stars = list.starred(&stars);
-    Ok(Read { playlists, playlist, list, stars, on: list::on_at(&store, now)?, old })
+    let hidden = playlist.map(|id| store.hidden(id)).transpose()?.unwrap_or_default();
+    Ok(Read { playlists, playlist, list, stars, hidden, on: list::on_at(&store, now)?, old })
 }
 
 impl Live {
     pub fn new(handle: Handle, file: PathBuf, cx: &mut Context<Self>) -> Self {
         let query = cx.new(|cx| TextField::new("Search channels and programmes", cx));
         let filter = cx.new(|cx| TextField::new("Filter groups", cx));
+        let find = cx.new(|cx| TextField::new("Search categories and channels", cx));
         let subscriptions = vec![
             cx.subscribe(&query, |this: &mut Self, _, _: &Changed, cx| {
                 this.hot = None;
@@ -207,6 +225,7 @@ impl Live {
                 this.to_top();
             }),
             cx.subscribe(&filter, |this: &mut Self, _, _: &Changed, cx| this.pick(cx)),
+            cx.subscribe(&find, |this: &mut Self, _, _: &Changed, cx| this.arrange(cx)),
         ];
         let beat = cx.spawn(async move |this, cx| {
             loop {
@@ -231,6 +250,12 @@ impl Live {
             ready: false,
             group: Of::All,
             stars: HashSet::new(),
+            hidden: HashMap::new(),
+            away: hide::Away::default(),
+            past: Vec::new(),
+            picker: choose::Picker::new(find),
+            greet: None,
+            saving: None,
             guide: guide::Guide::default(),
             wanted: None,
             shown: Vec::new(),
@@ -263,6 +288,7 @@ impl Live {
     /// The window shows this page.
     pub fn enter(&mut self, settings: Settings, window: &mut Window, cx: &mut Context<Self>) {
         (self.open, self.settings, self.sport_on) = (true, settings, false);
+        self.picker.open = false;
         window.focus(&self.focus, cx);
         self.look(cx);
         cx.notify();
@@ -377,7 +403,7 @@ impl Live {
     }
 
     fn show(&mut self, read: Read, cx: &mut Context<Self>) {
-        let Read { playlists, playlist, list, stars, on, .. } = read;
+        let Read { playlists, playlist, list, stars, hidden, on, .. } = read;
         // The numbers of the channels change with the playlist: what is on screen is found again by its name.
         if let Of::Group(group) = self.group {
             let old = self.list.groups.get(group);
@@ -394,6 +420,12 @@ impl Live {
         }
         (self.playlists, self.playlist, self.list, self.on) = (playlists, playlist, Arc::new(list), Arc::new(on));
         (self.hot, self.looked, self.stars) = (None, Instant::now(), stars);
+        if let Some(id) = playlist {
+            self.hidden.entry(id).or_insert(hidden);
+            self.meet_groups(id, cx);
+        }
+        self.picker.forget(&self.list);
+        self.sort_out(cx);
         self.guide.forget();
         self.search_again(cx);
         self.pick(cx);
@@ -447,6 +479,7 @@ impl Live {
                 match added {
                     Ok((playlist, guide)) => {
                         (this.form, this.playlist, this.group) = (None, Some(playlist), Of::All);
+                        this.greet = Some(playlist);
                         this.read(false, cx);
                         if let Some(guide) = guide {
                             this.bring_guide(guide, cx);
@@ -493,6 +526,7 @@ impl Live {
 
     fn forget(&mut self, playlist: i64, cx: &mut Context<Self>) {
         self.menu = false;
+        self.hidden.remove(&playlist);
         let file = self.file.clone();
         let work = self.run_blocking(move || {
             let store = Store::open(&file)?;
@@ -518,8 +552,14 @@ impl Live {
     // ---- what is shown -------------------------------------------------------------------
 
     fn pick(&mut self, cx: &mut Context<Self>) {
+        if matches!(self.group, Of::Group(group) if self.away.groups.contains(&group)) {
+            self.group = Of::All;
+            self.to_top();
+        }
         self.shown = self.list.pick(self.group, &self.stars, self.query.read(cx).text(), &self.on);
         self.groups = self.list.groups(self.filter.read(cx).text());
+        self.shown.retain(|k| !self.away.channels.contains(k));
+        self.groups.retain(|g| !self.away.groups.contains(g));
         self.hot = self.hot.filter(|k| *k < self.shown.len());
         cx.notify();
     }
@@ -547,6 +587,7 @@ impl Live {
             }
         })
         .detach();
+        self.sort_out(cx);
         self.pick(cx);
     }
 
@@ -569,7 +610,7 @@ impl Live {
             .justify_center()
             .rounded(px(9.))
             .hover(|s| s.bg(night::control()))
-            .child(icon(glyph, 17., color))
+            .child(popping(format!("pop-{channel}"), on, icon(glyph, 17., color)))
             .on_click(cx.listener(move |this, _, window, cx| {
                 cx.stop_propagation();
                 window.focus(&this.focus, cx);
@@ -585,7 +626,7 @@ impl Live {
     }
 
     fn typing(&self, window: &Window, cx: &gpui::App) -> bool {
-        [&self.query, &self.filter].iter().any(|f| f.focus_handle(cx).is_focused(window))
+        [&self.query, &self.filter, &self.picker.find].iter().any(|f| f.focus_handle(cx).is_focused(window))
             || self.form.as_ref().is_some_and(|form| form.typing(window, cx))
             || self.teams_typing(window, cx)
     }
@@ -617,6 +658,10 @@ impl Live {
 
     fn key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let stroke = &event.keystroke;
+        if self.picker.open && stroke.modifiers.control && stroke.key == "z" && !self.typing(window, cx) {
+            self.undo(cx);
+            return cx.stop_propagation();
+        }
         if stroke.modifiers.control || stroke.modifiers.alt || stroke.modifiers.platform {
             return;
         }
@@ -660,6 +705,12 @@ impl Live {
             }
             return;
         }
+        if self.picker.open {
+            if self.picker_key(key, window, cx) {
+                cx.stop_propagation();
+            }
+            return;
+        }
         match key {
             "escape" if self.form.is_some() => {
                 self.form = None;
@@ -695,6 +746,12 @@ impl Live {
             "s" => {
                 if let Some(&channel) = self.shown.get(self.hot.unwrap_or(0)) {
                     self.star(channel, cx);
+                }
+            }
+            "h" => {
+                // Only what is pointed at: the star can be taken back where it is, and this is gone.
+                if let Some(&channel) = self.hot.and_then(|k| self.shown.get(k)) {
+                    self.hide(channel, cx);
                 }
             }
             "right" | "left" | "down" | "up" | "pagedown" | "pageup" | "home" | "end" => self.walk(key, cx),
@@ -744,24 +801,60 @@ impl Live {
             .gap(px(10.))
             .border_r_1()
             .border_color(night::line())
-            .child(search(&self.filter, 40.))
+            .child(
+                div().flex_none().flex().gap(px(8.)).child(search(&self.filter, 40.).flex_1().min_w_0()).child(
+                    square("choose", "Choose channels", "eye", 40., (night::card(), night::raised(), night::muted()))
+                        .on_click(cx.listener(|this, _, window, cx| this.open_picker(Default::default(), window, cx))),
+                ),
+            )
             .child(rows.flex_1().min_h_0())
     }
 
     fn group_row(&self, k: usize, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (name, count, picture, glyph, group) = match k {
-            0 => ("Favourites".into(), self.stars.len(), None, ("star", night::warning()), Of::Favourites),
-            1 => ("All channels".into(), self.list.channels.len(), None, ("stack", night::muted()), Of::All),
+            0 => (
+                "Favourites".into(),
+                self.stars.difference(&self.away.channels).count(),
+                None,
+                ("star", night::warning()),
+                Of::Favourites,
+            ),
+            1 => (
+                "All channels".into(),
+                self.list.channels.len() - self.away.channels.len(),
+                None,
+                ("stack", night::muted()),
+                Of::All,
+            ),
             _ => {
                 let at = *self.groups.get(k - 2)?;
                 let group = self.list.groups.get(at)?;
                 let logo = group.logo.as_ref();
-                (group.name.clone(), group.channels.len(), logo, ("live", night::faint()), Of::Group(at))
+                (
+                    group.name.clone(),
+                    self.away.left.get(at).copied().unwrap_or_default(),
+                    logo,
+                    ("live", night::faint()),
+                    Of::Group(at),
+                )
             }
         };
         let picture = logo(picture, 24., 24., window, cx);
         let glyph = picture.is_none().then(|| icon(glyph.0, 18., glyph.1));
+        let eye = match group {
+            Of::Group(at) => Some(self.group_eye(k, at, cx)),
+            _ => None,
+        };
+        // Under the pointer, the eye takes the place of the count.
+        let hover: SharedString = format!("group-row-{k}").into();
+        let (covered, over) = (eye.is_some(), hover.clone());
+        let eye = eye.map(|eye| {
+            let eye = eye.absolute().top(px(8.)).right(px(4.));
+            eye.invisible().group_hover(hover.clone(), |s| s.visible())
+        });
         let row = press(("group", k), name.clone())
+            .group(hover.clone())
+            .relative()
             .w_full()
             .h(px(48.))
             .pl(px(8.))
@@ -787,12 +880,20 @@ impl Live {
                     .children(glyph),
             )
             .child(div().flex_1().min_w_0().truncate().child(name))
-            .child(div().flex_none().body(12.5).text_color(night::faint()).child(thousands(count)))
+            .child(
+                div()
+                    .flex_none()
+                    .body(12.5)
+                    .text_color(night::faint())
+                    .when(covered, |d| d.group_hover(over, |s| s.invisible()))
+                    .child(thousands(count)),
+            )
+            .children(eye)
             .on_click(cx.listener(move |this, _, window, cx| this.choose_group(group, window, cx)));
         Some(row.into_any_element())
     }
 
-    fn bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn bar(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let name = self.playlists.iter().find(|p| Some(p.id) == self.playlist).map(|p| p.name.clone());
         let quiet = (night::card(), night::raised(), night::muted());
         div()
@@ -830,22 +931,40 @@ impl Live {
                     .on_click(cx.listener(|this, _, _, cx| this.renew(true, cx))),
             )
             .child(search(&self.query, 44.).flex_1())
-            .child(self.views(cx))
+            .child(self.views(window, cx))
     }
 
     /// The channels, or their guide.
-    fn views(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let view = |id, label: &'static str, glyph, guide: bool, cx: &mut Context<Self>| {
+    fn views(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        const SPACE: f32 = 2.;
+        let font = Font { weight: FontWeight::SEMIBOLD, ..gpui::font(ui::theme::SANS) };
+        let wide = |label: &'static str| {
+            (ui::controls::text_width(&label.into(), font.clone(), 14., window) + 2. * 15. + 17. + 8.).ceil()
+        };
+        let (first, second) = (wide("Channels"), wide("Guide"));
+        // The light part goes from one to the other.
+        let at = use_spring("view-at", f32::from(self.guide.on), Tune::PANEL, window, cx);
+        let light = div()
+            .absolute()
+            .top(px(4.))
+            .left(px(4. + (first + SPACE) * at))
+            .w(px(first + (second - first) * at))
+            .h(px(36.))
+            .rounded(px(10.))
+            .bg(night::ink());
+        let view = |id, label: &'static str, glyph, guide: bool, width: f32, cx: &mut Context<Self>| {
             let on = self.guide.on == guide;
-            let ink = if on { night::bg() } else { night::muted() };
+            let under = if guide { at } else { 1. - at }.clamp(0., 1.);
+            let ink = mix(night::muted(), night::bg(), under);
             press(id, label)
+                .relative()
+                .w(px(width))
                 .h(px(36.))
-                .px(px(15.))
                 .flex()
                 .items_center()
+                .justify_center()
                 .gap(px(8.))
                 .rounded(px(10.))
-                .when(on, |d| d.bg(night::ink()))
                 .when(!on, |d| d.hover(|s| s.bg(night::raised())))
                 .medium(14.)
                 .font_weight(FontWeight::SEMIBOLD)
@@ -860,12 +979,14 @@ impl Live {
         div()
             .flex_none()
             .flex()
-            .gap(px(2.))
+            .relative()
+            .gap(px(SPACE))
             .p(px(4.))
             .rounded(px(13.))
             .bg(night::card())
-            .child(view("view-channels", "Channels", "grid", false, cx))
-            .child(view("view-guide", "Guide", "guide", true, cx))
+            .child(light)
+            .child(view("view-channels", "Channels", "grid", false, first, cx))
+            .child(view("view-guide", "Guide", "guide", true, second, cx))
     }
 
     /// What runs, or what went wrong.
@@ -879,6 +1000,9 @@ impl Live {
     fn nothing(&self, cx: &gpui::App) -> Option<gpui::Div> {
         let text = match self.group {
             _ if !self.shown.is_empty() => return None,
+            _ if self.away.channels.len() == self.list.channels.len() => {
+                "Every channel is hidden. Press the eye above the groups to bring some back."
+            }
             Of::Favourites if self.query.read(cx).text().trim().is_empty() => {
                 "Channels with a star are kept here. Press the star of a channel to add it."
             }
@@ -887,7 +1011,7 @@ impl Live {
         Some(div().px(px(EDGE)).pt(px(24.)).body(15.).text_color(night::muted()).child(text))
     }
 
-    fn playlists_menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn playlists_menu(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let row = |id: gpui::ElementId, label: SharedString| {
             press(id, label.clone())
                 .h(px(42.))
@@ -919,10 +1043,12 @@ impl Live {
                 .on_click(cx.listener(move |this, _, _, cx| this.forget(id, cx)))
         });
         self.menu.then(|| {
+            let (shown, away) = use_opening("playlists", 8., window, cx);
             div()
                 .absolute()
                 .left(px(MENU + GROUPS + EDGE))
-                .top(px(64.))
+                .top(px(64. - away))
+                .opacity(shown)
                 .w(px(300.))
                 .p(px(8.))
                 .rounded(px(16.))
@@ -942,7 +1068,7 @@ impl Live {
         })
     }
 
-    fn channels(&mut self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn channels(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let wide = f32::from(window.viewport_size().width) - MENU - GROUPS - 2. * EDGE;
         self.columns = (((wide + GAP) / (CARD + GAP)).floor() as usize).max(1);
         let columns = self.columns;
@@ -965,6 +1091,7 @@ impl Live {
             .gap(px(12.))
             .child(div().flex_none().medium(22.).font_weight(FontWeight::BOLD).text_color(night::ink()).child(title))
             .child(div().flex_none().body(14.).text_color(night::muted()).child(found))
+            .children(self.hidden_note(cx))
             .child(div().flex_1())
             .children(self.note());
         let rows = uniform_list(
@@ -991,7 +1118,7 @@ impl Live {
             .h_full()
             .flex()
             .flex_col()
-            .child(self.bar(cx))
+            .child(self.bar(window, cx))
             .child(head)
             .children(self.nothing(cx))
             .child(rows.track_scroll(&self.scroll).flex_1().min_h_0().mt(px(14.)))
@@ -1031,6 +1158,12 @@ impl Live {
             .top(px(6.))
             .right(px(6.))
             .when(!starred && !hot, |d| d.invisible().group_hover(group.clone(), |s| s.visible()));
+        let eye = self
+            .channel_eye(k, channel, cx)
+            .absolute()
+            .top(px(6.))
+            .right(px(40.))
+            .when(!hot, |d| d.invisible().group_hover(group.clone(), |s| s.visible()));
         press(("channel", k), item.name.clone())
             .group(group)
             .relative()
@@ -1089,6 +1222,7 @@ impl Live {
                     ),
             )
             .child(star)
+            .child(eye)
             .on_click(cx.listener(move |this, _, window, cx| this.watch(channel, window, cx)))
             .into_any_element()
     }
@@ -1135,6 +1269,12 @@ impl Render for Live {
         if self.ready && self.wanted.is_some() {
             cx.defer_in(window, Self::play_wanted);
         }
+        if self.greet.is_some() && self.greet == self.playlist && !self.list.channels.is_empty() {
+            self.greet = None;
+            if self.list.channels.len() > choose::MANY {
+                cx.defer_in(window, |this, window, cx| this.open_picker(Default::default(), window, cx));
+            }
+        }
         let root = div()
             .id("live")
             .size_full()
@@ -1151,7 +1291,7 @@ impl Render for Live {
         if self.sport_on {
             return root.child(self.sport_page(window, cx)).child(Last);
         }
-        if let Some(form) = self.form_page(cx) {
+        if let Some(form) = self.form_page(window, cx) {
             return root.child(div().flex_1().min_w_0().h_full().child(form));
         }
         if self.playlists.is_empty() {
@@ -1162,6 +1302,10 @@ impl Render for Live {
             true => self.guide_page(window, cx).into_any_element(),
             false => self.channels(window, cx).into_any_element(),
         };
-        root.child(groups).child(channels).children(self.playlists_menu(cx)).child(Last)
+        root.child(groups)
+            .child(channels)
+            .children(self.playlists_menu(window, cx))
+            .children(self.picker_window(window, cx))
+            .child(Last)
     }
 }

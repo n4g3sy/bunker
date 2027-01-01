@@ -25,6 +25,7 @@ mod settings;
 mod state;
 mod timeline;
 mod together;
+mod update;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -93,6 +94,16 @@ fn main() {
                             }
                         }
                         if !cx.update(|window, _| ui::line::warm(k, window)).unwrap_or(false) {
+                            break;
+                        }
+                    }
+                })
+                .detach();
+                cx.spawn_in(window, async move |screen: gpui::WeakEntity<screen::Screen>, cx| {
+                    let (tell, asks) = flume::unbounded();
+                    let _follows = cx.background_executor().spawn(desktop::follow_motion(tell));
+                    while let Ok(calm) = asks.recv_async().await {
+                        if screen.update_in(cx, |screen, window, cx| screen.calm_down(calm, window, cx)).is_err() {
                             break;
                         }
                     }

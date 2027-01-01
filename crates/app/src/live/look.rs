@@ -1,13 +1,20 @@
 //! What the pages of the channels are made of.
 
+use gpui::accesskit::Toggled;
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Div, ElementId, Entity, FontWeight, MouseButton, Rgba, SharedString, Stateful, Window, canvas,
-    div, px,
+    AnyElement, App, Div, ElementId, Entity, FontWeight, MouseButton, Rgba, SharedString, Stateful, Svg, Window,
+    canvas, div, px,
 };
 use library::Art;
-use ui::theme::Type;
+use ui::anim::{use_pop, use_spring};
+use ui::controls::sized;
+use ui::spring::Tune;
+use ui::theme::{Type, mix};
 use ui::{TextField, art, icon, night};
+
+/// How much of a button shows while it is held down.
+const PRESSED: f32 = 0.8;
 
 /// Something that is pressed, with the mouse or the keyboard.
 pub fn press(id: impl Into<ElementId>, name: impl Into<SharedString>) -> Stateful<Div> {
@@ -21,6 +28,7 @@ pub fn press(id: impl Into<ElementId>, name: impl Into<SharedString>) -> Statefu
         .tab_index(0)
         .flex_none()
         .cursor_pointer()
+        .active(|s| s.opacity(PRESSED))
         .focus_visible(|s| s.border_2().border_color(night::ring()))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
 }
@@ -33,6 +41,17 @@ pub fn square(
     side: f32,
     (back, over, ink): (Rgba, Rgba, Rgba),
 ) -> Stateful<Div> {
+    around(id, name, icon(glyph, 20., ink), side, (back, over))
+}
+
+/// The same around an icon of its own.
+pub fn around(
+    id: &'static str,
+    name: &'static str,
+    glyph: impl IntoElement,
+    side: f32,
+    (back, over): (Rgba, Rgba),
+) -> Stateful<Div> {
     press(id, name)
         .size(px(side))
         .flex()
@@ -41,7 +60,26 @@ pub fn square(
         .rounded(px(12.))
         .bg(back)
         .hover(move |s| s.bg(over))
-        .child(icon(glyph, 20., ink))
+        .child(glyph)
+}
+
+/// An icon that answers when it is turned on. `id` is what it is about, not where it is drawn.
+#[derive(IntoElement)]
+pub struct Popping {
+    id: SharedString,
+    on: bool,
+    glyph: Svg,
+}
+
+pub fn popping(id: impl Into<SharedString>, on: bool, glyph: Svg) -> Popping {
+    Popping { id: id.into(), on, glyph }
+}
+
+impl RenderOnce for Popping {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let size = use_pop(self.id, self.on, window, cx);
+        sized(self.glyph, size)
+    }
 }
 
 /// A button with words.
@@ -108,4 +146,44 @@ impl RenderOnce for Last {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         canvas(|_, window, cx| art::end_frame(window, cx), |_, (), _, _| ()).absolute().size_0()
     }
+}
+
+/// Something that is on, off, or on for a part of it. `of` is what it is about: the lines of a list are drawn again for
+/// others.
+#[derive(IntoElement)]
+struct Switch {
+    of: SharedString,
+    share: f32,
+}
+
+impl RenderOnce for Switch {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let at = use_spring(self.of, self.share, Tune::PANEL, window, cx);
+        let full = at.clamp(0., 1.);
+        let knob = div().absolute().top(px(3.)).left(px(3. + 16. * at)).size(px(18.)).rounded_full();
+        div()
+            .relative()
+            .w(px(40.))
+            .h(px(24.))
+            .flex_none()
+            .rounded_full()
+            .bg(mix(night::control(), night::blue(), full))
+            .child(knob.bg(mix(night::faint(), night::ink(), full)))
+    }
+}
+
+pub fn toggle(
+    id: impl Into<ElementId>,
+    of: &str,
+    name: impl Into<SharedString>,
+    on: impl Into<Toggled>,
+) -> Stateful<Div> {
+    let on = on.into();
+    let share = match on {
+        Toggled::False => 0.,
+        Toggled::Mixed => 0.5,
+        Toggled::True => 1.,
+    };
+    let switch = Switch { of: format!("switch-{of}").into(), share };
+    press(id, name).role(gpui::accesskit::Role::Switch).aria_toggled(on).rounded_full().child(switch)
 }

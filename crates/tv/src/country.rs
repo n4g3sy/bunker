@@ -17,8 +17,13 @@ pub fn country(channel: &Channel) -> Option<String> {
     let groups = channel.groups.iter().map(String::as_str);
     std::iter::once(channel.name.as_str())
         .chain(groups)
-        .find_map(|text| before(text).or_else(|| flag(text)))
+        .find_map(named)
         .or_else(|| code(&channel.guide_id.as_ref()?.rsplit_once('.')?.1.to_uppercase()))
+}
+
+/// The same for one text alone: the name of a group.
+pub fn named(text: &str) -> Option<String> {
+    before(text).or_else(|| flag(text))
 }
 
 fn before(text: &str) -> Option<String> {

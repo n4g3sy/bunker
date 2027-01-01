@@ -7,7 +7,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use feeds::store::Key;
+use feeds::store::{Hidden, Key, Rules, Word};
 use feeds::xtream::{self, Login};
 use feeds::{Error, Origin, Place, Refreshed, Store, refresh};
 use flate2::Compression;
@@ -309,6 +309,58 @@ async fn a_star_stays_with_its_channel_and_older_builds_still_open_the_file() {
     assert_eq!(version, 2, "an older build refuses a higher one");
     store.remove(id).unwrap();
     assert!(store.favourites(id).unwrap().is_empty());
+}
+
+#[test]
+fn what_is_hidden_is_kept_and_goes_with_its_playlist() {
+    let dir = Dir::new("hidden");
+    let mut store = Store::open(&dir.db()).unwrap();
+    let add = |store: &Store| store.add("Mine", &Origin::Playlist(Place::File("l".into()))).unwrap();
+    let (id, other) = (add(&store), add(&store));
+    let key = |nth| Key { name: "Cricket".into(), guide: "cricket".into(), nth };
+    let first = Hidden { groups: HashSet::from(["News".into(), "Sport".into()]), ..Hidden::default() };
+    store.hide(id, &first).unwrap();
+    let hidden = Hidden {
+        groups: HashSet::from(["Sport".into()]),
+        channels: HashMap::from([(key(0), Word::Shown), (key(1), Word::Hidden), (key(3), Word::Always)]),
+        rules: Rules { copies: true, guide: false, fresh: true },
+        seen: HashSet::from(["News".into()]),
+    };
+    store.hide(id, &hidden).unwrap();
+    assert_eq!(Store::open(&dir.db()).unwrap().hidden(id).unwrap(), hidden);
+    assert_eq!(store.hidden(other).unwrap(), Hidden::default());
+
+    let (sport, both) = (["Sport".to_owned()], ["Sport".to_owned(), "News".to_owned()]);
+    assert!(hidden.hides(&key(2), &sport, false));
+    assert!(!hidden.hides(&key(2), &both, false), "one of its groups is shown");
+    assert!(!hidden.hides(&key(2), &sport, true), "a star keeps it");
+    assert!(!hidden.hides(&key(2), &[], false));
+    assert!(!hidden.hides(&key(0), &sport, false) && hidden.hides(&key(1), &both, true), "its own word comes first");
+
+    store.remove(id).unwrap();
+    assert_eq!(store.hidden(id).unwrap(), Hidden::default());
+}
+
+#[test]
+fn groups_that_come_later_are_hidden_when_asked() {
+    let mut hidden = Hidden { rules: Rules { fresh: true, ..Rules::default() }, ..Hidden::default() };
+    assert!(hidden.meet(["News", "Sport"].into_iter()));
+    assert!(hidden.groups.is_empty(), "nothing is new in a new playlist");
+    assert!(hidden.meet(["News", "Events"].into_iter()));
+    assert_eq!(hidden.groups, HashSet::from(["Events".into()]));
+    assert!(!hidden.meet(["Sport"].into_iter()), "one that went away and came back is known");
+    hidden.rules.fresh = false;
+    assert!(hidden.meet(["Kids"].into_iter()));
+    assert_eq!(hidden.groups.len(), 1);
+}
+
+#[test]
+fn a_file_from_before_the_hidden_channels_gets_their_tables() {
+    let dir = Dir::new("older");
+    drop(Store::open(&dir.db()).unwrap());
+    let sql = rusqlite::Connection::open(dir.db()).unwrap();
+    sql.execute_batch("DROP TABLE hidden_group; DROP TABLE hidden_channel; DROP TABLE hidden_rule").unwrap();
+    assert_eq!(Store::open(&dir.db()).unwrap().hidden(1).unwrap(), Hidden::default());
 }
 
 #[test]

@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
-description = "Films and series, from Silo and from this PC"
+description = "Player for your Silo server and your IPTV playlists"
 
 [dependencies]
 artwork.workspace = true

@@ -25,7 +25,7 @@ gpui = { version = "=0.3.0", default-features = false, features = ["wayland", "f
 gpui_platform = { version = "=0.3.0", default-features = false, features = ["wayland", "font-kit"] }
 
 anyhow = "1"
-ashpd = { version = "0.14.3", default-features = false, features = ["inhibit", "network_monitor", "async-io"] }
+ashpd = { version = "0.14.3", default-features = false, features = ["inhibit", "network_monitor", "settings", "async-io"] }
 env_logger = "0.11"
 flate2 = "1"
 flume = "0.12"

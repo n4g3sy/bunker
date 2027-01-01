@@ -47,10 +47,17 @@ Stiffness and damping **ratio** (mass 1). GPUI's `SpringConfig` takes the dampin
 | Posters | 210 minus 3 per index, at least 120, 0.8 |
 | Scenes | 200 minus 9 per index, 0.8 |
 | Rail | 300, 0.76 |
-| Search panel, segmented control | 320, 0.8 |
+| Menus and panels that open, switches, segmented control | 320, 0.8, from 8 to 12 px away; opacity 1500, 1.0 |
+| Opacities | 320, 1.0 |
+| Player controls that leave | 90, 1.0 |
+| Picture held down | 900, 1.0, to 0.97 |
 | Settings highlight | 300, 0.72 |
 
-Reduced motion: springs jump to their goal, crossfades stay short.
+Reduced motion: what moves is at its goal at once, what fades keeps a short fade. The setting of the app or the one of the desktop is enough, through the XDG portal (`org.freedesktop.appearance`, `reduced-motion`).
+
+What the keyboard asks for many times a minute does not move: the search is there with its key, and its mark jumps from line to line.
+
+Things that came in once do not come in again: the parts of a title page settle one after the other, 40 ms apart and 280 ms each, but not when one comes back to it.
 
 Dragging: the object follows the pointer exactly, the release gives its velocity to the spring. Past a limit, 35 % resistance. The drawer opens beyond 110 px or 0.5 px/ms.
 
@@ -76,12 +83,13 @@ Over the picture and in the player, text and controls are always the dark theme'
 | Screen | What to notice |
 |---|---|
 | Home | The film that came last, large, with Play, Details and the watchlist. Next to it, what is on now: the channels watched last, then the first of the playlist. Under them, what is under way and what came last |
-| Live TV | Channels as cards or as a guide, by group, with the ones that have a star first. In the guide a click tells what a programme is, two play it, and the red line is now |
+| Live TV | Channels as cards or as a guide, by group, with the ones that have a star first. An eye hides a channel or a whole group. The one above the groups opens the window where all of a playlist is chosen: groups, single channels, and rules for copies, for channels without a guide and for new groups. What is behind it follows at once. In the guide a click tells what a programme is, two play it, and the red line is now |
+| Sport | A score that changes during a match rolls to the new one, and its team is lit for a second. Never when scores are hidden |
 | Movies, shows | All the posters, narrowed by genre, by decade and to what was not watched, in four orders |
 | Films, series | Rows and genres first. The wall of all the titles is one click away. Filtering rearranges the posters by springs, they do not blink |
 | Collections | Large names. Pointing at one gathers its posters |
-| Title | The poster travelled here from the row. Scenes, cast, details in the drawer. A scene grows into the picture. A season that is not on Silo can be requested there |
-| Requests | Choosing a title dims the others and shows its seasons. Seasons already there are listed but disabled |
+| Title | The poster travelled here from the page, and goes back to it. Scenes, cast, details in the drawer. A scene grows into the picture. A season that is not on Silo can be requested there |
+| Requests | Choosing a title dims the others and shows its seasons. A request that is sent says so in green for a second, then its card closes. Seasons already there are listed but disabled |
 | This PC | Files, unknown titles to match by hand, offline copies |
 | Settings | Subtitle settings change a live line on the film |
 | Search | `Ctrl+K` or just type. The picture follows the selection |
