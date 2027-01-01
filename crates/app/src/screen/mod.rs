@@ -21,6 +21,7 @@ mod player_menu;
 mod posters;
 mod preview;
 mod quick;
+mod reminders;
 mod requests;
 mod settings;
 mod setup;
@@ -366,6 +367,7 @@ impl Screen {
         // The tests ask nothing of the network.
         if !cfg!(test) {
             screen.watch_updates(cx);
+            screen.watch_matches(window, cx);
         }
         screen
     }

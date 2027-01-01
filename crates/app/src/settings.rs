@@ -61,6 +61,10 @@ pub struct Settings {
     pub skip_intros: bool,
     /// The desktop says when something the profile waited for is there.
     pub notify: bool,
+    /// The desktop says when a team that is followed is about to play.
+    pub matches: bool,
+    /// How many minutes before, out of [`AHEAD`]. 0 is the start.
+    pub ahead: Vec<u32>,
     /// GitHub is asked now and then whether a newer version is out.
     pub updates: bool,
     /// Seconds before the next episode. None waits for the user.
@@ -118,6 +122,8 @@ impl Default for Settings {
             resume: true,
             skip_intros: false,
             notify: true,
+            matches: true,
+            ahead: AHEAD.to_vec(),
             updates: true,
             next: Some(10),
             animate: true,
@@ -152,6 +158,7 @@ impl Default for Settings {
     }
 }
 
+pub const AHEAD: [u32; 4] = [30, 10, 5, 0];
 pub const NEXT: [Option<u32>; 3] = [None, Some(5), Some(10)];
 pub const ZOOMS: [f32; 3] = [0.9, 1., 1.15];
 /// Raises the voices, in percent of what the player can do.

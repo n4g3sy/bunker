@@ -104,6 +104,8 @@ pub enum Which {
     All,
     /// Of a league or a team that is followed and switched on.
     Followed,
+    /// Of a team that is followed and switched on.
+    Teams,
 }
 
 /// What a refresh did.
@@ -139,7 +141,10 @@ impl Matches {
         for step in &STEPS[version as usize..] {
             tx.execute_batch(step)?;
         }
-        tx.pragma_update(None, "user_version", STEPS.len() as u32)?;
+        // It is opened again and again: what is up to date is not written to.
+        if (version as usize) < STEPS.len() {
+            tx.pragma_update(None, "user_version", STEPS.len() as u32)?;
+        }
         tx.commit()?;
         Ok(Self(sql))
     }
@@ -264,6 +269,9 @@ impl Matches {
             Which::Followed => {
                 "AND EXISTS (SELECT 1 FROM followed f WHERE f.active AND f.id IN (m.league, m.home, m.away))"
             }
+            Which::Teams => {
+                "AND EXISTS (SELECT 1 FROM followed f WHERE f.active AND f.team AND f.id IN (m.home, m.away))"
+            }
         };
         let sql = format!("{} WHERE m.start < ?2 AND m.stop > ?1 {followed} ORDER BY m.start, l.name, h.name", games());
         let mut all = self.0.prepare_cached(&sql)?;
@@ -290,6 +298,15 @@ impl Matches {
         all.sort_by(|a, b| (a.fixture.start, &a.fixture.id).cmp(&(b.fixture.start, &b.fixture.id)));
         all.dedup_by(|a, b| a.fixture.id == b.fixture.id);
         Ok(all)
+    }
+
+    /// The sports of the teams that are switched on.
+    pub fn sports(&self) -> Result<Vec<String>> {
+        let mut all = self.0.prepare_cached(
+            "SELECT DISTINCT t.sport FROM followed f JOIN team t ON t.id = f.id WHERE f.active AND f.team ORDER BY 1",
+        )?;
+        let rows = all.query_map([], |row| row.get(0))?;
+        rows.collect::<rusqlite::Result<_>>().map_err(Error::from)
     }
 
     /// The leagues that are switched on, and those where a team that is switched on plays.
@@ -811,14 +828,18 @@ mod tests {
         store.follow(&league, true).unwrap();
         store.follow(&team, true).unwrap();
         assert_eq!(found(&store), [Some(1), Some(3)]);
+        assert_eq!(all(&store, Which::Teams).iter().map(|m| m.fixture.espn).collect::<Vec<_>>(), [Some(3)]);
+        assert_eq!(store.sports().unwrap(), ["cricket"]);
         store.follow(&league, false).unwrap();
         assert_eq!(found(&store), [Some(3)]);
-        assert_eq!(store.favourites().unwrap(), [(league.clone(), false), (team, true)]);
+        assert_eq!(store.favourites().unwrap(), [(league.clone(), false), (team.clone(), true)]);
         let named = store.followed().unwrap();
         assert_eq!((named.leagues[0].0.name.as_str(), named.leagues[0].1), ("BBL", false));
         assert_eq!((named.teams[0].0.name.as_str(), named.teams[0].1), ("Away", true));
         store.unfollow(&league).unwrap();
         assert_eq!(store.favourites().unwrap().len(), 1);
+        store.follow(&team, false).unwrap();
+        assert!(all(&store, Which::Teams).is_empty() && store.sports().unwrap().is_empty());
     }
 
     #[test]
