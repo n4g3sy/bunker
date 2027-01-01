@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Problem with the Silo server
+    url: https://github.com/Silo-Server/silo-server/issues
+    about: If it also happens in Silo's web page, the fix belongs there.
