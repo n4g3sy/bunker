@@ -70,7 +70,7 @@ Bunker is in active development, so expect bugs.
 | Requests | Working, in testing |
 | Trailers inside the app | Working, in testing |
 | Calendar, Collections and History | Working, in testing |
-| Update checker | Working, in testing |
+| Updates from inside the app | Working, in testing |
 | Packages for Arch, Debian, Ubuntu and Fedora, and a Flatpak | Working, in testing |
 | Watching several channels at once | Planned, and off unless you turn it on |
 
@@ -86,8 +86,6 @@ Bunker needs a Wayland desktop and a graphics card with a Vulkan driver. Downloa
 | Any other, including Ubuntu 24.04 | [bunker.flatpak](https://github.com/n4g3sy/bunker/releases/latest/download/bunker.flatpak) | `flatpak install --user bunker.flatpak` |
 
 When it opens, enter your Silo server's address and sign in. Then open Live TV to add a playlist.
-
-Bunker checks for a new version once a day and puts a dot on **Settings** when there is one. **Settings > About** links to the download. It never installs anything itself, and you can turn the check off there.
 
 <details>
 <summary><b>Build from source</b></summary>
@@ -105,6 +103,14 @@ cargo run --release -p bunker
 ```
 
 </details>
+
+### Updates
+
+Bunker looks for a new version when it opens, then once a day, and puts a dot on **Settings** when there is one. To install it, open **Settings > About** and press **Update**. You can turn the check off there.
+
+- **Arch, Debian, Ubuntu and Fedora:** your package manager installs the update, after asking for your password.
+- **Flatpak:** the update opens in your desktop's software app, where you finish it.
+- **Built from source:** the button opens the release page.
 
 ## Setup
 
