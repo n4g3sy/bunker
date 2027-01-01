@@ -18,14 +18,25 @@ The Arch, Debian and Fedora packages do this as root, in `packaging/update/updat
 
 1. Merge a pull request with the new version: `Cargo.toml`, `Cargo.lock`, `packaging/arch/PKGBUILD`, the `<release>` of `data/*.metainfo.xml`, and `packaging/release.md`, which is the release page. Keep that one short: what changed, and anything people have to do. The README has the rest.
 2. Run **Actions > Package** on `main` with **Draft a release** ticked.
-3. Download `SHA256SUMS` from the draft, and sign it on the computer that has the key:
+3. Look over what was merged since the last release. Then download `SHA256SUMS` from the draft, and check that it is the one the Package run made from the commit you mean to release:
+
+   ```bash
+   gh attestation verify SHA256SUMS --repo n4g3sy/bunker \
+     --signer-workflow n4g3sy/bunker/.github/workflows/package.yml \
+     --source-ref refs/heads/main \
+     --source-digest <the full commit>
+   ```
+
+   If this fails, do not sign: somebody may have changed the draft.
+
+4. Sign it on the computer that has the key:
 
    ```bash
    ssh-keygen -Y sign -n bunker-release -f ~/.ssh/bunker-release SHA256SUMS
    ```
 
-4. Add the `SHA256SUMS.sig` it makes to the draft, then publish it.
-5. Point the downloads of the README at the new version.
+5. Add the `SHA256SUMS.sig` it makes to the draft, then publish it.
+6. Point the downloads of the README at the new version.
 
 A release published without its signature installs nowhere from inside the app.
 
