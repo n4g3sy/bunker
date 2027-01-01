@@ -1070,3 +1070,102 @@ fn another_server_waits_for_a_sign_in(cx: &mut TestAppContext) {
     assert!(w.get(|s| s.is_known()));
     assert!(w.wait.block_on(w.client.profiles()).is_ok(), "the session of before is over");
 }
+
+impl Walk<'_> {
+    /// Saves a backup from the settings, as the window that chooses a file would.
+    fn backs_up(&mut self, logins: bool, file: &std::path::Path) {
+        self.click("go-settings");
+        self.click("section-4");
+        self.screen.update(self.cx, |s, cx| {
+            s.settings_page.scroll.set_offset(gpui::point(px(0.), px(-4000.)));
+            cx.notify();
+        });
+        self.pass();
+        self.click("backup-save");
+        self.until("the backup is ready", |s| matches!(s.backup, Some(backup::Panel::Save { .. })));
+        if !logins {
+            self.click("backup-logins");
+        }
+        self.click("backup-do");
+        let to = file.to_owned();
+        self.cx.simulate_new_path_selection(|_| Some(to));
+        self.until("it is saved", |s| matches!(s.backup, Some(backup::Panel::Said { .. })));
+        self.click("backup-do");
+        assert!(self.get(|s| s.backup.is_none()));
+    }
+
+    fn restores(&mut self, file: &std::path::Path) {
+        self.screen.update_in(self.cx, |s, window, cx| s.open_backup(file, window, cx));
+        self.until("what is in it shows", |s| matches!(s.backup, Some(backup::Panel::Restore { .. })));
+        self.click("backup-do");
+    }
+
+    fn adds(&mut self, link: &str) {
+        self.screen.update_in(self.cx, |s, window, cx| {
+            let live = s.make_live(window, cx).unwrap();
+            let store = feeds::Store::open(&s.backend.as_ref().unwrap().channels_file()).unwrap();
+            let origin = feeds::Origin::Playlist(feeds::Place::Web(tv::playlist::Address::new(link)));
+            store.add("Home", &origin).unwrap();
+            live.update(cx, |live, cx| live.read_again(cx));
+        });
+        self.lists_become(&["Home"]);
+    }
+}
+
+#[gpui::test]
+fn a_backup_sets_up_a_new_pc(cx: &mut TestAppContext) {
+    let file = std::env::temp_dir().join(format!("bunker-moves-{}.json", std::process::id()));
+    {
+        let mut old = Walk::start(cx);
+        old.screen.update_in(old.cx, |s, window, cx| s.set(|s| s.scheme = "gruvbox".into(), window, cx));
+        old.adds("http://127.0.0.1:1/get.php?password=s3cret");
+        old.backs_up(false, &file);
+        assert!(!std::fs::read_to_string(&file).unwrap().contains("s3cret"));
+        // Here the playlist keeps its link, and nobody is signed out.
+        old.screen.update_in(old.cx, |s, window, cx| s.set(|s| s.scheme = "bunker".into(), window, cx));
+        old.restores(&file);
+        old.until("it is restored", |s| matches!(s.backup, Some(backup::Panel::Said { .. })));
+        assert!(old.get(|s| s.is_known() && s.settings.scheme() == ui::Scheme::Gruvbox));
+        old.lists_become(&["Home"]);
+        assert!(old.screen.read_with(old.cx, |s, cx| s.live.as_ref().unwrap().read(cx).lacking().is_none()));
+    }
+    let mut w = Walk::open(Options::default(), false, cx);
+    w.until("the first question", |s| s.setup.on && s.state.view == View::Hello);
+    assert!(w.cx.debug_bounds("setup-restore").is_some());
+    w.restores(&file);
+    w.until("the sign-in is left", |s| s.backup.is_none() && s.setup.restored);
+    assert!(w.get(|s| s.settings.scheme() == ui::Scheme::Gruvbox && s.settings.setting_up));
+    assert!(w.screen.read_with(w.cx, |s, cx| s.hello.address.read(cx).text().starts_with("http://127.0.0.1:")));
+    // The server of this test has another port.
+    let url = w.mock.url();
+    w.screen.update(w.cx, |s, cx| s.hello.address.update(cx, |field, cx| field.set_text("", cx)));
+    w.types(&url);
+    w.keys("enter");
+    w.until("the server answers", |s| s.hello.step == hello::Step::Browser);
+    w.click("setup-skip");
+    w.types(mock_silo::USERNAME);
+    w.keys("tab");
+    w.types(mock_silo::PASSWORD);
+    w.keys("enter");
+    w.until("the profiles are there", |s| s.hello.step == hello::Step::Profiles);
+    w.keys("enter");
+    w.until("somebody is signed in", |s| s.setup.stage == SetupStage::More);
+    w.click("setup-main");
+    // Its link was left out of the file.
+    w.until("the link is asked for", |s| s.setup.stage == SetupStage::Tv);
+    let started = Instant::now();
+    while !w.screen.read_with(w.cx, |s, cx| s.live.as_ref().unwrap().read(cx).has_form()) {
+        assert!(started.elapsed() < Duration::from_secs(20), "the form never opens");
+        w.pass();
+    }
+    let list = w.playlist("list.m3u");
+    w.types(&list);
+    w.keys("enter");
+    w.until("the channels are there", |s| s.setup.stage == SetupStage::Found);
+    w.click("setup-main");
+    assert_eq!(w.get(|s| s.setup.stage), SetupStage::Done);
+    w.click("setup-main");
+    w.at(View::Home, false, Page::Home);
+    assert_eq!(w.lists(), ["Home"]);
+    std::fs::remove_file(&file).unwrap();
+}

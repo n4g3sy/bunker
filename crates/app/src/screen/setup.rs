@@ -61,6 +61,10 @@ pub(super) struct Setup {
     sent: bool,
     /// One step is done again, from the last page: it leads back there.
     again: bool,
+    /// A backup was restored: what it holds is not asked again.
+    pub restored: bool,
+    /// It has a playlist without its login.
+    lacks: bool,
     entered: Entrance,
     /// Whether the server shows the scores of Rotten Tomatoes, and takes requests. None while nobody knows.
     pub ratings: Option<bool>,
@@ -77,6 +81,8 @@ impl Default for Setup {
             stage: Stage::Silo,
             sent: false,
             again: false,
+            restored: false,
+            lacks: false,
             entered: Entrance::now(),
             ratings: None,
             requests: None,
@@ -237,14 +243,28 @@ impl Screen {
     /// The step after this one.
     fn setup_next(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let next = match self.setup.stage {
-            Stage::Silo | Stage::More if !self.setup.again => Stage::Tv,
+            Stage::Silo | Stage::More if !self.setup.again || self.setup.lacks => Stage::Tv,
             Stage::Tv | Stage::Found if !self.setup.again => Stage::Theme,
             _ => Stage::Done,
         };
         if next == Stage::Done {
-            self.setup.again = false;
+            (self.setup.again, self.setup.restored, self.setup.lacks) = (false, false, false);
         }
         self.setup_go(next, window, cx);
+    }
+
+    /// A backup is in place. Only what it cannot hold is still asked: the sign-in, and the logins it was made without.
+    pub(super) fn setup_restored(&mut self, server: bool, lacks: bool, window: &mut Window, cx: &mut Context<Self>) {
+        (self.setup.again, self.setup.restored, self.setup.lacks) = (true, true, lacks);
+        if server {
+            self.step(Step::Server, window, cx);
+        } else {
+            if !self.is_known() {
+                self.without_server(cx);
+            }
+            self.setup_next(window, cx);
+        }
+        self.changed(cx);
     }
 
     fn setup_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -253,7 +273,7 @@ impl Screen {
             (Stage::Silo, Step::Password) => self.step(Step::Browser, window, cx),
             (Stage::Silo, Step::Pin) if !self.hello.profiles.is_empty() => self.step(Step::Profiles, window, cx),
             (Stage::Silo, Step::Browser | Step::Profiles | Step::Pin) => self.step(Step::Server, window, cx),
-            (Stage::Silo, Step::Server) if self.setup.again => {
+            (Stage::Silo, Step::Server) if self.setup.again && !self.setup.restored => {
                 self.back_to_server(cx);
                 self.state.view = View::Home;
                 self.setup_next(window, cx);
@@ -272,7 +292,7 @@ impl Screen {
 
     fn can_go_back(&self) -> bool {
         match self.setup.stage {
-            Stage::Silo => self.hello.step != Step::Server || self.setup.again,
+            Stage::Silo => self.hello.step != Step::Server || self.setup.again && !self.setup.restored,
             Stage::More => self.setup.again,
             Stage::Done => false,
             _ => true,
@@ -323,12 +343,13 @@ impl Screen {
             return;
         }
         let Some(live) = self.live.clone() else { return };
-        let (form, known, found) = {
+        let (form, known, found, lost) = {
             let live = live.read(cx);
-            (live.has_form(), live.has_playlist(), live.found().is_some())
+            (live.has_form(), live.has_playlist(), live.found().is_some(), live.lacking())
         };
         match known {
             _ if form => {}
+            _ if let Some(id) = lost => live.update(cx, |live, cx| live.open_change(id, window, cx)),
             Some(true) if found => {
                 live.update(cx, |live, _| live.greeted());
                 if let Some(airing) = self.front.airing.clone() {
@@ -471,8 +492,21 @@ impl Screen {
     // ---- drawing -------------------------------------------------------------------------
 
     /// What is asked, and why.
-    fn setup_words(&self) -> (SharedString, &'static str) {
+    fn setup_lost(&self, cx: &App) -> Option<String> {
+        let live = self.live.as_ref()?.read(cx);
+        let lost = live.lacking()?;
+        live.listed().into_iter().find(|one| one.id == lost).map(|one| one.name.to_string())
+    }
+
+    fn setup_words(&self, cx: &App) -> (SharedString, &'static str) {
         match (self.setup.stage, self.hello.step) {
+            (Stage::Silo, Step::Server) if self.setup.restored => (
+                tr("Ta sauvegarde est restaurée", "Your backup is restored").into(),
+                tr(
+                    "Il reste à te reconnecter à Silo : ta connexion n’est pas dans la sauvegarde.",
+                    "Now sign in to Silo again. Your sign-in isn’t kept in the backup.",
+                ),
+            ),
             (Stage::Silo, Step::Server) => (
                 tr("Connecte ton serveur Silo", "Connect your Silo server").into(),
                 tr(
@@ -508,6 +542,13 @@ impl Screen {
                     "Les notes et les demandes s’activent sur le serveur. Tu les retrouves dans les Réglages.",
                     "Ratings and requests are turned on by whoever runs the server. You can come back to them in \
                      Settings.",
+                ),
+            ),
+            (Stage::Tv, _) if let Some(name) = self.setup_lost(cx) => (
+                name.into(),
+                tr(
+                    "Redonne le lien, le fichier ou les identifiants de cette liste. Tes choix sont déjà revenus.",
+                    "Enter the link, file or login of this playlist again. What you chose for it is already back.",
                 ),
             ),
             (Stage::Tv, _) => (
@@ -568,6 +609,7 @@ impl Screen {
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key))
             .child(inside)
+            .children(self.backup_panel(window, cx))
             .child(Last)
             .into_any_element()
     }
@@ -585,7 +627,7 @@ impl Screen {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let (title, text) = self.setup_words();
+        let (title, text) = self.setup_words(cx);
         let done = match self.setup.stage {
             Stage::Silo | Stage::More => 1,
             Stage::Tv | Stage::Found => 2,
@@ -674,7 +716,22 @@ impl Screen {
     fn setup_silo(&self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let hello = &self.hello;
         let mut parts = match hello.step {
-            Step::Server => vec![field(tr("Adresse du serveur", "Server address"), &hello.address)],
+            Step::Server => {
+                let address = field(tr("Adresse du serveur", "Server address"), &hello.address);
+                // Only at the very first: nothing is replaced.
+                let first = !self.setup.again && !self.setup.restored;
+                let restore = first.then(|| {
+                    let open = small("setup-restore", tr("Choisir un fichier…", "Choose file…"))
+                        .on_click(cx.listener(|this, _, window, cx| this.choose_backup(window, cx)));
+                    div().mt(px(18.)).border_b_1().border_color(night::line()).child(row(
+                        "history",
+                        tr("Tu as déjà utilisé Bunker ?", "Used Bunker before?").into(),
+                        tr("Restaure une sauvegarde.", "Restore a backup.").into(),
+                        open.into_any_element(),
+                    ))
+                });
+                std::iter::once(address).chain(restore.map(IntoElement::into_any_element)).collect()
+            }
             Step::Browser => hello.waiting.iter().map(|w| self.setup_code(w.shown.clone())).collect(),
             Step::Password => vec![
                 field(tr("Nom d’utilisateur", "User name"), &hello.user),
@@ -795,6 +852,7 @@ impl Screen {
             (Stage::Silo, Step::Profiles) => None,
             (Stage::Silo, Step::Pin) => Some(tr("Entrer", "Enter")),
             (Stage::Tv, _) if busy => Some(tr("Lecture de la liste…", "Reading the playlist…")),
+            (Stage::Tv, _) if self.setup_lost(cx).is_some() => Some(tr("Enregistrer", "Save")),
             (Stage::Tv, _) => Some(tr("Ajouter la liste", "Add playlist")),
             (Stage::Found, _) if self.wants_choice(cx) => Some(tr("Choisir les chaînes", "Choose channels")),
             (Stage::Theme, _) => Some(tr("Terminer", "Finish")),
@@ -1061,7 +1119,7 @@ impl Screen {
                     .items_center()
                     .gap(px(16.))
                     .child(icon("logo", 64., night::ink()))
-                    .child(div().heading(30., "Geist T30").child(self.setup_words().0)),
+                    .child(div().heading(30., "Geist T30").child(self.setup_words(cx).0)),
             )
             .children(rows)
             .child(
