@@ -5,13 +5,13 @@ use std::path::PathBuf;
 use feeds::xtream::Login;
 use feeds::{Error, Origin, Place, Result};
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, Entity, FontWeight, Rgba, SharedString, Window, div, px};
+use gpui::{AnyElement, Context, Entity, FontWeight, Rgba, Window, div, px};
 use tv::playlist::Address;
 use ui::theme::Type;
 use ui::{TextField, icon, night};
 
-use super::Live;
 use super::look::{action, pills, press, square};
+use super::{Live, Trouble};
 use crate::i18n::tr;
 
 pub struct Form {
@@ -28,7 +28,7 @@ pub struct Form {
     file: Option<PathBuf>,
     guide_file: Option<PathBuf>,
     pub busy: bool,
-    pub trouble: Option<SharedString>,
+    pub trouble: Option<Trouble>,
 }
 
 /// A playlist that is there, and the guide that came with it.
@@ -201,7 +201,7 @@ impl Live {
                     None => self.add(wanted, cx),
                 }
             }
-            Err(error) => form.trouble = Some(super::sentence(&error)),
+            Err(error) => form.trouble = Some(Trouble::plain("The playlist was not added.", &error)),
         }
         cx.notify();
     }
@@ -319,7 +319,7 @@ impl Live {
             fields.push(self.link_or_file(label, &form.guide, form.guide_file.as_ref(), true, cx));
         }
         let trouble = form.trouble.clone();
-        fields.extend(trouble.map(|t| div().medium(14.).text_color(night::warning()).child(t).into_any_element()));
+        fields.extend(trouble.map(|t| t.line("report-form").medium(14.).into_any_element()));
         fields
     }
 

@@ -297,7 +297,7 @@ impl Screen {
                     }
                     Ok(Err(error)) => {
                         log::debug!("room: {error}");
-                        this.complain(refused(&error), cx);
+                        this.silo_failed(refused(&error), &error, cx);
                     }
                     Err(_) => {}
                 }
@@ -696,7 +696,7 @@ impl Screen {
     fn or_complain(&mut self, error: Option<Error>, _: &mut Window, cx: &mut Context<Self>) {
         if let Some(error) = error {
             log::debug!("room: {error}");
-            self.complain(refused(&error), cx);
+            self.silo_failed(refused(&error), &error, cx);
         }
     }
 
@@ -802,7 +802,7 @@ impl Screen {
                 }
                 this.close_film(window, cx);
                 let text = tr("Ce film ne se lit pas sur ce PC.", "This film cannot be played on this PC.");
-                this.complain(text, cx);
+                this.silo_failed(text, &error, cx);
             }
         });
         true

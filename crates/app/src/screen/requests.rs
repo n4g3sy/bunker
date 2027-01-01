@@ -372,7 +372,11 @@ impl Screen {
                 Err(error) => {
                     log::warn!("a title cannot be read: {error}");
                     this.unchoose(cx);
-                    this.complain(tr("Ce titre ne se lit pas. Réessaie.", "This title cannot be read. Try again."), cx);
+                    this.silo_failed(
+                        tr("Ce titre ne se lit pas. Réessaie.", "This title cannot be read. Try again."),
+                        &error,
+                        cx,
+                    );
                 }
             });
         });
@@ -478,7 +482,7 @@ impl Screen {
                 }
                 if let Some(Err(error)) = done {
                     log::warn!("a request cannot be changed: {error}");
-                    this.complain(refused(&error), cx);
+                    this.silo_failed(refused(&error), &error, cx);
                 }
                 cx.notify();
             });
@@ -536,7 +540,7 @@ impl Screen {
                     }
                     Some(Err(error)) => {
                         log::warn!("a request was refused: {error}");
-                        this.complain(refusal(&error), cx);
+                        this.silo_failed(refusal(&error), &error, cx);
                     }
                     None => {}
                 }

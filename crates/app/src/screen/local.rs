@@ -26,6 +26,7 @@ use crate::engine::Engine;
 use crate::files::{Ask, file_name, likely_folders};
 use crate::i18n::{count, tr};
 use crate::live::look::{self, press};
+use crate::report::Fault;
 use crate::state::{Page as Open, View};
 
 /// After the last letter, before the server is asked.
@@ -239,7 +240,7 @@ impl Screen {
                         "Le choix de dossier ne s’ouvre pas. Dépose le dossier sur la fenêtre.",
                         "The folder chooser does not open. Drop the folder on the window.",
                     );
-                    this.complain(text, cx);
+                    this.fail(Fault::new(text), cx);
                 }
                 _ => {}
             });

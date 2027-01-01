@@ -11,7 +11,7 @@ use ui::{icon, night};
 
 use super::list::{List, Of};
 use super::look::press;
-use super::{Live, sentence};
+use super::{Live, Trouble};
 
 /// Changes that can be taken back.
 const PAST: usize = 50;
@@ -253,7 +253,7 @@ impl Live {
         cx.spawn(async move |this, cx| {
             if let Ok(Err(error)) = told.await {
                 _ = this.update(cx, |this, cx| {
-                    this.trouble = Some(format!("{wrong} {}", sentence(&error)).into());
+                    this.trouble = Some(Trouble::of(wrong, &error));
                     cx.notify();
                 });
             }

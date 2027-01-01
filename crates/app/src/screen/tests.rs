@@ -664,6 +664,9 @@ fn every_setting_does_something(cx: &mut TestAppContext) {
     w.pass();
     assert!(w.cx.debug_bounds("update-dot").is_some());
     w.click("get-update");
+    w.click("report-problem");
+    let form = w.cx.opened_url().unwrap();
+    assert!(form.contains("template=bug.yml&version=") && !form.contains("logs="), "{form}");
     // Built by hand, as here, there is no package to update.
     assert!(w.cx.debug_bounds("install-update").is_none());
     w.screen.update(w.cx, |s, cx| {
@@ -677,6 +680,20 @@ fn every_setting_does_something(cx: &mut TestAppContext) {
     w.until("the settings are written", move |s| {
         serde_json::to_value(Settings::load(&file)).unwrap() == serde_json::to_value(&s.settings).unwrap()
     });
+}
+
+#[gpui::test]
+fn only_what_can_be_a_fault_of_the_app_is_reported(cx: &mut TestAppContext) {
+    let mut w = Walk::start(cx);
+    w.screen.update(w.cx, |s, cx| s.silo_failed("It failed.", &silo::Error::Offline, cx));
+    w.until("it is said", |s| s.trouble.is_some());
+    assert!(w.cx.debug_bounds("report").is_none());
+    let error = silo::Error::Refused { status: 500, kind: "busy".into(), detail: "secret".into(), retry_after: None };
+    w.screen.update(w.cx, |s, cx| s.silo_failed("It failed.", &error, cx));
+    w.click("report");
+    let form = w.cx.opened_url().unwrap();
+    assert!(form.contains("logs=Bunker+said%3A+It+failed.%0ACode%3A+Silo+500+busy"), "{form}");
+    assert!(!form.contains("secret"), "{form}");
 }
 
 #[gpui::test]
