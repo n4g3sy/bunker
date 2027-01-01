@@ -24,6 +24,7 @@ use std::sync::atomic::AtomicU64;
 use crate::config::Backend;
 use crate::error::{PlayerError, Result};
 use crate::player::Player;
+pub use thread::Studio;
 
 /// Number of buffers in the ring: the last frame, the one on screen, two the GPU may still read, one to write.
 pub const RING: usize = 5;
@@ -120,6 +121,7 @@ pub struct FrameProducerBuilder<'a> {
     device: Option<DrmDevice>,
     on_frame: OnFrame,
     explicit_sync: bool,
+    studio: Option<Arc<Studio>>,
 }
 
 impl FrameProducerBuilder<'_> {
@@ -151,8 +153,14 @@ impl FrameProducerBuilder<'_> {
         self.on_frame = Arc::new(f);
         self
     }
-    /// Start the render thread; errors from GBM/EGL/GL setup are returned here. There is one producer at a time in a
-    /// process: this waits for the last one to be dropped, and fails if it is not after a few seconds.
+    /// Render on the thread of `studio`, next to its other producers, rather than on one of its own. The device and the
+    /// modifiers are those of the studio.
+    pub fn studio(mut self, studio: Arc<Studio>) -> Self {
+        self.studio = Some(studio);
+        self
+    }
+    /// Start the render thread; errors from GBM/EGL/GL setup are returned here. There is one thread at a time in a
+    /// process: without a [`Studio`] this waits for the last one to be gone, and fails if it is not after a few seconds.
     pub fn build(self) -> Result<FrameProducer> {
         if self.player.backend != Backend::Embedded {
             return Err(PlayerError::WrongBackend(self.player.backend));
@@ -163,24 +171,21 @@ impl FrameProducerBuilder<'_> {
         if self.size.0 > MAX_DIMENSION || self.size.1 > MAX_DIMENSION {
             return Err(PlayerError::InvalidArgument(format!("frame size exceeds {MAX_DIMENSION} pixels")));
         }
-        thread::spawn(
-            Arc::clone(&self.player.core),
-            self.size,
-            self.modifiers,
-            self.device,
-            self.on_frame,
-            self.explicit_sync,
-        )
+        let studio = match self.studio {
+            Some(studio) => studio,
+            None => Studio::open(self.device, self.modifiers, true)?,
+        };
+        studio.add(Arc::clone(&self.player.core), self.size, self.on_frame, self.explicit_sync)
     }
 }
 
-/// Renders an embedded [`Player`] into dma-buf frames on its own thread. Dropping it stops and
-/// joins the thread and releases all GPU objects.
+/// Renders an embedded [`Player`] into dma-buf frames on the thread of its [`Studio`]. Dropping it releases all its GPU
+/// objects, and the last one stops and joins the thread.
 pub struct FrameProducer {
     pub(crate) shared: Arc<thread::Shared>,
-    pub(crate) handle: Option<std::thread::JoinHandle<()>>,
     pub(crate) device: DrmDevice,
     pub(crate) modifier: Arc<AtomicU64>,
+    pub(crate) studio: Arc<Studio>,
 }
 
 impl FrameProducer {
@@ -193,6 +198,7 @@ impl FrameProducer {
             device: None,
             on_frame: Arc::new(|| {}),
             explicit_sync: false,
+            studio: None,
         }
     }
 
@@ -221,11 +227,6 @@ impl FrameProducer {
 
 impl Drop for FrameProducer {
     fn drop(&mut self) {
-        self.shared.stop();
-        if let Some(handle) = self.handle.take()
-            && handle.join().is_err()
-        {
-            tracing::error!("dma-buf render thread panicked");
-        }
+        self.studio.remove(&self.shared);
     }
 }

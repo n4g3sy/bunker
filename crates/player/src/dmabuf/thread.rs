@@ -1,12 +1,15 @@
-//! The render thread: owns the GBM device, EGL display and context, mpv's render context and every
-//! GL object; renders each mpv frame into the next ring buffer and publishes it.
+//! The render thread: owns the GBM device, EGL display and context, mpv's render contexts and every
+//! GL object; renders each frame of each mpv into the next buffer of its ring and publishes it.
 
 #![allow(unsafe_code)]
 
+use std::fs::File;
+use std::os::fd::AsRawFd;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::sync_channel;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::{SyncSender, sync_channel};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, TryLockError};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use glow::HasContext;
@@ -26,38 +29,81 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// What an output asks of the render thread.
 #[derive(Default)]
 struct Wake {
     mpv_frame: bool,
     size: (u32, u32),
-    stop: bool,
 }
 
-/// State shared between the consumer, mpv's update callback and the render thread.
+/// State shared between the consumer, mpv's update callback and the render thread, for one mpv core.
 pub(crate) struct Shared {
     wake: Mutex<Wake>,
-    cv: Condvar,
+    bell: Arc<Bell>,
     latest: Mutex<Option<Frame>>,
+    /// Its producer is being dropped.
+    gone: AtomicBool,
 }
 
 impl Shared {
+    fn new(bell: Arc<Bell>, size: (u32, u32)) -> Self {
+        let wake = Mutex::new(Wake { size, ..Wake::default() });
+        Self { wake, bell, latest: Mutex::new(None), gone: AtomicBool::new(false) }
+    }
+
     pub(crate) fn set_size(&self, size: (u32, u32)) {
-        let mut wake = lock(&self.wake);
-        if wake.size != size {
-            wake.size = size;
-            self.cv.notify_one();
+        if std::mem::replace(&mut lock(&self.wake).size, size) != size {
+            self.bell.ring();
         }
     }
     pub(crate) fn latest(&self) -> Option<Frame> {
         lock(&self.latest).clone()
     }
-    pub(crate) fn stop(&self) {
-        lock(&self.wake).stop = true;
-        self.cv.notify_one();
-    }
     pub(super) fn mpv_frame(&self) {
         lock(&self.wake).mpv_frame = true;
+        self.bell.ring();
+    }
+}
+
+/// Wakes the render thread, and tells it which outputs come and go.
+#[derive(Default)]
+struct Bell {
+    calls: Mutex<Calls>,
+    cv: Condvar,
+}
+
+#[derive(Default)]
+struct Calls {
+    rung: bool,
+    stop: bool,
+    orders: Vec<Order>,
+}
+
+enum Order {
+    Add(Box<Asked>, SyncSender<Result<()>>),
+    /// Answers once nothing of it is left.
+    Remove(Arc<Shared>, SyncSender<()>),
+}
+
+impl Bell {
+    fn ring(&self) {
+        lock(&self.calls).rung = true;
         self.cv.notify_one();
+    }
+
+    fn order(&self, order: Order) {
+        lock(&self.calls).orders.push(order);
+        self.ring();
+    }
+
+    /// Waits to be rung. Nothing once the thread has to stop.
+    fn wait(&self) -> Option<Vec<Order>> {
+        let mut calls = lock(&self.calls);
+        while !calls.rung && !calls.stop {
+            calls = self.cv.wait(calls).unwrap_or_else(PoisonError::into_inner);
+        }
+        calls.rung = false;
+        (!calls.stop).then(|| std::mem::take(&mut calls.orders))
     }
 }
 
@@ -110,7 +156,7 @@ impl Gpu {
 }
 
 /// Two of these threads at work in one process crash inside Mesa's Intel driver (25.0.7), whatever they render: the
-/// next one waits for the last one to be gone.
+/// next one waits for the last one to be gone. Pictures shown side by side share one: see [`Studio`].
 static TURN: Mutex<()> = Mutex::new(());
 /// Closing a film takes a few tenths of a second.
 const TURN_TIMEOUT: Duration = Duration::from_secs(5);
@@ -130,6 +176,8 @@ fn turn() -> Result<MutexGuard<'static, ()>> {
 }
 
 const FREE_TIMEOUT: Duration = Duration::from_millis(50);
+/// The same when others wait for the thread.
+const FREE_TIMEOUT_SHARED: Duration = Duration::from_millis(4);
 
 /// The ring of the render thread.
 struct Ring {
@@ -140,13 +188,13 @@ struct Ring {
 impl Ring {
     /// A buffer nobody reads. The consumer lets go within a frame or two: wait for that rather than lose the frame,
     /// but not for a window that is stuck.
-    fn free(&self, shared: &Shared) -> Option<&Slot> {
+    fn free(&self, shared: &Shared, most: Duration) -> Option<&Slot> {
         let since = Instant::now();
         loop {
             if let Some(slot) = self.slots.iter().find(|slot| slot.is_free()) {
                 return Some(slot);
             }
-            if since.elapsed() > FREE_TIMEOUT || lock(&shared.wake).stop {
+            if since.elapsed() > most || shared.gone.load(Ordering::Acquire) {
                 return None;
             }
             std::thread::sleep(Duration::from_millis(1));
@@ -184,127 +232,154 @@ impl Ring {
     }
 }
 
-/// What the render thread needs besides the core and the shared state.
-struct Setup {
-    modifiers: Vec<u64>,
-    device: Option<DrmDevice>,
-    on_frame: OnFrame,
-    explicit_sync: bool,
-}
-
-pub(super) fn spawn(
-    core: Arc<Mpv>,
-    size: (u32, u32),
-    modifiers: Vec<u64>,
-    device: Option<DrmDevice>,
-    on_frame: OnFrame,
-    explicit_sync: bool,
-) -> Result<FrameProducer> {
-    let shared = Arc::new(Shared {
-        wake: Mutex::new(Wake { size, ..Wake::default() }),
-        cv: Condvar::new(),
-        latest: Mutex::new(None),
-    });
-    let modifier = Arc::new(AtomicU64::new(modifiers[0]));
-    let (ready_tx, ready_rx) = sync_channel::<Result<DrmDevice>>(1);
-
-    let thread_shared = Arc::clone(&shared);
-    let thread_modifier = Arc::clone(&modifier);
-    let handle = std::thread::Builder::new().name("player-dmabuf".into()).spawn(move || {
-        let setup = Setup { modifiers, device, on_frame, explicit_sync };
-        run(core, thread_shared, thread_modifier, setup, ready_tx);
-    })?;
-    match ready_rx.recv() {
-        Ok(Ok(device)) => Ok(FrameProducer { shared, handle: Some(handle), device, modifier }),
-        Ok(Err(e)) => {
-            let _ = handle.join();
-            Err(e)
-        }
-        Err(_) => Err(render_err("the render thread exited during setup")),
-    }
-}
-
-fn run(
+/// A new output for the render thread.
+struct Asked {
     core: Arc<Mpv>,
     shared: Arc<Shared>,
     modifier: Arc<AtomicU64>,
-    setup: Setup,
-    ready: std::sync::mpsc::SyncSender<Result<DrmDevice>>,
-) {
-    let Setup { modifiers, device, on_frame, explicit_sync } = setup;
-    // Held until everything below is dropped.
-    let _turn = match turn() {
-        Ok(turn) => turn,
-        Err(e) => {
-            _ = ready.send(Err(e));
-            return;
-        }
-    };
-    let setup = || -> Result<(Gpu, MpvRender)> {
-        let gpu = Gpu::select(device, &modifiers)?;
-        // SAFETY: the GL context of `gpu` is current on this thread, which uses and drops the render
-        // context (before `gpu`); the decoder fd stays open as long as `gpu`.
-        let ctx = unsafe { MpvRender::new(Arc::clone(&core), gpu.device.decoder_fd(), Arc::clone(&shared)) }?;
-        Ok((gpu, ctx))
-    };
-    // Declared in drop order: the render context goes before the GL context it uses.
-    let (gpu, ctx) = match setup() {
-        Ok(pair) => pair,
-        Err(e) => {
-            let _ = ready.send(Err(e));
-            return;
-        }
-    };
-    let _ = ready.send(Ok(gpu.node.device));
+    on_frame: OnFrame,
+    explicit_sync: bool,
+}
 
-    let mut ring = Ring { slots: vec![], size: (0, 0) };
-    let mut sequence = 0u64;
-    let mut have_video = false;
-    // The size last asked for, which `ring.size` is not when its buffers could not be allocated.
-    let mut asked = ring.size;
-    loop {
+/// A render thread, with its graphics device and its GL context. Several producers can share one: then it draws the
+/// pictures of their players in turn.
+pub struct Studio {
+    bell: Arc<Bell>,
+    handle: Option<JoinHandle<()>>,
+    device: DrmDevice,
+    modifiers: Vec<u64>,
+}
+
+impl Studio {
+    /// Starts a thread for several producers. There is one at a time in a process, and a producer without a studio has
+    /// its own: this waits for the last one to be dropped, and fails if it is not after a few seconds.
+    ///
+    /// The thread waits for no frame, so each player needs `video-timing-offset=0` to be on time.
+    pub fn new(device: Option<DrmDevice>, modifiers: Vec<u64>) -> Result<Arc<Self>> {
+        Self::open(device, modifiers, false)
+    }
+
+    pub(super) fn open(device: Option<DrmDevice>, modifiers: Vec<u64>, alone: bool) -> Result<Arc<Self>> {
+        if modifiers.is_empty() {
+            return Err(PlayerError::InvalidArgument("modifiers must not be empty".into()));
+        }
+        let bell = Arc::new(Bell::default());
+        let (ready, answer) = sync_channel::<Result<DrmDevice>>(1);
+        let (rung, allowed) = (Arc::clone(&bell), modifiers.clone());
+        let handle = std::thread::Builder::new()
+            .name("player-dmabuf".into())
+            .spawn(move || run(&rung, device, &allowed, alone, &ready))?;
+        match answer.recv() {
+            Ok(Ok(device)) => Ok(Arc::new(Self { bell, handle: Some(handle), device, modifiers })),
+            Ok(Err(e)) => {
+                let _ = handle.join();
+                Err(e)
+            }
+            Err(_) => Err(render_err("the render thread exited during setup")),
+        }
+    }
+
+    pub(super) fn add(
+        self: Arc<Self>,
+        core: Arc<Mpv>,
+        size: (u32, u32),
+        on_frame: OnFrame,
+        explicit_sync: bool,
+    ) -> Result<FrameProducer> {
+        let shared = Arc::new(Shared::new(Arc::clone(&self.bell), size));
+        let modifier = Arc::new(AtomicU64::new(self.modifiers[0]));
+        let asked =
+            Asked { core, shared: Arc::clone(&shared), modifier: Arc::clone(&modifier), on_frame, explicit_sync };
+        let (ready, answer) = sync_channel(1);
+        self.bell.order(Order::Add(Box::new(asked), ready));
+        answer.recv().map_err(|_| render_err("the render thread is gone"))??;
+        Ok(FrameProducer { shared, device: self.device, modifier, studio: self })
+    }
+
+    /// Returns once the thread uses nothing of it any more.
+    pub(super) fn remove(&self, shared: &Arc<Shared>) {
+        shared.gone.store(true, Ordering::Release);
+        let (done, answer) = sync_channel(1);
+        self.bell.order(Order::Remove(Arc::clone(shared), done));
+        if answer.recv().is_err() {
+            tracing::error!("the render thread is gone");
+        }
+    }
+}
+
+impl Drop for Studio {
+    fn drop(&mut self) {
+        lock(&self.bell.calls).stop = true;
+        self.bell.cv.notify_one();
+        if let Some(handle) = self.handle.take()
+            && handle.join().is_err()
+        {
+            tracing::error!("dma-buf render thread panicked");
+        }
+    }
+}
+
+/// An mpv core on the render thread. Field order is drop order.
+struct Output {
+    ctx: MpvRender,
+    _decoder: File,
+    asked: Asked,
+    ring: Ring,
+    sequence: u64,
+    have_video: bool,
+    /// The size last asked for, which `ring.size` is not when its buffers could not be allocated.
+    size: (u32, u32),
+}
+
+impl Output {
+    fn new(gpu: &Gpu, asked: Asked) -> Result<Self> {
+        let decoder = gpu.device.decoder()?;
+        // SAFETY: the GL context of `gpu` is current on this thread, which uses and drops the render context before
+        // `gpu`; the decoder file is dropped after it.
+        let ctx = unsafe { MpvRender::new(Arc::clone(&asked.core), decoder.as_raw_fd(), Arc::clone(&asked.shared)) }?;
+        let ring = Ring { slots: vec![], size: (0, 0) };
+        Ok(Self { ctx, _decoder: decoder, asked, ring, sequence: 0, have_video: false, size: (0, 0) })
+    }
+
+    /// Draws the new frame of mpv, if there is one, or the last one again at a new size.
+    fn work(&mut self, gpu: &Gpu, modifiers: &[u64], alone: bool) {
+        let shared = &self.asked.shared;
         let (mpv_frame, size) = {
             let mut wake = lock(&shared.wake);
-            while !wake.stop && !wake.mpv_frame && wake.size == asked {
-                wake = shared.cv.wait(wake).unwrap_or_else(PoisonError::into_inner);
-            }
-            if wake.stop {
-                break;
-            }
             (std::mem::take(&mut wake.mpv_frame), wake.size)
         };
-        let mut resized = size != asked;
-        asked = size;
-        if resized && let Err(e) = ring.rebuild(&gpu, size, &modifiers, &modifier) {
+        let mut resized = size != self.size;
+        if !mpv_frame && !resized {
+            return;
+        }
+        self.size = size;
+        if resized && let Err(e) = self.ring.rebuild(gpu, size, modifiers, &self.asked.modifier) {
             tracing::error!(%e, "cannot rebuild the dma-buf ring");
             resized = false;
         }
-        let new_frame = mpv_frame && ctx.has_new_frame();
-        have_video |= new_frame;
-        if ring.slots.is_empty() || !(new_frame || (resized && have_video)) {
-            continue;
+        let new_frame = mpv_frame && self.ctx.has_new_frame();
+        self.have_video |= new_frame;
+        if self.ring.slots.is_empty() || !(new_frame || (resized && self.have_video)) {
+            return;
         }
-        let Some(slot) = ring.free(&shared) else {
+        let Some(slot) = self.ring.free(shared, if alone { FREE_TIMEOUT } else { FREE_TIMEOUT_SHARED }) else {
             tracing::debug!("every buffer is in use, a frame is lost");
-            continue;
+            return;
         };
-        sequence += 1;
-        let (w, h) = ring.size;
+        let (w, h) = self.ring.size;
         // Unflipped: the top picture row goes to the buffer's first row, as importers read it.
-        if let Err(e) = ctx.render(slot.fbo.0.get() as i32, w as i32, h as i32) {
+        if let Err(e) = self.ctx.render(slot.fbo.0.get() as i32, w as i32, h as i32, alone) {
             tracing::warn!(%e, "mpv render failed");
-            sequence -= 1;
-            continue;
+            return;
         }
+        self.sequence += 1;
         // Another API reads the buffer next and not every driver orders it after our writes: hand
         // over a fence when the consumer waits for it, otherwise wait for completion here.
-        let acquire_fence = explicit_sync
-            .then(|| {
-                // SAFETY: GL context current on this thread.
-                gpu.display.export_fence(|| unsafe { gpu.gl.flush() })
-            })
-            .flatten()
-            .map(Arc::new);
+        let fence = self.asked.explicit_sync.then(|| {
+            // SAFETY: GL context current on this thread.
+            gpu.display.export_fence(|| unsafe { gpu.gl.flush() })
+        });
+        let acquire_fence = fence.flatten().map(Arc::new);
         if acquire_fence.is_none() {
             // SAFETY: GL context current on this thread.
             unsafe { gpu.gl.finish() };
@@ -317,13 +392,56 @@ fn run(
             offset: slot.buffer.offset,
             width: w,
             height: h,
-            sequence,
+            sequence: self.sequence,
             acquire_fence,
             lease: Arc::clone(&slot.lease),
         });
-        on_frame();
+        (self.asked.on_frame)();
     }
-    ring.release(&gpu.gl);
-    drop(ctx);
-    drop(gpu);
+
+    fn close(mut self, gpu: &Gpu) {
+        self.ring.release(&gpu.gl);
+    }
+}
+
+fn run(bell: &Bell, device: Option<DrmDevice>, modifiers: &[u64], alone: bool, ready: &SyncSender<Result<DrmDevice>>) {
+    // Held until everything below is dropped.
+    let _turn = match turn() {
+        Ok(turn) => turn,
+        Err(e) => {
+            _ = ready.send(Err(e));
+            return;
+        }
+    };
+    let gpu = match Gpu::select(device, modifiers) {
+        Ok(gpu) => gpu,
+        Err(e) => {
+            _ = ready.send(Err(e));
+            return;
+        }
+    };
+    _ = ready.send(Ok(gpu.node.device));
+    let mut outputs: Vec<Output> = vec![];
+    while let Some(orders) = bell.wait() {
+        for order in orders {
+            match order {
+                Order::Add(asked, ready) => {
+                    let made = Output::new(&gpu, *asked).map(|output| outputs.push(output));
+                    _ = ready.send(made);
+                }
+                Order::Remove(shared, done) => {
+                    if let Some(k) = outputs.iter().position(|o| Arc::ptr_eq(&o.asked.shared, &shared)) {
+                        outputs.remove(k).close(&gpu);
+                    }
+                    _ = done.send(());
+                }
+            }
+        }
+        for output in &mut outputs {
+            output.work(&gpu, modifiers, alone);
+        }
+    }
+    for output in outputs {
+        output.close(&gpu);
+    }
 }

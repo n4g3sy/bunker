@@ -266,6 +266,7 @@ impl Fixtures {
 impl Live {
     /// The matches instead of the channels.
     pub fn open_sport(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.leave_multi(cx);
         (self.sport_on, self.menu, self.form) = (true, false, None);
         // It opens on what matters to the user, today.
         let sport = &mut self.sport;
