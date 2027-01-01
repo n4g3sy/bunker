@@ -151,7 +151,12 @@ async fn a_playlist_is_kept_as_it_was_written() {
     assert!(store.source(id).unwrap().refreshed.is_some());
     assert!(!server.asked.lock().unwrap().iter().any(|a| a.contains("referer:")), "a referer would tell the address");
 
+    let before = store.source(id).unwrap();
+    tokio::time::sleep(Duration::from_millis(1100)).await;
     assert_eq!(refresh(&client, &dir.db(), id, day()).await.unwrap(), Refreshed::Same);
+    let after = store.source(id).unwrap();
+    assert!(after.refreshed > before.refreshed, "the same file is as fresh as a new one");
+    assert_eq!(after.version, before.version);
     let mode = |path: PathBuf| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
     assert_eq!(mode(dir.db()), 0o600, "it holds logins");
     assert_eq!(mode(dir.0.join("feeds.db-wal")), 0o600);

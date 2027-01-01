@@ -52,6 +52,10 @@ use look::{Last, line, logo, popping, press, search, square};
 
 /// Playlists and guides are read again after this long.
 const FRESH: SignedDuration = SignedDuration::from_hours(12);
+/// A refresh that nobody asked for and that failed is tried again after this long, then twice that…
+const RETRY: SignedDuration = SignedDuration::from_mins(5);
+/// …and no less often than this.
+const LAST_RETRY: SignedDuration = SignedDuration::from_hours(2);
 /// What is on is looked at again this often.
 const LOOK: Duration = Duration::from_secs(30);
 const BEAT: Duration = Duration::from_millis(500);
@@ -80,6 +84,31 @@ pub enum Told {
     Showing(Option<Now>),
     /// The channel goes to a small window of its own, or comes back from it.
     Small(bool),
+}
+
+/// When the playlists and the guides have to be read again. By the clock of the PC: it goes on while the PC sleeps.
+#[derive(Default)]
+struct Due {
+    /// When the first of them is too old. None while there are none.
+    at: Option<Timestamp>,
+    failures: u32,
+    /// Not before this, after a failure.
+    rest: Option<Timestamp>,
+}
+
+impl Due {
+    fn is_now(&self, now: Timestamp) -> bool {
+        self.at.is_some_and(|at| now >= at) && self.rest.is_none_or(|rest| now >= rest)
+    }
+
+    fn done(&mut self, well: bool, now: Timestamp) {
+        if well {
+            (self.failures, self.rest) = (0, None);
+        } else {
+            let wait = (0..self.failures.min(8)).fold(RETRY, |wait, _| wait + wait).min(LAST_RETRY);
+            (self.failures, self.rest) = (self.failures + 1, Some(now + wait));
+        }
+    }
 }
 
 struct Playlist {
@@ -138,6 +167,9 @@ pub struct Live {
     sport_on: bool,
     sport: fixtures::Fixtures,
     form: Option<add::Form>,
+    due: Due,
+    /// The channels changed while something was dragged or chosen: they are read again after it.
+    unread: bool,
     /// What runs for a while.
     doing: Option<SharedString>,
     trouble: Option<Trouble>,
@@ -253,14 +285,15 @@ struct Read {
     hidden: Hidden,
     order: Order,
     on: On,
-    old: bool,
+    due: Option<Timestamp>,
 }
 
 fn read(file: &std::path::Path, wanted: Option<i64>) -> feeds::Result<Read> {
     let store = Store::open(file)?;
     let sources = store.sources()?;
     let now = Timestamp::now();
-    let old = sources.iter().any(|s| !s.is_lost() && s.refreshed.is_none_or(|at| now.duration_since(at) >= FRESH));
+    let due = |s: &feeds::store::Source| s.refreshed.map_or(Timestamp::UNIX_EPOCH, |at| at + FRESH);
+    let due = sources.iter().filter(|s| !s.is_lost()).map(due).min();
     let (guides, lists): (Vec<_>, Vec<_>) = sources.into_iter().partition(|s| matches!(s.origin, Origin::Guide(_)));
     let guides =
         guides.into_iter().map(|s| manage::Guide { id: s.id, name: s.name.into(), origin: s.origin }).collect();
@@ -275,7 +308,7 @@ fn read(file: &std::path::Path, wanted: Option<i64>) -> feeds::Result<Read> {
     let stars = list.starred(&stars);
     let hidden = playlist.map(|id| store.hidden(id)).transpose()?.unwrap_or_default();
     let order = playlist.map(|id| store.order(id)).transpose()?.unwrap_or_default();
-    Ok(Read { playlists, guides, playlist, list, stars, hidden, order, on: list::on_at(&store, now)?, old })
+    Ok(Read { playlists, guides, playlist, list, stars, hidden, order, on: list::on_at(&store, now)?, due })
 }
 
 impl Live {
@@ -340,6 +373,8 @@ impl Live {
             sport_on: false,
             sport: fixtures::Fixtures::new(matches),
             form: None,
+            due: Due::default(),
+            unread: false,
             doing: None,
             trouble: None,
             watch: None,
@@ -410,6 +445,12 @@ impl Live {
         if self.watch.is_none() && self.engine.is_some() && self.idle.elapsed() >= REST {
             self.close_player();
         }
+        if self.unread && !self.is_handled() {
+            self.read(false, cx);
+        }
+        if self.due.is_now(Timestamp::now()) {
+            self.renew(false, false, cx);
+        }
         if !self.open && !self.small {
             return;
         }
@@ -443,6 +484,7 @@ impl Live {
 
     /// Reads the channels again. `renews` also brings what is out of date.
     fn read(&mut self, renews: bool, cx: &mut Context<Self>) {
+        self.unread = false;
         let (file, wanted) = (self.file.clone(), self.playlist);
         let work = self.run_blocking(move || {
             let read = read(&file, wanted);
@@ -455,10 +497,9 @@ impl Live {
                 this.ready = true;
                 match read {
                     Ok(read) => {
-                        let old = read.old;
                         this.show(read, cx);
-                        if renews && old {
-                            this.renew(false, cx);
+                        if renews && this.due.is_now(Timestamp::now()) {
+                            this.renew(false, true, cx);
                         }
                     }
                     Err(error) => {
@@ -495,20 +536,18 @@ impl Live {
     }
 
     fn show(&mut self, read: Read, cx: &mut Context<Self>) {
-        let Read { playlists, guides, playlist, list, stars, hidden, order, on, .. } = read;
+        let Read { playlists, guides, playlist, list, stars, hidden, order, on, due } = read;
+        self.due.at = due;
         // The numbers of the channels change with the playlist: what is on screen is found again by its name.
         if let Of::Group(group) = self.group {
             let old = self.list.groups.get(group);
             let same = old.and_then(|old| list.groups.iter().position(|g| g.name == old.name));
             self.group = same.map_or(Of::All, Of::Group);
         }
-        if let Some(watch) = &mut self.watch
-            && let Some(old) = self.list.channels.get(watch.channel)
-        {
-            // Gone from the playlist: it plays until it is left.
-            watch.channel = list.same(old).unwrap_or(usize::MAX);
+        if let Some(watch) = &mut self.watch {
+            watch.held.follow(playlist, &list);
         }
-        self.multi.renumber(&self.list, &list);
+        self.multi.follow(playlist, &list);
         (self.playlists, self.playlist, self.list, self.on) = (playlists, playlist, Arc::new(list), Arc::new(on));
         (self.hot, self.looked, self.stars, self.guides) = (None, Instant::now(), stars, guides);
         if let Some(id) = playlist {
@@ -550,18 +589,35 @@ impl Live {
         .detach();
     }
 
-    fn renew(&mut self, all: bool, cx: &mut Context<Self>) {
+    /// Something is being dragged, or groups are being chosen: other channels would take it out of the hand.
+    fn is_handled(&self) -> bool {
+        self.dragging.is_some() || self.picker.open
+    }
+
+    /// Nobody waits for one that is not `asked`: when it fails, it is tried again later.
+    fn renew(&mut self, all: bool, asked: bool, cx: &mut Context<Self>) {
         if self.doing.is_some() || self.playlists.is_empty() {
             return;
         }
-        (self.doing, self.trouble) = (Some("Refreshing channels and guide…".into()), None);
+        self.doing = Some("Refreshing channels and guide…".into());
+        if asked {
+            self.trouble = None;
+        }
         let work = self.run(renew(self.file.clone(), all));
         cx.spawn(async move |this, cx| {
             let done = work.await;
             _ = this.update(cx, |this, cx| {
                 this.doing = None;
-                this.trouble = done.err().map(|e| Trouble::of("Not everything was refreshed.", &e));
-                this.read(false, cx);
+                this.due.done(done.is_ok(), Timestamp::now());
+                if asked {
+                    this.trouble = done.err().map(|e| Trouble::of("Not everything was refreshed.", &e));
+                }
+                if asked || !this.is_handled() {
+                    this.read(false, cx);
+                } else {
+                    this.unread = true;
+                }
+                cx.notify();
             });
         })
         .detach();
@@ -1053,7 +1109,7 @@ impl Live {
             )
             .child(
                 square("refresh", "Refresh playlist and guide", "refresh", 44., quiet)
-                    .on_click(cx.listener(|this, _, _, cx| this.renew(true, cx))),
+                    .on_click(cx.listener(|this, _, _, cx| this.renew(true, true, cx))),
             )
             .child(search(&self.query, 44.).flex_1())
             .child(self.views(window, cx))
@@ -1462,5 +1518,33 @@ impl Render for Live {
             .children(self.playlists_menu(window, cx))
             .children(self.picker_window(MENU + GROUPS + 16., window, cx))
             .child(Last)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_refresh_that_fails_waits_longer_each_time() {
+        let mut now = Timestamp::UNIX_EPOCH;
+        let mut due = Due::default();
+        assert!(!due.is_now(now), "there is nothing to read");
+        due.at = Some(now);
+        let mut waits = Vec::new();
+        for _ in 0..40 {
+            assert!(due.is_now(now));
+            due.done(false, now);
+            assert!(!due.is_now(now));
+            let rest = due.rest.unwrap();
+            waits.push(rest.duration_since(now));
+            now = rest;
+        }
+        assert!(waits.is_sorted() && waits[0] == RETRY && waits[1] == RETRY + RETRY);
+        assert_eq!(waits[39], LAST_RETRY);
+        due.done(true, now);
+        assert!(due.is_now(now), "only a new date says that they are fresh");
+        due.at = Some(now + FRESH);
+        assert!(!due.is_now(now));
     }
 }

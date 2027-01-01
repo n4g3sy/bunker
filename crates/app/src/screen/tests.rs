@@ -1211,15 +1211,36 @@ impl Walk<'_> {
     }
 
     fn adds(&mut self, link: &str) {
+        self.adds_from(feeds::Place::Web(tv::playlist::Address::new(link)));
+    }
+
+    fn adds_from(&mut self, place: feeds::Place) {
         self.screen.update_in(self.cx, |s, window, cx| {
             let live = s.make_live(window, cx).unwrap();
             let store = feeds::Store::open(&s.backend.as_ref().unwrap().channels_file()).unwrap();
-            let origin = feeds::Origin::Playlist(feeds::Place::Web(tv::playlist::Address::new(link)));
+            let origin = feeds::Origin::Playlist(place);
             store.add("Home", &origin).unwrap();
             live.update(cx, |live, cx| live.read_again(cx));
         });
         self.lists_become(&["Home"]);
     }
+}
+
+/// Live TV is not even open.
+#[gpui::test]
+fn a_playlist_that_is_out_of_date_is_read_again_by_itself(cx: &mut TestAppContext) {
+    let file = std::env::temp_dir().join(format!("bunker-due-{}.m3u", std::process::id()));
+    std::fs::write(&file, "#EXTM3U\n#EXTINF:-1,One\nhttp://127.0.0.1:1/1\n").unwrap();
+    let mut w = Walk::start(cx);
+    w.adds_from(feeds::Place::File(file.clone()));
+    for _ in 0..200 {
+        w.cx.executor().advance_clock(std::time::Duration::from_millis(500));
+        w.pass();
+        if w.screen.read_with(w.cx, |s, cx| s.live.as_ref().unwrap().read(cx).found().is_some()) {
+            return std::fs::remove_file(&file).unwrap();
+        }
+    }
+    panic!("nobody read it");
 }
 
 #[gpui::test]

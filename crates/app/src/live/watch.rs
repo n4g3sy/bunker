@@ -4,19 +4,21 @@
 use std::time::{Duration, Instant};
 
 use feeds::Store;
+use feeds::store::Key;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, Context, FontWeight, MouseButton, SharedString, Task, Window, div, linear_color_stop, linear_gradient,
     px,
 };
 use jiff::Timestamp;
+use library::Art;
 use player::{EndReason, LoadRequest, PlayerEvent, PlayerStats, Track, TrackKind};
 use ui::anim::{use_opening, use_spring};
 use ui::spring::Tune;
 use ui::theme::Type;
 use ui::{Slider, icon, night, night::film};
 
-use super::list::{self, share};
+use super::list::{self, List, share};
 use super::look::{around, line, popping, press, square};
 use super::{Live, Told};
 use crate::desktop::Now;
@@ -55,8 +57,39 @@ pub enum Panel {
     Facts,
 }
 
-pub struct Watch {
+/// A channel that was asked for, with all it takes to go on while the page shows another playlist, or after it left its
+/// own.
+pub(super) struct Held {
+    /// Its number in the list on screen. None of them while it is not there.
     pub channel: usize,
+    pub playlist: i64,
+    pub key: Key,
+    pub name: SharedString,
+    pub logo: Option<Art>,
+    pub request: LoadRequest,
+}
+
+impl Held {
+    pub fn new(playlist: i64, list: &List, channel: usize) -> Option<Self> {
+        let item = list.channels.get(channel)?;
+        let (key, name, logo) = (item.key(), item.name.clone(), item.logo.clone());
+        Some(Self { channel, playlist, key, name, logo, request: request(item) })
+    }
+
+    /// Another list is on screen, or a newer copy of the same one: the next time it is asked for is with what its
+    /// playlist says now. A channel of another playlist is never taken for it, whatever its name.
+    pub fn follow(&mut self, playlist: Option<i64>, list: &List) {
+        let here = playlist == Some(self.playlist);
+        let found = here.then(|| list.find(&self.key).or_else(|| list.at(&self.request.url))).flatten();
+        match found.and_then(|channel| Self::new(self.playlist, list, channel)) {
+            Some(held) => *self = held,
+            None => self.channel = usize::MAX,
+        }
+    }
+}
+
+pub struct Watch {
+    pub(super) held: Held,
     stage: Stage,
     since: Instant,
     tries: usize,
@@ -102,16 +135,14 @@ pub(super) fn request(channel: &list::Channel) -> LoadRequest {
 
 impl Live {
     pub(crate) fn watch(&mut self, channel: usize, window: &mut Window, cx: &mut Context<Self>) {
-        if self.list.channels.get(channel).is_none() {
-            return;
-        }
+        let Some(held) = self.playlist.and_then(|playlist| Held::new(playlist, &self.list, channel)) else { return };
         if std::mem::take(&mut self.small) {
             cx.emit(Told::Small(false));
         }
         self.leave_multi(cx);
         let full = self.watch.as_ref().is_some_and(|w| w.full);
         self.watch = Some(Watch {
-            channel,
+            held,
             stage: Stage::Opening,
             since: Instant::now(),
             tries: 0,
@@ -167,8 +198,6 @@ impl Live {
             }
             return;
         };
-        let Some(channel) = self.list.channels.get(watch.channel) else { return };
-        let request = request(channel);
         // While it is asked for again, its last picture stays.
         if watch.stage == Stage::Opening {
             watch.before = engine.film().and_then(|f| f.picture()).map_or(0, |p| p.sequence());
@@ -176,7 +205,7 @@ impl Live {
         (watch.paused, watch.since) = (None, Instant::now());
         let sound = !self.mute;
         engine.tell(|p| p.set_mute(!sound));
-        engine.tell(|p| p.load(&request));
+        engine.tell(|p| p.load(&watch.held.request));
         self.tell_desktop(cx);
         cx.notify();
     }
@@ -208,8 +237,8 @@ impl Live {
             PlayerEvent::Restarted => {
                 log::info!("the channel plays after {:?}", watch.since.elapsed());
                 (watch.stage, watch.since, watch.moved) = (Stage::Playing, Instant::now(), Instant::now());
-                let channel = watch.channel;
-                self.remember(channel);
+                let (playlist, name) = (watch.held.playlist, watch.held.name.clone());
+                self.remember(playlist, name);
                 self.tell_desktop(cx);
             }
             PlayerEvent::Ended(EndReason::Eof) => self.lost("it ended", cx),
@@ -220,9 +249,8 @@ impl Live {
     }
 
     /// The home page shows the channels that were watched last.
-    pub(super) fn remember(&self, channel: usize) {
-        let Some((source, channel)) = self.playlist.zip(self.list.channels.get(channel)) else { return };
-        let (file, name) = (self.file.clone(), channel.name.clone());
+    pub(super) fn remember(&self, source: i64, name: SharedString) {
+        let file = self.file.clone();
         drop(self.run_blocking(move || {
             let kept = Store::open(&file).and_then(|store| store.watched(source, &name, Timestamp::now()));
             if let Err(error) = kept {
@@ -310,7 +338,7 @@ impl Live {
         // From the sport page, between the channels of the match.
         let shown = if self.sport_on { self.sport.channels() } else { self.shown.clone() };
         let count = shown.len();
-        let Some(at) = self.watch.as_ref().and_then(|w| shown.iter().position(|k| *k == w.channel)) else {
+        let Some(at) = self.watch.as_ref().and_then(|w| shown.iter().position(|k| *k == w.held.channel)) else {
             return;
         };
         let to = if forward { (at + 1) % count } else { (at + count - 1) % count };
@@ -390,7 +418,7 @@ impl Live {
     pub fn seen(&self) -> Option<Seen> {
         let watch = self.watch.as_ref()?;
         let picture = self.engine.as_ref().and_then(|e| e.film()?.picture()).filter(|p| p.sequence() > watch.before);
-        let name = self.list.channels.get(watch.channel).map(|c| c.name.to_string()).unwrap_or_default();
+        let name = watch.held.name.to_string();
         let says = match watch.stage {
             Stage::Opening => Some("Opening the channel…"),
             Stage::Again => Some("Trying again…"),
@@ -400,7 +428,7 @@ impl Live {
         Some(Seen {
             picture: picture.map(|p| (p, 1.)),
             aspect: watch.aspect,
-            title: self.list.on(watch.channel, &self.on).map_or(name, |p| p.title.clone()),
+            title: self.list.on(watch.held.channel, &self.on).map_or(name, |p| p.title.clone()),
             on: watch.paused.is_none() && watch.stage != Stage::Lost,
             level: if self.mute { 0 } else { self.settings.volume },
             share: None,
@@ -441,10 +469,9 @@ impl Live {
         if self.multi.on {
             return cx.emit(Told::Showing(self.multi_now()));
         }
-        let now = self.watch.as_ref().and_then(|w| {
+        let now = self.watch.as_ref().map(|w| {
             let playing = w.paused.is_none() && w.stage != Stage::Lost;
-            let title = self.list.channels.get(w.channel)?.name.to_string();
-            Some(Now { title, length: 0., position: 0., playing })
+            Now { title: w.held.name.to_string(), length: 0., position: 0., playing }
         });
         cx.emit(Told::Showing(now));
     }
@@ -587,8 +614,8 @@ impl Live {
     fn watch_controls(&self, watch: &Watch, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let glass = (film::glass(), film::control(), film::ink());
         let now = Timestamp::now();
-        let programme = self.list.on(watch.channel, &self.on);
-        let name = self.list.channels.get(watch.channel).map(|c| c.name.clone()).unwrap_or_default();
+        let programme = self.list.on(watch.held.channel, &self.on);
+        let name = watch.held.name.clone();
         let (title, below): (SharedString, SharedString) = match programme {
             Some(p) => (p.title.clone().into(), name),
             None => (name, "Live".into()),
@@ -668,8 +695,8 @@ impl Live {
             .child(slider.width(110.).over_film())
             .child(live_mark(watch.stage == Stage::Playing && watch.paused.is_none()))
             .child(div().flex_1())
-            .children(self.list.channels.get(watch.channel).map(|_| {
-                let channel = watch.channel;
+            .children(self.list.channels.get(watch.held.channel).map(|_| {
+                let channel = watch.held.channel;
                 let on = self.stars.contains(&channel);
                 let (name, glyph) =
                     if on { ("Remove from favourites", "star") } else { ("Add to favourites", "unstar") };
@@ -678,7 +705,7 @@ impl Live {
                 around("watch-star", name, glyph, 48., (film::glass(), film::control()))
                     .on_click(cx.listener(move |this, _, _, cx| this.star(channel, cx)))
             }))
-            .children((self.settings.multiview > 0).then(|| {
+            .children((self.settings.multiview > 0 && watch.held.channel < self.list.channels.len()).then(|| {
                 square("watch-beside", "Watch another channel beside it", "multi", 48., glass)
                     .on_click(cx.listener(|this, _, window, cx| this.watch_beside(window, cx)))
             }))
@@ -860,6 +887,33 @@ mod tests {
         let pauses: Vec<_> = (0..).map_while(pause).collect();
         assert_eq!(pauses.len(), AGAIN.len());
         assert!(pauses.is_sorted());
+    }
+
+    fn list(text: &str) -> List {
+        let mut store = Store::in_memory().unwrap();
+        let id = store.add("l", &feeds::Origin::Playlist(feeds::Place::File("l".into()))).unwrap();
+        store.put_channels(id, &tv::playlist::parse(text), &feeds::fetch::Version::default()).unwrap();
+        List::read(&store, id).unwrap()
+    }
+
+    #[test]
+    fn a_channel_goes_on_without_its_list() {
+        let mine = list("#EXTM3U\n#EXTINF:-1,One\nhttp://h/old/1\n#EXTINF:-1,Two\nhttp://h/old/2\n");
+        let other = list("#EXTM3U\n#EXTINF:-1,Two\nhttp://other/2\n");
+        let mut held = Held::new(1, &mine, 1).unwrap();
+        held.follow(Some(2), &other);
+        assert_eq!((held.channel, held.request.url.as_str()), (usize::MAX, "http://h/old/2"), "the name is not enough");
+        held.follow(Some(1), &mine);
+        assert_eq!(held.channel, 1, "back in its own list");
+
+        let login = list("#EXTM3U\n#EXTINF:-1,Two\nhttp://h/new/2\n#EXTINF:-1,One\nhttp://h/new/1\n");
+        held.follow(Some(1), &login);
+        assert_eq!((held.channel, held.request.url.as_str()), (0, "http://h/new/2"));
+        let renamed = list("#EXTM3U\n#EXTINF:-1,Two: a match\nhttp://h/new/2\n");
+        held.follow(Some(1), &renamed);
+        assert_eq!((held.channel, held.name.as_ref()), (0, "Two: a match"));
+        held.follow(Some(1), &list("#EXTM3U\n#EXTINF:-1,One\nhttp://h/new/1\n"));
+        assert_eq!((held.channel, held.request.url.as_str()), (usize::MAX, "http://h/new/2"), "it left its playlist");
     }
 
     #[test]
