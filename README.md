@@ -13,6 +13,8 @@
 <p align="center">Bunker is a native Linux player for your <a href="https://github.com/Silo-Server/silo-server">Silo</a> server and your IPTV playlists.<br>
 It's written in Rust, plays through mpv, and uses your graphics card instead of a web browser.</p>
 
+https://github.com/user-attachments/assets/8d56fb95-d8f8-4206-9749-0c68e1c14620
+
 <img src="brand/screens/home.webp" width="100%" alt="Bunker's Home page: a featured film, what's on live TV now, films to continue and recent additions">
 
 > [!IMPORTANT]
@@ -29,58 +31,98 @@ Browse your Silo library with its posters, artwork and cast, then play it with h
 - **Calendar** shows what's coming out over four weeks. Collections and History have pages of their own.
 - **Movies, Shows and Anime** appear only when your server has a library for them. You choose which library fills each one.
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="brand/banners/live-night.svg"><img src="brand/banners/live-day.svg" width="100%" alt="Live TV, with your playlists and your guide"></picture>
-
-Add an M3U playlist or an Xtream login, and your own XMLTV guide. Channels keep their groups, and your favourites get a group of their own. Got a playlist with thousands of channels? Hide everything, switch on the categories you watch, and keep only the best quality of each channel. Then drag categories, channels and favourites into the order you like.
-
-The guide runs from yesterday to six days ahead, and works with the mouse or the keyboard.
-
-Multiview shows up to four channels at once, with the sound of the one you choose. It's off until you turn it on, because each channel counts as one stream with your provider.
-
-<picture><source media="(prefers-color-scheme: dark)" srcset="brand/banners/sport-night.svg"><img src="brand/banners/sport-day.svg" width="100%" alt="Sport: find the channel with your match"></picture>
-
-Follow your teams and leagues to see their matches for the week, with live scores you can hide. Bunker looks through your channels, shows which ones have the match and how sure it is, and opens the one you pick. Turn on Multiview there to pick matches instead of channels, and watch up to four at once.
-
 <table>
 <tr>
+<td width="50%"><img src="brand/screens/player.webp" width="100%" alt="A film playing, with the controls along the bottom"></td>
+<td width="50%"><img src="brand/screens/title.webp" width="100%" alt="A film's page: its artwork, poster, description, and buttons to resume or watch the trailer"></td>
+</tr>
+<tr>
+<td align="center">Player</td>
+<td align="center">Title page</td>
+</tr>
+<tr>
 <td width="50%"><img src="brand/screens/films.webp" width="100%" alt="The Movies page: a wall of posters, with filters for genre and year"></td>
-<td width="50%"><img src="brand/screens/guide.webp" width="100%" alt="The TV guide: channels down the side and programmes across, with a line at the time now"></td>
+<td width="50%"><img src="brand/screens/collections.webp" width="100%" alt="The Collections page: collections from the Silo server, and one made from the library"></td>
 </tr>
 <tr>
 <td align="center">Movies</td>
-<td align="center">TV guide</td>
+<td align="center">Collections</td>
 </tr>
 <tr>
-<td width="50%"><img src="brand/screens/title.webp" width="100%" alt="A film's page: its artwork, poster, description, and buttons to resume or watch the trailer"></td>
-<td width="50%"><img src="brand/screens/sport.webp" width="100%" alt="The Sport page: live matches with their scores, and the channel showing the one selected"></td>
+<td width="50%"><img src="brand/screens/calendar.webp" width="100%" alt="The Calendar page: four weeks of release dates with posters"></td>
+<td width="50%"><img src="brand/screens/requests.webp" width="100%" alt="The Requests page: films to ask for, one request downloading, and another waiting for approval"></td>
 </tr>
 <tr>
-<td align="center">A title</td>
-<td align="center">Sport</td>
+<td align="center">Calendar</td>
+<td align="center">Requests</td>
 </tr>
 </table>
 
-### Progress
+<picture><source media="(prefers-color-scheme: dark)" srcset="brand/banners/live-night.svg"><img src="brand/banners/live-day.svg" width="100%" alt="Live TV, with your playlists and your guide"></picture>
 
-Bunker is in active development, and the first release isn't out yet.
+Add an M3U playlist or an Xtream login, and your own XMLTV guide. Channels keep their groups, and your favourites get a group of their own. The guide runs from yesterday to six days ahead, and works with the mouse or the keyboard.
 
-| Feature | Status |
-|:--|:--|
-| Silo library and playback | Working, in testing |
-| Live TV, full guide and favourite channels | Working, in testing |
-| Sport, followed teams and live scores | Working, in testing |
-| Requests | Working, in testing |
-| Trailers inside the app | Working, in testing |
-| Calendar, Collections and History | Working, in testing |
-| Guided first setup, and themes | Working, in testing |
-| Watching several channels at once | Working, in testing. Off unless you turn it on |
-| Backup and restore | Working, in testing |
-| Update checker | Planned |
-| Packages for all major distros | Planned |
+<table>
+<tr>
+<td width="50%"><img src="brand/screens/channels.webp" width="100%" alt="The Live TV page: groups on the left, and a card for each channel with what's on now"></td>
+<td width="50%"><img src="brand/screens/guide.webp" width="100%" alt="The TV guide: channels down the side and programmes across, with a line at the time now"></td>
+</tr>
+<tr>
+<td align="center">Channels</td>
+<td align="center">TV guide</td>
+</tr>
+</table>
+
+#### Keep only the channels you watch
+
+Got a playlist with thousands of channels? Hide everything, switch on the categories you want, and keep only the best quality of each channel. Then drag categories, channels and favourites into the order you like.
+
+<img src="brand/screens/choose.webp" width="100%" alt="The Choose channels window: eight categories with switches, three of them off, and 1,612 of 2,086 channels shown">
+
+#### Multiview
+
+Watch up to four channels at once, in seven layouts, with the sound of the one you choose. It's off until you turn it on, because each channel counts as one stream with your provider.
+
+<img src="brand/screens/multiview.webp" width="100%" alt="Multiview with four channels in a grid, each showing a different film">
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="brand/banners/sport-night.svg"><img src="brand/banners/sport-day.svg" width="100%" alt="Sport: find the channel with your match"></picture>
+
+Follow your teams and leagues to see their matches for the week, with live scores you can hide. Bunker looks through your channels, shows which ones have the match and how sure it is, and opens the one you pick.
+
+Several matches at once? **Multiview** is on this page too, for up to four. Pick a match from the list, or drag it to where you want it.
+
+<table>
+<tr>
+<td width="50%"><img src="brand/screens/sport.webp" width="100%" alt="The Sport page: live matches with their scores, later matches, and the channel showing the one selected"></td>
+<td width="50%"><img src="brand/screens/sport-multiview.webp" width="100%" alt="Multiview on the Sport page: one large match, two smaller ones, and the list of today's matches"></td>
+</tr>
+<tr>
+<td align="center">Matches</td>
+<td align="center">Multiview</td>
+</tr>
+</table>
+
+#### Match alerts
+
+Bunker tells you 30, 10 and 5 minutes before a team you follow plays, and again when the match starts. The alert appears over whatever you're watching. Switch off any of them in **Settings > Notifications**. They need Bunker to be open, but it can be minimised.
+
+<img src="brand/screens/alert.webp" width="100%" alt="A film playing full screen, with a match alert in the corner: Brackwater v Stonebridge, 9 minutes to go">
+
+### On your desktop
+
+**Picture in Picture** keeps a film or channel playing in a small window over your other apps. Press <kbd>V</kbd>, or minimise Bunker and it opens by itself. Drag it wherever you like, on any monitor, and resize it from its edges. On GNOME, you choose yourself whether it stays on top.
+
+<img src="brand/screens/pip.webp" width="100%" alt="A film playing in a small window in the corner, with its own controls, over the Movies page">
+
+**Five colour schemes:** Bunker's own, Catppuccin, Tokyo Night, Gruvbox and Rosé Pine. Each has a dark and a light side, and **Auto** follows your desktop.
+
+<img src="brand/screens/themes.webp" width="100%" alt="Bunker's Home page in four themes: Catppuccin, Gruvbox, Tokyo Night, and the light side of Rosé Pine">
 
 ## Install
 
-There are no packages yet, so for now you build Bunker from source. You need:
+The first release is being prepared, with packages for Arch, Debian, Ubuntu and Fedora, and a Flatpak for everything else. From then on, Bunker tells you when there's a new version and installs it from **Settings > About**.
+
+Until it's out, you can build Bunker from source. You need:
 
 - a Wayland desktop
 - a graphics card with a Vulkan driver, such as `vulkan-radeon` for AMD
@@ -99,13 +141,13 @@ cargo run --release -p bunker
 
 The first time it opens, Bunker helps you connect your Silo server, add a playlist and pick a theme. You can skip any step.
 
+<img src="brand/screens/setup.webp" width="100%" alt="The last step of the first setup, where you pick a colour scheme and see it in a preview">
+
 ## Setup
 
 Everything here is optional. Your library and channels work without it.
 
 ### Requests
-
-<img src="brand/screens/requests.webp" width="100%" alt="The Requests page: films to ask for, one request downloading at 56 percent, and another waiting for approval">
 
 Ask for a film or series in Bunker, and Silo passes it to Sonarr, Radarr or an app that works like them, such as HolyArrs. Whoever runs the Silo server turns this on once: [how to set up requests](docs/more-from-silo.md#requests).
 
@@ -140,10 +182,6 @@ This is off until you choose a browser, and it's used only when YouTube refuses.
 
 These come from your Silo server, through its MDBList plugin. Whoever runs the server turns them on once: [how to set up the scores](docs/more-from-silo.md#rotten-tomatoes-scores).
 
-### Themes
-
-Bunker comes with five colour schemes: its own, Catppuccin, Tokyo Night, Gruvbox and Rosé Pine. Each has a dark and a light side, and **Auto** follows your desktop. Change them in **Settings > Appearance**.
-
 ### Backup and restore
 
 Moving to another distro or PC? **Settings > Servers and playlists > Back up** saves your setup to one file: playlists, favourites, hidden channels and their order, followed teams, theme and settings. On the new system, choose **Used Bunker before?** on the first screen and pick the file.
@@ -158,6 +196,9 @@ Your Silo sign-in is never in the file, so you sign in again once. Playlist link
 **Settings > Servers and playlists** is where you change or remove your Silo server and playlists. **Start over** at the bottom removes your sign-in, playlists, followed teams and settings from your computer, then runs the first setup again. Your Silo server and video files aren't touched.
 
 ## Questions
+
+**Is it finished?**<br>
+Every feature on this page is built, but Bunker is new and still being tested, so expect bugs.
 
 **Does Bunker include any channels or films?**<br>
 No, and it never will. It plays what you already have.
@@ -175,13 +216,13 @@ AMD is what Bunker is tested on. NVIDIA hasn't been tried yet. HDR films play in
 On your computer. Your Silo login goes in your desktop's keyring. Playlists are kept in a file only your user account can read.
 
 **How do I report a bug?**<br>
-[Fill in the bug report](https://github.com/n4g3sy/bunker/issues/new/choose). It asks for your distro, desktop and graphics card. Leave out playlist links, because they often contain your password.
+In Bunker, open **Settings > About** and press **Report a problem**. It opens a form on GitHub with your version, distro, desktop and graphics card filled in, and nothing is posted until you submit it. If Bunker won't open, [fill in the form yourself](https://github.com/n4g3sy/bunker/issues/new/choose). Leave out playlist links, because they often contain your password.
 
 ## Credits
 
 **Bunker is built on [Rushes](https://github.com/Xeriioo/rushes) by [Xeriioo](https://github.com/Xeriioo).** Its Silo client, library and video player are the foundation of this app. Thank you.
 
-It also relies on [Silo](https://github.com/Silo-Server/silo-server), [mpv](https://mpv.io) and [GPUI](https://github.com/zed-industries/gpui). The films pictured are [Blender open movies](https://studio.blender.org/films/) (CC BY), and the channels, teams and scores are invented. [THIRD_PARTY.md](THIRD_PARTY.md) has the full list.
+It also relies on [Silo](https://github.com/Silo-Server/silo-server), [mpv](https://mpv.io) and [GPUI](https://github.com/zed-industries/gpui). The films pictured are [Blender open movies](https://studio.blender.org/films/) (CC BY), and the channels, teams, matches and scores are invented. [THIRD_PARTY.md](THIRD_PARTY.md) has the full list.
 
 Bunker is free and open source under the [MIT licence](LICENSE).
 

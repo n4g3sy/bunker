@@ -45,7 +45,7 @@ python3 brand/src/build.py
 
 ## Pictures of the app
 
-The [pictures](screens) are screenshots of the app, connected to a demo server and an invented playlist. They are 1600 px wide in a table and 2000 px on their own. Never show:
+The [pictures](screens) are screenshots of the app, connected to a demo server and an invented playlist. Films are shown with stills from Blender open movies, and the matches are drawn. They are 1600 px wide in a table and 2000 px on their own. Never show:
 
 - real channel, league or team logos, which are other people's trademarks
 - a real playlist, guide or server address
