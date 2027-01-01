@@ -1,0 +1,141 @@
+name: Report a bug
+description: Something in Bunker is broken, slow or looks wrong.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for testing Bunker. One bug per report, please.
+
+        > [!CAUTION]
+        > **Everything here is public.** Leave out playlist links, guide links, server addresses and logins. Playlist links often contain your password. Check your screenshots and logs for them too.
+
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: Say what you expected as well, if it isn't obvious. You can drop screenshots or a short recording here.
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can we make it happen?
+      placeholder: |
+        1. Open Live TV
+        2. Play a channel
+        3. Press ...
+    validations:
+      required: true
+
+  - type: dropdown
+    id: often
+    attributes:
+      label: How often does it happen?
+      options:
+        - Every time
+        - Sometimes
+        - It happened once
+    validations:
+      required: true
+
+  - type: dropdown
+    id: part
+    attributes:
+      label: Which part of Bunker?
+      multiple: true
+      options:
+        - Playing films and series
+        - Playing live channels
+        - Live TV page, guide or playlists
+        - Sport
+        - Silo library, search or requests
+        - Trailers
+        - Sign-in or first setup
+        - Installing or updating
+        - Something else
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: Bunker version
+      description: It's in Settings > About. If you built it yourself, add the commit.
+      placeholder: 0.1.0
+    validations:
+      required: true
+
+  - type: dropdown
+    id: package
+    attributes:
+      label: How did you install it?
+      options:
+        - Arch package
+        - Debian or Ubuntu package (.deb)
+        - Fedora package (.rpm)
+        - Flatpak
+        - Built from source
+    validations:
+      required: true
+
+  - type: input
+    id: distro
+    attributes:
+      label: Distro and version
+      placeholder: Fedora 43
+    validations:
+      required: true
+
+  - type: input
+    id: desktop
+    attributes:
+      label: Desktop and version
+      placeholder: KDE Plasma 6.5, GNOME 49, Hyprland 0.52
+    validations:
+      required: true
+
+  - type: input
+    id: graphics
+    attributes:
+      label: Graphics card and driver
+      description: "`vulkaninfo --summary` lists both as deviceName and driverInfo. The card's name alone is fine if you don't have that command."
+      placeholder: Radeon RX 7800 XT, Mesa 25.3
+    validations:
+      required: true
+
+  - type: input
+    id: screens
+    attributes:
+      label: Screens
+      description: Only for problems with the picture or the window. Resolution, refresh rate and scale of each screen.
+      placeholder: 2560x1440 at 165 Hz, 125%
+
+  - type: input
+    id: video
+    attributes:
+      label: Video format
+      description: Only for playback problems. Don't name the channel's provider or link to it.
+      placeholder: 4K HEVC HDR in MKV, or a 1080p live channel
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Messages from Bunker
+      description: |
+        Close Bunker, then start it from a terminal with one of these, and make the bug happen again. Read through the messages before you paste them, and remove any address or login.
+
+        - Most packages: `RUST_LOG=info bunker`
+        - Flatpak: `flatpak run --env=RUST_LOG=info io.github.n4g3sy.Bunker`
+      render: text
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before you send it
+      options:
+        - label: I removed playlist links, server addresses and logins, including from screenshots and messages.
+          required: true
+        - label: I searched the [open issues](https://github.com/n4g3sy/bunker/issues) and didn't find this one.
+          required: true
