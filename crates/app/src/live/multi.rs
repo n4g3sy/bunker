@@ -363,7 +363,10 @@ impl Live {
         let kept = self.settings.multi.clone();
         self.multi.layout = Layout::from_id(&kept.layout).unwrap_or_default();
         for (k, kept) in kept.channels.into_iter().take(MOST).enumerate() {
-            let Some(kept) = kept.filter(|kept| Some(kept.playlist) == self.playlist) else { continue };
+            let lists = || self.playlists.iter().map(|p| (p.id, p.name.as_ref()));
+            let Some(kept) = kept.filter(|kept| self.playlist.is_some_and(|here| is_of(kept, here, lists()))) else {
+                continue;
+            };
             let key = Key { name: kept.name, guide: kept.guide, nth: kept.nth };
             if let Some(channel) = self.list.channels.iter().position(|c| c.key() == key) {
                 self.multi.seats[k] = self.seat(channel);
@@ -371,15 +374,17 @@ impl Live {
         }
     }
 
-    fn keep_multi(&self, cx: &mut Context<Self>) {
+    fn keep_multi(&mut self, cx: &mut Context<Self>) {
         let channel = |seat: &Seat| KeptChannel {
             playlist: seat.playlist,
+            list: self.playlists.iter().find(|p| p.id == seat.playlist).map(|p| p.name.to_string()).unwrap_or_default(),
             name: seat.key.name.clone(),
             guide: seat.key.guide.clone(),
             nth: seat.key.nth,
         };
         let channels = self.multi.seats.iter().map(|seat| seat.as_ref().map(channel)).collect();
         let kept = Kept { layout: self.multi.layout.id().into(), channels };
+        self.settings.multi = kept.clone();
         cx.emit(Told::Multi(self.settings.multiview, kept));
     }
 
@@ -1281,6 +1286,23 @@ impl Live {
     }
 }
 
+/// Whether a channel was kept from the playlist `here`. Its name counts first, then its number: a restored backup
+/// changes the number, and the user can change the name.
+fn is_of<'a>(kept: &KeptChannel, here: i64, lists: impl Iterator<Item = (i64, &'a str)>) -> bool {
+    let (mut named, mut same) = (Vec::new(), false);
+    for (id, name) in lists {
+        if name == kept.list {
+            named.push(id);
+        }
+        same |= id == kept.playlist;
+    }
+    match (named.contains(&kept.playlist), named.is_empty()) {
+        (true, _) => here == kept.playlist,
+        (false, false) => named.contains(&here),
+        (false, true) => same && here == kept.playlist,
+    }
+}
+
 /// A window that is dragged to another.
 struct Moved(usize);
 
@@ -1313,6 +1335,24 @@ mod tests {
                 assert_eq!(places.iter().skip(1).all(|p| p.w < places[0].w - 1.), layout.has_large());
             }
         }
+    }
+
+    #[test]
+    fn a_kept_channel_finds_its_playlist_again() {
+        let of = |list: &str, here, lists: &[(i64, &str)]| {
+            let kept = KeptChannel { playlist: 1, list: list.into(), name: "One".into(), guide: String::new(), nth: 0 };
+            is_of(&kept, here, lists.iter().copied())
+        };
+        let before = [(1, "Home"), (2, "Other")];
+        assert!(of("Home", 1, &before) && !of("Home", 2, &before));
+        // Restored: the numbers are others, and the one of before may be of another playlist.
+        let after = [(1, "Other"), (3, "Home")];
+        assert!(of("Home", 3, &after) && !of("Home", 1, &after));
+        // Renamed, or kept without a name.
+        assert!(of("Old name", 1, &before) && of("", 1, &before));
+        // Two of the same name: the number tells.
+        assert!(!of("Home", 2, &[(1, "Home"), (2, "Home")]));
+        assert!(!of("Gone", 2, &[(2, "Other")]));
     }
 
     #[test]

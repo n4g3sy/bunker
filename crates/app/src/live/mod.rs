@@ -313,6 +313,10 @@ impl Live {
 
     /// The window shows this page.
     pub fn enter(&mut self, settings: Settings, window: &mut Window, cx: &mut Context<Self>) {
+        // Others than those that were left: a backup was restored.
+        if settings.multi != self.settings.multi {
+            self.multi = multi::Multi::default();
+        }
         (self.open, self.settings, self.sport_on) = (true, settings, false);
         self.picker.open = false;
         window.focus(&self.focus, cx);

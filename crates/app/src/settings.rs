@@ -169,6 +169,9 @@ pub struct Kept {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct KeptChannel {
     pub playlist: i64,
+    /// The name of its playlist: a backup that is restored gives playlists other numbers.
+    #[serde(default)]
+    pub list: String,
     pub name: String,
     pub guide: String,
     pub nth: u32,
