@@ -102,7 +102,7 @@ fn day_name(day: Date) -> String {
     day.strftime("%a %-d %b").to_string()
 }
 
-pub(super) fn clock(at: Timestamp) -> String {
+pub fn clock(at: Timestamp) -> String {
     at.to_zoned(TimeZone::system()).strftime("%-I:%M %P").to_string()
 }
 
@@ -280,6 +280,13 @@ impl Live {
         self.ask_matches(cx);
         self.ask_ahead(cx);
         cx.notify();
+    }
+
+    /// A match, and where to watch it.
+    pub fn open_match(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.stop_watching(window, cx);
+        self.open_sport(window, cx);
+        self.pick_match(id, cx);
     }
 
     pub(super) fn close_sport(&mut self, window: &mut Window, cx: &mut Context<Self>) {
