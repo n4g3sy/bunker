@@ -162,6 +162,12 @@ impl List {
         Ok(list)
     }
 
+    /// The channel that was `old` in another copy of the playlist.
+    pub fn same(&self, old: &Channel) -> Option<usize> {
+        let same = self.channels.iter().position(|c| c.address == old.address);
+        same.or_else(|| self.channels.iter().position(|c| c.name == old.name))
+    }
+
     /// The channels that have a star, when `keys` do.
     pub fn starred(&self, keys: &HashSet<Key>) -> HashSet<usize> {
         if keys.is_empty() {

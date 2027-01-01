@@ -13,6 +13,7 @@ mod hide;
 mod list;
 pub mod look;
 pub mod manage;
+mod multi;
 mod order;
 mod teams;
 mod watch;
@@ -42,7 +43,7 @@ use crate::desktop::{Now, Remote};
 use crate::engine::Engine;
 use crate::heap;
 use crate::menu::{self, To};
-use crate::settings::Settings;
+use crate::settings::{Kept, Settings};
 use crate::state::Page;
 pub use choose::MANY;
 use list::{List, Of, On, thousands};
@@ -72,6 +73,8 @@ pub enum Told {
     /// Another page was asked for.
     Go(Page),
     Volume(u8),
+    /// How many channels may play at once, and those of the multiview.
+    Multi(u8, Kept),
     /// For the media keys, and for the screen that stays on.
     Showing(Option<Now>),
 }
@@ -134,6 +137,7 @@ pub struct Live {
     doing: Option<SharedString>,
     trouble: Option<SharedString>,
     watch: Option<watch::Watch>,
+    multi: multi::Multi,
     engine: Option<Engine>,
     starting: bool,
     listening: Vec<Task<()>>,
@@ -236,6 +240,7 @@ impl Live {
         let subscriptions = vec![
             cx.subscribe(&query, |this: &mut Self, _, _: &Changed, cx| {
                 this.hot = None;
+                this.multi_searched(cx);
                 this.pick(cx);
                 this.to_top();
             }),
@@ -292,6 +297,7 @@ impl Live {
             doing: None,
             trouble: None,
             watch: None,
+            multi: multi::Multi::default(),
             engine: None,
             starting: false,
             listening: Vec::new(),
@@ -320,17 +326,23 @@ impl Live {
         self.open = false;
         self.drag_nothing(cx);
         self.stop_watching(window, cx);
+        self.full_multi(false, window, cx);
+        self.leave_multi(cx);
         self.close_player();
     }
 
     /// The app closes, or a film needs the only player.
     pub fn close_player(&mut self) {
         self.watch = None;
+        self.multi.close();
         self.listening.clear();
         self.engine = None;
     }
 
     pub fn remote(&mut self, remote: Remote, window: &mut Window, cx: &mut Context<Self>) {
+        if self.multi.on {
+            return self.multi_remote(remote, window, cx);
+        }
         match remote {
             Remote::PlayPause | Remote::Play | Remote::Pause => self.pause_or_go_on(cx),
             Remote::Stop => self.stop_watching(window, cx),
@@ -436,11 +448,10 @@ impl Live {
         if let Some(watch) = &mut self.watch
             && let Some(old) = self.list.channels.get(watch.channel)
         {
-            let same = list.channels.iter().position(|c| c.address == old.address);
-            let same = same.or_else(|| list.channels.iter().position(|c| c.name == old.name));
             // Gone from the playlist: it plays until it is left.
-            watch.channel = same.unwrap_or(usize::MAX);
+            watch.channel = list.same(old).unwrap_or(usize::MAX);
         }
+        self.multi.renumber(&self.list, &list);
         (self.playlists, self.playlist, self.list, self.on) = (playlists, playlist, Arc::new(list), Arc::new(on));
         (self.hot, self.looked, self.stars, self.guides) = (None, Instant::now(), stars, guides);
         if let Some(id) = playlist {
@@ -455,6 +466,9 @@ impl Live {
         self.guide.forget();
         self.search_again(cx);
         self.pick(cx);
+        if self.list.channels.is_empty() {
+            self.leave_multi(cx);
+        }
     }
 
     /// Reads what is on now.
@@ -650,7 +664,7 @@ impl Live {
     }
 
     fn choose_group(&mut self, group: Of, window: &mut Window, cx: &mut Context<Self>) {
-        (self.group, self.hot) = (group, None);
+        (self.group, self.hot, self.multi.listing) = (group, None, true);
         self.to_top();
         window.focus(&self.focus, cx);
         self.pick(cx);
@@ -693,7 +707,8 @@ impl Live {
             cx.stop_active_drag(window);
             return cx.stop_propagation();
         }
-        let listing = self.watch.is_none() && !self.sport_on && self.form.is_none() && !self.typing(window, cx);
+        let listing =
+            self.watch.is_none() && !self.multi.on && !self.sport_on && self.form.is_none() && !self.typing(window, cx);
         if listing && stroke.modifiers.control && stroke.key == "z" {
             self.undo(cx);
             return cx.stop_propagation();
@@ -749,6 +764,9 @@ impl Live {
                 cx.stop_propagation();
             }
             return;
+        }
+        if self.multi.on && self.form.is_none() && self.multi_key(key, window, cx) {
+            return cx.stop_propagation();
         }
         match key {
             "escape" if self.form.is_some() => {
@@ -977,31 +995,32 @@ impl Live {
             .child(self.views(window, cx))
     }
 
-    /// The channels, or their guide.
+    /// The channels, their guide, or several side by side.
     fn views(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         const SPACE: f32 = 2.;
+        const VIEWS: [(&str, &str, &str); 3] = [
+            ("view-channels", "Channels", "grid"),
+            ("view-guide", "Guide", "guide"),
+            ("view-multi", "Multiview", "multi"),
+        ];
         let font = Font { weight: FontWeight::SEMIBOLD, ..gpui::font(ui::theme::SANS) };
-        let wide = |label: &'static str| {
+        let widths = VIEWS.map(|(_, label, _)| {
             (ui::controls::text_width(&label.into(), font.clone(), 14., window) + 2. * 15. + 17. + 8.).ceil()
-        };
-        let (first, second) = (wide("Channels"), wide("Guide"));
+        });
+        let here = if self.multi.on { 2 } else { usize::from(self.guide.on) };
         // The light part goes from one to the other.
-        let at = use_spring("view-at", f32::from(self.guide.on), Tune::PANEL, window, cx);
-        let light = div()
-            .absolute()
-            .top(px(4.))
-            .left(px(4. + (first + SPACE) * at))
-            .w(px(first + (second - first) * at))
-            .h(px(36.))
-            .rounded(px(10.))
-            .bg(night::ink());
-        let view = |id, label: &'static str, glyph, guide: bool, width: f32, cx: &mut Context<Self>| {
-            let on = self.guide.on == guide;
-            let under = if guide { at } else { 1. - at }.clamp(0., 1.);
+        let left = widths[..here].iter().map(|w| w + SPACE).sum();
+        let left = use_spring("view-left", left, Tune::PANEL, window, cx);
+        let width = use_spring("view-width", widths[here], Tune::PANEL, window, cx);
+        let light =
+            div().absolute().top(px(4.)).left(px(4. + left)).w(px(width)).h(px(36.)).rounded(px(10.)).bg(night::ink());
+        let views = VIEWS.into_iter().enumerate().map(|(k, (id, label, glyph))| {
+            let on = here == k;
+            let under = use_spring(("view-under", k), f32::from(on), Tune::PANEL, window, cx).clamp(0., 1.);
             let ink = mix(night::muted(), night::bg(), under);
             press(id, label)
                 .relative()
-                .w(px(width))
+                .w(px(widths[k]))
                 .h(px(36.))
                 .flex()
                 .items_center()
@@ -1016,9 +1035,13 @@ impl Live {
                 .child(label)
                 .on_click(cx.listener(move |this, _, window, cx| {
                     window.focus(&this.focus, cx);
-                    this.show_guide(guide, cx);
+                    match k {
+                        2 => this.open_multi(cx),
+                        _ => this.show_guide(k == 1, cx),
+                    }
                 }))
-        };
+        });
+        let views: Vec<_> = views.collect();
         div()
             .flex_none()
             .flex()
@@ -1028,8 +1051,7 @@ impl Live {
             .rounded(px(13.))
             .bg(night::card())
             .child(light)
-            .child(view("view-channels", "Channels", "grid", false, first, cx))
-            .child(view("view-guide", "Guide", "guide", true, second, cx))
+            .children(views)
     }
 
     /// What runs, or what went wrong.
@@ -1345,11 +1367,18 @@ impl Render for Live {
         if let Some(form) = self.form_page(window, cx) {
             return root.child(div().flex_1().min_w_0().h_full().child(form));
         }
+        if self.multi.on && self.multi.full {
+            return root.child(self.multi_tiles(window, cx)).child(Last);
+        }
         if self.playlists.is_empty() {
             return root.children(self.ready.then(|| div().flex_1().h_full().child(self.welcome(cx))));
         }
-        let groups = self.groups_column(cx).into_any_element();
+        let groups = match self.multi.on && self.multi.listing {
+            true => self.choices_column(cx).into_any_element(),
+            false => self.groups_column(cx).into_any_element(),
+        };
         let channels = match self.guide.on {
+            _ if self.multi.on => self.multi_page(window, cx).into_any_element(),
             true => self.guide_page(window, cx).into_any_element(),
             false => self.channels(window, cx).into_any_element(),
         };
