@@ -20,7 +20,7 @@ use crate::{Error, Origin, Place, Result};
 const STEPS: [&str; 2] = [include_str!("schema.sql"), include_str!("watched.sql")];
 /// Tables that came later and change none of the others. They leave the version alone, so that an older build still opens
 /// the file.
-const BESIDE: &str = include_str!("favourite.sql");
+const BESIDE: [&str; 2] = [include_str!("favourite.sql"), include_str!("hidden.sql")];
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Source {
@@ -40,6 +40,24 @@ pub struct Key {
     pub guide: String,
     /// Its place among the channels of the playlist with the same names.
     pub nth: u32,
+}
+
+/// What the user does not want to see of a playlist.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Hidden {
+    pub groups: HashSet<String>,
+    /// The channels that differ from their groups, and whether they are hidden.
+    pub channels: HashMap<Key, bool>,
+}
+
+impl Hidden {
+    /// Whether a channel is not to be seen. One without a word of its own goes with its groups: it is hidden when all
+    /// of them are, unless it has a star.
+    pub fn hides(&self, channel: &Key, groups: &[String], star: bool) -> bool {
+        let own = || self.channels.get(channel).copied();
+        let all = || !star && !groups.is_empty() && groups.iter().all(|g| self.groups.contains(g));
+        own().unwrap_or_else(all)
+    }
 }
 
 /// What a guide left in the database.
@@ -78,8 +96,9 @@ impl Store {
         )?;
         // Nothing to prepare: a refresh that writes for a while does not hold up who only reads.
         let version: u32 = sql.query_row("PRAGMA user_version", [], |row| row.get(0))?;
-        let beside = "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'favourite'";
-        if version as usize == STEPS.len() && sql.query_row(beside, [], |row| row.get::<_, u32>(0))? == 1 {
+        let beside = "SELECT count(*) FROM sqlite_master WHERE type = 'table'
+                      AND name IN ('favourite', 'hidden_group', 'hidden_channel')";
+        if version as usize == STEPS.len() && sql.query_row(beside, [], |row| row.get::<_, u32>(0))? == 3 {
             return Ok(Self(sql));
         }
         let tx = sql.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
@@ -90,7 +109,9 @@ impl Store {
         for step in &STEPS[version as usize..] {
             tx.execute_batch(step)?;
         }
-        tx.execute_batch(BESIDE)?;
+        for tables in BESIDE {
+            tx.execute_batch(tables)?;
+        }
         tx.pragma_update(None, "user_version", STEPS.len() as u32)?;
         tx.commit()?;
         Ok(Self(sql))
@@ -246,6 +267,40 @@ impl Store {
             false => "DELETE FROM favourite WHERE source = ?1 AND name = ?2 AND guide = ?3 AND nth = ?4",
         };
         self.0.execute(what, params![source, channel.name, channel.guide, channel.nth])?;
+        Ok(())
+    }
+
+    // ---- hidden --------------------------------------------------------------------------
+
+    pub fn hidden(&self, source: i64) -> Result<Hidden> {
+        let mut groups = self.0.prepare_cached("SELECT name FROM hidden_group WHERE source = ?1")?;
+        let mut channels =
+            self.0.prepare_cached("SELECT name, guide, nth, hidden FROM hidden_channel WHERE source = ?1")?;
+        let channels = channels.query_map([source], |row| {
+            Ok((Key { name: row.get(0)?, guide: row.get(1)?, nth: row.get(2)? }, row.get(3)?))
+        })?;
+        Ok(Hidden {
+            groups: groups.query_map([source], |row| row.get(0))?.collect::<rusqlite::Result<_>>()?,
+            channels: channels.collect::<rusqlite::Result<_>>()?,
+        })
+    }
+
+    /// Puts what is hidden of a source in the place of what was.
+    pub fn hide(&mut self, source: i64, hidden: &Hidden) -> Result<()> {
+        let tx = self.0.transaction()?;
+        tx.execute("DELETE FROM hidden_group WHERE source = ?1", [source])?;
+        tx.execute("DELETE FROM hidden_channel WHERE source = ?1", [source])?;
+        {
+            let mut group = tx.prepare("INSERT INTO hidden_group VALUES (?1, ?2)")?;
+            for name in &hidden.groups {
+                group.execute(params![source, name])?;
+            }
+            let mut channel = tx.prepare("INSERT INTO hidden_channel VALUES (?1, ?2, ?3, ?4, ?5)")?;
+            for (key, hides) in &hidden.channels {
+                channel.execute(params![source, key.name, key.guide, key.nth, hides])?;
+            }
+        }
+        tx.commit()?;
         Ok(())
     }
 

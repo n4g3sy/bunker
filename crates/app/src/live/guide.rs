@@ -19,7 +19,7 @@ use ui::{icon, night};
 
 use super::fixtures::clock;
 use super::list::{Station, left};
-use super::look::{around, logo, popping, press};
+use super::look::{around, logo, popping, press, square};
 use super::{EDGE, GROUPS, Live, MENU, week};
 
 /// Seconds in the width of one pixel: half an hour is 150 wide.
@@ -505,6 +505,12 @@ impl Live {
         let glyph_star = popping(format!("pop-{channel}"), starred, icon(glyph_star, 20., ink));
         let star = around("guide-star", name, glyph_star, 42., (night::control(), night::raised()))
             .on_click(cx.listener(move |this, _, _, cx| this.star(channel, cx)));
+        let (name, eye) = match self.away.channels.contains(&channel) {
+            true => ("Show channel", "uneye"),
+            false => ("Hide channel", "eye"),
+        };
+        let hide = square("guide-hide", name, eye, 42., (night::control(), night::raised(), night::ink()))
+            .on_click(cx.listener(move |this, _, _, cx| this.hide(channel, cx)));
         let panel = div()
             .flex_none()
             .h(px(126.))
@@ -549,7 +555,7 @@ impl Live {
                         div().max_w(px(720.)).body(13.5).text_color(night::faint()).line_clamp(2).child(about)
                     })),
             )
-            .child(div().flex_none().flex().gap(px(8.)).children(watch).child(star));
+            .child(div().flex_none().flex().gap(px(8.)).children(watch).child(hide).child(star));
         Some(panel.into_any_element())
     }
 
@@ -588,6 +594,7 @@ impl Live {
                     .gap(px(11.))
                     .rounded(px(12.))
                     .hover(|s| s.bg(night::card()))
+                    .when(self.away.channels.contains(&channel), |d| d.opacity(super::hide::DIM))
                     .children(
                         item.number
                             .clone()
@@ -620,6 +627,7 @@ impl Live {
                     )
                     .on_click(cx.listener(move |this, _, window, cx| this.watch(channel, window, cx))),
             )
+            .children(self.choosing.then(|| self.eye_button(("guide-eye", k), channel, 30., cx)))
             .child(self.star_button(("guide-star", k), channel, 30., cx));
         let width = self.guide.width;
         let mut blocks = Vec::new();
