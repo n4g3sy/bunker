@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use reqwest::Client;
 use tv::guide::Window;
-use tv::playlist::{Address, parse};
+use tv::playlist::{Address, Playlist, parse};
 
 use crate::fetch::{Fetched, Version, fetch, reader};
 use crate::store::{Kept, Source, Store};
@@ -30,23 +30,59 @@ pub enum Refreshed {
     Same,
 }
 
+/// What a source has now, before anything of it is written.
+enum Fresh {
+    Channels { list: Playlist, version: Version, account: Option<Account> },
+    Guide(File, Version),
+    Same,
+}
+
 /// Downloads a source and replaces its copy in the database at `store`. When anything goes wrong the
 /// old copy stays. `window` says which programmes of a guide to keep.
+///
+/// A source that was changed or removed meanwhile is [`Error::Gone`]: what was downloaded is of another place.
 ///
 /// The database is read and written away from the thread that waits, so this can run next to a screen.
 pub async fn refresh(client: &Client, store: &Path, id: i64, window: Window) -> Result<Refreshed> {
     let at = store.to_owned();
     let source = blocking(move || Store::open(&at)?.source(id)).await?;
     let Source { origin, version: have, .. } = source;
+    let fresh = download(client, store, &origin, &have).await?;
     let store = store.to_owned();
+    blocking(move || match fresh {
+        Fresh::Same => Ok(Refreshed::Same),
+        Fresh::Guide(file, version) => {
+            Store::open(&store)?.put_guide_of(id, Some(&origin), reader(file)?, window, &version).map(Refreshed::Guide)
+        }
+        Fresh::Channels { list, version, account } => {
+            let count = Store::open(&store)?.put_channels_of(id, Some(&origin), &list, &version)?;
+            Ok(Refreshed::Channels { count, guides: list.guides, account })
+        }
+    })
+    .await
+}
+
+/// Gives a playlist another name and another place, with the channels found there. Until they are all there nothing is
+/// written, so when they do not come, or the app closes before, the playlist stays as it was.
+pub async fn change(client: &Client, store: &Path, id: i64, name: &str, origin: Origin) -> Result<Refreshed> {
+    let Fresh::Channels { list, version, account } = download(client, store, &origin, &Version::default()).await?
+    else {
+        return Err(Error::Unexpected);
+    };
+    let (store, name) = (store.to_owned(), name.to_owned());
+    blocking(move || {
+        let count = Store::open(&store)?.change_with_channels(id, &name, &origin, &list, &version)?;
+        Ok(Refreshed::Channels { count, guides: list.guides, account })
+    })
+    .await
+}
+
+/// Reads what is at `origin`. `have` is the copy that is already here.
+async fn download(client: &Client, store: &Path, origin: &Origin, have: &Version) -> Result<Fresh> {
     let (place, guide) = match origin {
         Origin::Xtream(login) => {
-            let (account, list) = xtream::playlist(client, &login).await?;
-            return blocking(move || {
-                let count = Store::open(&store)?.put_channels(id, &list, &Version::default())?;
-                Ok(Refreshed::Channels { count, guides: list.guides, account: Some(account) })
-            })
-            .await;
+            let (account, list) = xtream::playlist(client, login).await?;
+            return Ok(Fresh::Channels { list, version: Version::default(), account: Some(account) });
         }
         Origin::Playlist(place) => (place, false),
         Origin::Guide(place) => (place, true),
@@ -54,9 +90,9 @@ pub async fn refresh(client: &Client, store: &Path, id: i64, window: Window) -> 
     let (file, version) = match place {
         Place::File(path) => (File::open(path)?, Version::default()),
         Place::Web(address) => {
-            let mut file = scratch(&store)?;
-            match fetch(client, &address, &have, &mut file).await? {
-                Fetched::Same => return Ok(Refreshed::Same),
+            let mut file = scratch(store)?;
+            match fetch(client, address, have, &mut file).await? {
+                Fetched::Same => return Ok(Fresh::Same),
                 Fetched::New(version) => {
                     file.rewind()?;
                     (file, version)
@@ -64,20 +100,16 @@ pub async fn refresh(client: &Client, store: &Path, id: i64, window: Window) -> 
             }
         }
     };
+    if guide {
+        return Ok(Fresh::Guide(file, version));
+    }
     blocking(move || {
-        let mut input = reader(file)?;
-        if guide {
-            return Store::open(&store)?.put_guide(id, input, window, &version).map(Refreshed::Guide);
-        }
         let mut bytes = Vec::new();
-        input.by_ref().take(MOST + 1).read_to_end(&mut bytes)?;
+        reader(file)?.take(MOST + 1).read_to_end(&mut bytes)?;
         if bytes.len() as u64 > MOST {
             return Err(Error::TooBig);
         }
-        let list = parse(&String::from_utf8_lossy(&bytes));
-        drop(bytes);
-        let count = Store::open(&store)?.put_channels(id, &list, &version)?;
-        Ok(Refreshed::Channels { count, guides: list.guides, account: None })
+        Ok(Fresh::Channels { list: parse(&String::from_utf8_lossy(&bytes)), version, account: None })
     })
     .await
 }

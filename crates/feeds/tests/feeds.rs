@@ -5,7 +5,9 @@ use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use feeds::store::{Hidden, Key, Listed, Rules, Word};
 use feeds::xtream::{self, Login};
@@ -25,13 +27,15 @@ struct Server {
     at: String,
     pages: Arc<Mutex<HashMap<String, Page>>>,
     asked: Arc<Mutex<Vec<String>>>,
+    /// Nothing is answered for as long as this is true.
+    held: Arc<AtomicBool>,
 }
 
 impl Server {
     fn start() -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let at = format!("http://{}", listener.local_addr().unwrap());
-        let server = Self { at, pages: Arc::default(), asked: Arc::default() };
+        let server = Self { at, pages: Arc::default(), asked: Arc::default(), held: Arc::default() };
         let answers = server.clone();
         std::thread::spawn(move || {
             for stream in listener.incoming() {
@@ -51,6 +55,9 @@ impl Server {
                     (status, body) = (304, Vec::new());
                 }
                 answers.asked.lock().unwrap().push(head);
+                while answers.held.load(Ordering::Relaxed) {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
                 let length = body.len();
                 _ = write!(
                     stream,
@@ -68,6 +75,14 @@ impl Server {
 
     fn link(&self, path: &str) -> Place {
         Place::Web(Address::new(format!("{}{path}", self.at)))
+    }
+}
+
+impl Server {
+    async fn was_asked(&self) {
+        while self.asked.lock().unwrap().is_empty() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
     }
 }
 
@@ -172,6 +187,74 @@ async fn a_bad_download_leaves_the_old_copy() {
     server.page("/guide", 200, "", GUIDE);
     assert!(matches!(refresh(&client, &dir.db(), guide, empty).await, Err(Error::NoProgrammes)));
     assert_eq!(store.programmes(guide, "cricket", day()).unwrap().len(), 3);
+}
+
+/// Two servers that have a playlist of their own, and a source of the first.
+fn two_places(name: &str) -> (Dir, Server, Server, Store, i64) {
+    let (dir, old, new) = (Dir::new(name), Server::start(), Server::start());
+    old.page("/list", 200, "", "#EXTM3U\n#EXTINF:-1,Old\nhttp://h.example/old\n");
+    new.page("/list", 200, "", "#EXTM3U\n#EXTINF:-1,New\nhttp://h.example/new\n");
+    let store = Store::open(&dir.db()).unwrap();
+    let id = store.add("Mine", &Origin::Playlist(old.link("/list"))).unwrap();
+    (dir, old, new, store, id)
+}
+
+fn names(store: &Store, id: i64) -> Vec<String> {
+    store.channels(id).unwrap().into_iter().map(|c| c.name).collect()
+}
+
+#[tokio::test]
+async fn a_late_refresh_does_not_undo_a_change() {
+    let (dir, old, new, store, id) = two_places("late");
+    let client = feeds::fetch::client().unwrap();
+    old.held.store(true, Ordering::Relaxed);
+    let late = tokio::spawn({
+        let (client, db) = (client.clone(), dir.db());
+        async move { refresh(&client, &db, id, day()).await }
+    });
+    old.was_asked().await;
+    let to = Origin::Playlist(new.link("/list"));
+    feeds::change(&client, &dir.db(), id, "Moved", to.clone()).await.unwrap();
+    old.held.store(false, Ordering::Relaxed);
+    assert!(matches!(late.await.unwrap(), Err(Error::Gone)));
+    assert_eq!(names(&store, id), ["New"]);
+    let source = store.source(id).unwrap();
+    assert_eq!((source.name.as_str(), source.origin), ("Moved", to));
+}
+
+#[tokio::test]
+async fn a_late_refresh_does_not_reach_the_source_that_took_its_number() {
+    let (dir, old, new, store, id) = two_places("number");
+    let client = feeds::fetch::client().unwrap();
+    old.held.store(true, Ordering::Relaxed);
+    let late = tokio::spawn({
+        let db = dir.db();
+        async move { refresh(&client, &db, id, day()).await }
+    });
+    old.was_asked().await;
+    store.remove(id).unwrap();
+    assert_eq!(store.add("Other", &Origin::Playlist(new.link("/list"))).unwrap(), id);
+    old.held.store(false, Ordering::Relaxed);
+    assert!(matches!(late.await.unwrap(), Err(Error::Gone)));
+    assert!(names(&store, id).is_empty());
+}
+
+#[tokio::test]
+async fn a_change_that_is_cut_short_leaves_everything() {
+    let (dir, old, new, store, id) = two_places("short");
+    let client = feeds::fetch::client().unwrap();
+    refresh(&client, &dir.db(), id, day()).await.unwrap();
+    let before = store.source(id).unwrap();
+    new.held.store(true, Ordering::Relaxed);
+    let (db, to) = (dir.db(), Origin::Playlist(new.link("/list")));
+    // The app closes: the work is dropped where it is.
+    tokio::select! {
+        _ = feeds::change(&client, &db, id, "Moved", to) => panic!("nobody answered"),
+        () = new.was_asked() => {}
+    }
+    assert_eq!((store.source(id).unwrap(), names(&store, id)), (before, vec!["Old".to_owned()]));
+    new.held.store(false, Ordering::Relaxed);
+    assert_eq!(old.asked.lock().unwrap().len(), 1);
 }
 
 #[tokio::test]
