@@ -19,6 +19,8 @@ Requires:       vulkan-loader%{?_isa}
 Requires:       mesa-vulkan-drivers%{?_isa}
 Recommends:     gnome-keyring
 Recommends:     xdg-desktop-portal
+Recommends:     polkit
+Recommends:     curl
 Recommends:     yt-dlp
 Suggests:       deno
 Suggests:       python3-secretstorage
@@ -29,12 +31,14 @@ playlists and Xtream logins, with a TV guide. It is a native Wayland
 application with hardware decoding through mpv. It comes with no content.
 
 %install
-%{checkout}/packaging/install.sh %{checkout}/target/release/bunker %{buildroot}%{_prefix}
+%{checkout}/packaging/install.sh %{checkout}/target/release/bunker %{buildroot}%{_prefix} update
 strip %{buildroot}%{_bindir}/bunker
 
 %files
 %{_bindir}/bunker
 %{_datadir}/applications/%{id}.desktop
-%{_datadir}/icons/hicolor/scalable/apps/%{id}.svg
+%{_datadir}/icons/hicolor/*/apps/%{id}.*
+%{_prefix}/lib/bunker
+%{_datadir}/polkit-1/actions/%{id}.policy
 %{_datadir}/metainfo/%{id}.metainfo.xml
 %license %{_datadir}/licenses/bunker

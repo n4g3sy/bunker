@@ -23,7 +23,7 @@ use crate::knob::{Knob, PICTURE, STYLE};
 use crate::live::look::press;
 use crate::menu::To;
 use crate::settings::{NEXT, Settings, Show};
-use crate::update::{self, Update};
+use crate::update::{self, Update, Way};
 
 const SECTIONS: [(&str, &str); 8] = [
     ("Lecture", "Playback"),
@@ -80,6 +80,7 @@ pub(super) struct Page {
     pub outputs: Vec<AudioDevice>,
     /// The browsers of this PC, as yt-dlp names them and by name.
     browsers: Vec<(&'static str, &'static str)>,
+    pub way: Way,
     /// Changes on their way to the server, and what is wanted in the end. What it says meanwhile is older.
     pub habits: HashMap<&'static str, Value>,
     /// When the last of them ended.
@@ -95,6 +96,7 @@ impl Default for Page {
             habits: HashMap::new(),
             sent: None,
             browsers: crate::browsers::here(),
+            way: update::way(),
             scroll: gpui::ScrollHandle::new(),
         }
     }
@@ -218,64 +220,148 @@ impl Screen {
     }
 
     fn look_for_update(&self, cx: &mut Context<Self>) {
-        let Some(backend) = self.backend.as_ref().filter(|_| Update::get(cx) != Update::Asking) else { return };
         let before = Update::get(cx);
-        cx.set_global(Update::Asking);
-        cx.notify();
+        let Some(backend) = self.backend.as_ref().filter(|_| !before.is_busy()) else { return };
         let asked = backend.run(async {
             match feeds::fetch::client() {
                 Ok(client) => update::look(&client, update::LATEST).await,
                 Err(_) => Update::Failed,
             }
         });
-        cx.spawn(async move |_, cx| {
+        self.say_update(Update::Asking, cx);
+        cx.spawn(async move |this, cx| {
             let found = match (asked.await.unwrap_or(Update::Failed), before) {
                 // What was found stays true without a network.
-                (Update::Failed, Update::Out(version)) => Update::Out(version),
+                (Update::Failed, before) if before.version().is_some() => before,
                 (found, _) => found,
             };
-            cx.update(|cx| {
-                cx.set_global(found);
-                // The menu is also next to the channels, which are drawn apart.
-                cx.refresh_windows();
-            });
+            _ = this.update(cx, |this, cx| this.say_update(found, cx));
         })
         .detach();
     }
 
+    fn say_update(&self, update: Update, cx: &mut Context<Self>) {
+        cx.set_global(update);
+        // The menu is also next to the channels, which are drawn apart.
+        cx.refresh_windows();
+    }
+
+    fn install_update(&self, cx: &mut Context<Self>) {
+        let update = Update::get(cx);
+        let Some(version) = update.version().filter(|_| !update.is_busy()).map(str::to_owned) else { return };
+        let Some(backend) = &self.backend else { return };
+        self.say_update(Update::Coming(version.clone()), cx);
+        match self.settings_page.way {
+            Way::Package => {
+                let asked = version.clone();
+                let installed = cx.background_executor().spawn(async move { update::install(asked) });
+                cx.spawn(async move |this, cx| {
+                    let said = installed.await;
+                    _ = this.update(cx, |this, cx| this.say_update(said, cx));
+                })
+                .detach();
+            }
+            Way::Flatpak => {
+                let (asked, dir) = (version.clone(), backend.update_dir());
+                let brought = backend.run(async move {
+                    let client = feeds::fetch::client().map_err(|e| e.to_string())?;
+                    update::download(&client, &asked, &dir).await
+                });
+                cx.spawn(async move |this, cx| {
+                    let brought = brought.await;
+                    _ = this.update(cx, |this, cx| {
+                        let said = match brought {
+                            Some(Ok(file)) => {
+                                cx.open_with_system(&file);
+                                Update::Handed(version)
+                            }
+                            failed => {
+                                log::error!("the update was not downloaded: {failed:?}");
+                                Update::Stuck(version)
+                            }
+                        };
+                        this.say_update(said, cx);
+                    });
+                })
+                .detach();
+            }
+            Way::Page => {
+                cx.open_url(update::PAGE);
+                self.say_update(update, cx);
+            }
+        }
+    }
+
     fn about_lines(&self, cx: &mut Context<Self>) -> Vec<Line> {
         let update = Update::get(cx);
-        let note: SharedString = match &update {
-            Update::Unknown => tr("Pas encore vérifié", "Not checked yet").into(),
-            Update::Asking => tr("Vérification…", "Checking…").into(),
-            Update::None => tr("À jour", "Up to date").into(),
-            Update::Out(version) => match tr("fr", "en") {
-                "fr" => format!("La version {version} est sortie").into(),
-                _ => format!("Version {version} is out").into(),
-            },
-            Update::Failed => tr("GitHub ne répond pas", "GitHub is not answering").into(),
+        let version = update.version().unwrap_or_default();
+        let (fr, en) = match &update {
+            Update::Unknown => ("Pas encore vérifié".to_owned(), "Not checked yet".to_owned()),
+            Update::Asking => ("Vérification…".to_owned(), "Checking…".to_owned()),
+            Update::None => ("À jour".to_owned(), "Up to date".to_owned()),
+            Update::Failed => ("GitHub ne répond pas".to_owned(), "GitHub is not answering".to_owned()),
+            Update::Out(_) => (format!("La version {version} est sortie"), format!("Version {version} is out")),
+            Update::Coming(_) => {
+                (format!("Installation de la version {version}…"), format!("Installing version {version}…"))
+            }
+            Update::Ready(_) => {
+                (format!("La version {version} est installée"), format!("Version {version} is installed"))
+            }
+            Update::Handed(_) => (
+                "Termine dans ta logithèque, puis rouvre Bunker".to_owned(),
+                "Finish in your software app, then reopen Bunker".to_owned(),
+            ),
+            Update::Stuck(_) => (
+                format!("La version {version} n’a pas pu être installée"),
+                format!("Version {version} could not be installed"),
+            ),
         };
-        let button = match update {
-            Update::Out(_) => Button::new("get-update", Look::Tile)
+        let note = if tr("fr", "en") == "fr" { fr } else { en };
+        let page = || {
+            Button::new("get-update", Look::Tile)
                 .small()
                 .label(tr("Voir la version", "View release"))
-                .on_click(|_, _, cx| cx.open_url(update::PAGE)),
-            _ => Button::new("check-update", Look::Tile)
-                .small()
-                .label(tr("Vérifier", "Check now"))
-                .on_click(cx.listener(|this, _, _, cx| this.look_for_update(cx))),
+                .on_click(|_, _, cx| cx.open_url(update::PAGE))
         };
-        let note_of_check = tr("Une fois par jour, auprès de GitHub", "Once a day, from GitHub");
+        let buttons = div().flex().gap(px(8.));
+        let buttons = match &update {
+            Update::Out(_) | Update::Stuck(_) if self.settings_page.way != Way::Page => buttons.child(page()).child(
+                Button::new("install-update", Look::Tile)
+                    .small()
+                    .label(match update {
+                        Update::Stuck(_) => tr("Réessayer", "Try again"),
+                        _ => tr("Mettre à jour", "Update"),
+                    })
+                    .on_click(cx.listener(|this, _, _, cx| this.install_update(cx))),
+            ),
+            Update::Out(_) | Update::Stuck(_) | Update::Handed(_) => buttons.child(page()),
+            Update::Coming(_) => buttons,
+            Update::Ready(_) => buttons.child(
+                Button::new("restart", Look::Tile).small().label(tr("Redémarrer", "Restart")).on_click(|_, _, cx| {
+                    // The running program is the old one, which has no name any more.
+                    cx.set_restart_path(update::PROGRAM.into());
+                    cx.restart();
+                }),
+            ),
+            _ => buttons.child(
+                Button::new("check-update", Look::Tile)
+                    .small()
+                    .label(tr("Vérifier", "Check for updates"))
+                    .on_click(cx.listener(|this, _, _, cx| this.look_for_update(cx))),
+            ),
+        };
+        let when =
+            tr("À l’ouverture, puis une fois par jour, auprès de GitHub", "On launch, then once a day, from GitHub");
         vec![
             Line {
                 name: format!("{} {}", crate::NAME, update::HERE).into(),
-                note: Some(note),
-                control: Some(button.into_any_element()),
+                note: Some(note.into()),
+                control: Some(buttons.into_any_element()),
             },
             Line {
-                note: Some(note_of_check.into()),
+                note: Some(when.into()),
                 ..self.toggle(
-                    tr("Vérifier les mises à jour", "Check for updates"),
+                    tr("Vérifier les mises à jour", "Check automatically"),
                     self.settings.updates,
                     |s, on| s.updates = on > 0,
                     cx,

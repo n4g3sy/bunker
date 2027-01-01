@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+  "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<policyconfig>
+  <vendor>Bunker</vendor>
+  <vendor_url>https://github.com/n4g3sy/bunker</vendor_url>
+  <icon_name>io.github.n4g3sy.Bunker</icon_name>
+  <action id="io.github.n4g3sy.Bunker.update">
+    <description>Update Bunker</description>
+    <description xml:lang="fr">Mettre à jour Bunker</description>
+    <message>Authentication is required to update Bunker</message>
+    <message xml:lang="fr">Il faut s’authentifier pour mettre à jour Bunker</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/bunker/update</annotate>
+  </action>
+</policyconfig>

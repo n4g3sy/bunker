@@ -18,4 +18,6 @@ You need a Wayland desktop and a graphics card with a Vulkan driver.
 | Fedora | `bunker-x86_64.rpm` | `sudo dnf install ./bunker-x86_64.rpm` |
 | Any other distro | `bunker.flatpak` | `flatpak install --user bunker.flatpak` |
 
-To update, install the new file the same way. Bunker tells you when there is one.
+Bunker is then in your app launcher, like any other app.
+
+To update, open Settings, About and press **Update** when Bunker says there is a new version. Installing the new file the same way also works.

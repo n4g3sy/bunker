@@ -647,6 +647,14 @@ fn every_setting_does_something(cx: &mut TestAppContext) {
     w.pass();
     assert!(w.cx.debug_bounds("update-dot").is_some());
     w.click("get-update");
+    // Built by hand, as here, there is no package to update.
+    assert!(w.cx.debug_bounds("install-update").is_none());
+    w.screen.update(w.cx, |s, cx| {
+        s.settings_page.way = crate::update::Way::Package;
+        cx.notify();
+    });
+    w.pass();
+    assert!(w.cx.debug_bounds("install-update").is_some());
     // Written, and read again as they are.
     let file = w.get(|s| s.backend.as_ref().unwrap().settings_file());
     w.until("the settings are written", move |s| {
