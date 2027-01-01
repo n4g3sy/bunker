@@ -614,6 +614,7 @@ fn every_setting_does_something(cx: &mut TestAppContext) {
     w.click("section-0");
     w.toggles("Reprendre là où je me suis arrêté", |s| s.resume);
     w.toggles("Passer les génériques de début", |s| s.skip_intros);
+    w.toggles("Continuer quand Bunker est réduit", |s| s.small);
     w.choices("next", 3, |s| s.next);
     w.choices("quality", 4, |s| s.quality.clone());
     w.toggles("Animer l’image des titres", |s| s.animate);
@@ -1103,6 +1104,31 @@ fn several_channels_share_the_page_once_they_are_allowed(cx: &mut TestAppContext
     // Back to the groups, then to the cards.
     w.keys("escape escape");
     w.click("view-multi");
+}
+
+#[gpui::test]
+fn a_channel_goes_on_in_a_small_window_until_there_are_several(cx: &mut TestAppContext) {
+    let mut w = Walk::start(cx);
+    let list = w.playlist("list.m3u");
+    w.click("go-live");
+    w.click("first-playlist");
+    w.types(&list);
+    w.keys("enter");
+    w.lists_become(&[tr("Ma liste", "My playlist")]);
+    w.screen.update_in(w.cx, |s, window, cx| {
+        let live = s.live.clone().unwrap();
+        live.update(cx, |live, cx| live.watch(0, window, cx));
+    });
+    w.keys("v");
+    w.pass();
+    assert_eq!(w.cx.update(|_, cx| cx.windows().len()), 2);
+    w.click("go-movies");
+    w.pass();
+    assert_eq!(w.cx.update(|_, cx| cx.windows().len()), 2, "it does not need the page");
+    w.click("go-live");
+    w.click("view-multi");
+    w.pass();
+    assert_eq!(w.cx.update(|_, cx| cx.windows().len()), 1, "one player or several, never both");
 }
 
 impl Walk<'_> {

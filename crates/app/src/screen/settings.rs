@@ -214,7 +214,7 @@ impl Screen {
         self.changed(cx);
     }
 
-    fn save_settings(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn save_settings(&mut self, cx: &mut Context<Self>) {
         let Some(file) = self.backend.as_ref().map(|b| b.settings_file()) else { return };
         let settings = self.settings.clone();
         let before = std::mem::replace(&mut self.settings_page.saving, Task::ready(()));
@@ -788,6 +788,18 @@ impl Screen {
                         },
                         cx,
                     ),
+                    Line {
+                        note: Some(
+                            tr("Dans une petite fenêtre, par-dessus les autres", "In a small window, over the others")
+                                .into(),
+                        ),
+                        ..self.toggle(
+                            tr("Continuer quand Bunker est réduit", "Keep watching when Bunker is minimised"),
+                            s.small,
+                            |s, on| s.small = on > 0,
+                            cx,
+                        )
+                    },
                     line(
                         tr("Épisode suivant", "Next episode"),
                         self.choice("next", next, at, |s, k| s.next = NEXT[k.min(2)], cx),
@@ -977,7 +989,7 @@ const EVERYWHERE: [Shortcut; 3] = [
 ];
 
 /// The keys of the player.
-const FILM_KEYS: [Shortcut; 19] = [
+const FILM_KEYS: [Shortcut; 20] = [
     (("Lecture, pause", "Play, pause"), &[("Espace", "Space")]),
     (("Reculer, avancer de 10 s", "Back, forward 10 s"), &[("←", "←"), ("→", "→")]),
     (("Image par image", "Frame by frame"), &[(",", ","), (".", ".")]),
@@ -995,6 +1007,7 @@ const FILM_KEYS: [Shortcut; 19] = [
     (("Infos", "Info"), &[("I", "I")]),
     (("Plein écran", "Full screen"), &[("F", "F")]),
     (("Réduire dans un coin", "Shrink to a corner"), &[("R", "R")]),
+    (("Petite fenêtre par-dessus les autres", "Picture in Picture"), &[("V", "V")]),
     (("Raccourcis", "Shortcuts"), &[("?", "?")]),
     (("Regarder ensemble", "Watch together"), &[("T", "T")]),
 ];

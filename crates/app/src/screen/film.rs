@@ -725,6 +725,7 @@ impl Screen {
             self.state.mini = false;
             self.close_over_film();
         }
+        self.small_makes_room(corner, window, cx);
         let before = self.playing.as_ref().map(|p| p.key.clone()).filter(|_| corner);
         let known = self.left.take().filter(|(id, _)| *id == what.id).map(|(_, at)| at);
         // Without a database, the library is all that says where it was left.
@@ -1323,7 +1324,7 @@ impl Screen {
     }
 
     pub(super) fn remote(&mut self, remote: Remote, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(live) = self.live.clone().filter(|_| self.live_on) {
+        if let Some(live) = self.live.clone().filter(|_| self.live_on || self.small_channel()) {
             return live.update(cx, |live, cx| live.remote(remote, window, cx));
         }
         let end = self.state.view == View::End;
@@ -1357,7 +1358,10 @@ impl Screen {
     }
 
     /// Makes mpv render at the size of the picture at rest. Never while it moves: each change makes new buffers.
-    fn size_film(&mut self, window: &Window) {
+    pub(super) fn size_film(&mut self, window: &Window) {
+        if let Some((size, _)) = self.small_film() {
+            return self.set_film_size(size);
+        }
         let calm = self.playing.as_ref().is_some_and(|p| p.size == (0, 0) || p.shown.is_none());
         let still = match self.state.mini {
             true => self.motion.corner_at_rest(),
@@ -1370,9 +1374,12 @@ impl Screen {
             true => layout::corner(self.motion.frame, self.aspect()),
             false => self.full_picture(),
         };
-        let Some(p) = &mut self.playing else { return };
         let scale = window.scale_factor();
-        let size = ((b.w * scale).round() as u32, (b.h * scale).round() as u32);
+        self.set_film_size(((b.w * scale).round() as u32, (b.h * scale).round() as u32));
+    }
+
+    fn set_film_size(&mut self, size: (u32, u32)) {
+        let Some(p) = &mut self.playing else { return };
         if size != p.size
             && let Some(film) = p.engine.as_ref().and_then(|e| e.film())
         {
@@ -1384,6 +1391,9 @@ impl Screen {
 
     /// Where the subtitles have to fit.
     pub(super) fn sight(&self) -> Sight {
+        if let Some((_, height)) = self.small_film() {
+            return Sight { window: height, picture: height, covered: 0. };
+        }
         let up = self.playing.as_ref().is_some_and(|p| p.controls.goal > 0.) && self.controls_on();
         let covered = if up { self.motion.frame.h - layout::timeline(self.motion.frame).y + ABOVE } else { 0. };
         Sight { window: self.motion.frame.h, picture: self.full_picture().h, covered }
@@ -1853,6 +1863,9 @@ impl Screen {
     /// of this PC may do. The last picture stays while the still comes back.
     pub(super) fn close_film(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.close_over_film();
+        if !self.small_channel() {
+            self.drop_small(window, cx);
+        }
         let Some(mut p) = self.playing.take() else { return };
         let mini = std::mem::take(&mut self.state.mini);
         self.leaving = p.picture().filter(|_| !mini).map(|(picture, _)| (picture, Instant::now()));

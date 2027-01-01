@@ -253,11 +253,11 @@ fn nothing_shows_where_there_are_no_rooms(cx: &mut TestAppContext) {
     e.act(|s, _, cx| s.read_rooms(cx));
     e.until("no room can be opened", |s| !s.together.can.open);
     assert!(e.w.cx.debug_bounds("together").is_none());
-    assert_eq!(e.w.get(|s| s.film_keys().len()), 19);
+    assert_eq!(e.w.get(|s| s.film_keys().len()), 20);
     e.w.mock.set_rooms(RoomsMode::Off);
     e.act(|s, _, cx| s.read_rooms(cx));
     e.until("nor joined", |s| !s.together.can.join);
-    assert_eq!(e.w.get(|s| s.film_keys().len()), 18);
+    assert_eq!(e.w.get(|s| s.film_keys().len()), 19);
 }
 
 #[gpui::test]

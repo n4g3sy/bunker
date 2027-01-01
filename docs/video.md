@@ -14,7 +14,7 @@ Known limits: 8-bit SDR output, and the window is redrawn for each frame of the 
 
 ## The patch to GPUI
 
-GPUI 0.3.0 has `Window::paint_surface` for macOS only. `vendor/` holds `gpui` and `gpui_renderer_wgpu` as published on crates.io, first untouched, then with what Bunker adds:
+GPUI 0.3.0 has `Window::paint_surface` for macOS only. `vendor/` holds `gpui`, `gpui_renderer_wgpu` and `gpui_platform_linux` as published on crates.io, first untouched, then with what Bunker adds:
 
 - dma-buf surfaces on Linux, imported through Vulkan with modifiers, Vulkan linear or EGL, with a cache, acquire fences and a check of the layout against the size of the buffer;
 - crop, corner radii and opacity for these surfaces;

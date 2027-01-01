@@ -71,6 +71,10 @@ pub struct Settings {
     pub next: Option<u32>,
     /// The film runs behind the picture.
     pub animate: bool,
+    /// What plays goes to a small window over the others when Bunker is minimised.
+    pub small: bool,
+    /// Where that window was left.
+    pub small_place: Small,
     /// The browser whose YouTube sign-in yt-dlp may use for trailers, as yt-dlp names it. None keeps it out.
     pub trailers: Option<String>,
     /// The film covers the window rather than showing black bars.
@@ -130,6 +134,8 @@ impl Default for Settings {
             updates: true,
             next: Some(10),
             animate: true,
+            small: true,
+            small_place: Small::default(),
             trailers: None,
             fill: false,
             output: None,
@@ -190,6 +196,21 @@ pub const NEXT: [Option<u32>; 3] = [None, Some(5), Some(10)];
 pub const ZOOMS: [f32; 3] = [0.9, 1., 1.15];
 /// Raises the voices, in percent of what the player can do.
 const VOICES: u8 = 60;
+
+/// A small window, by the corner of the screen at the bottom right, in pixels of the layout.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Small {
+    pub width: f32,
+    pub right: f32,
+    pub bottom: f32,
+}
+
+impl Default for Small {
+    fn default() -> Self {
+        Self { width: 480., right: 24., bottom: 24. }
+    }
+}
 
 /// How the subtitles look, each field a position of its knob.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

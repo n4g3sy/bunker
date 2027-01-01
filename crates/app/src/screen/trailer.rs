@@ -163,7 +163,7 @@ impl Screen {
 
     pub(super) fn open_trailer(&mut self, address: String, cx: &mut Context<Self>) {
         // One sound at a time.
-        if self.playing.is_some() {
+        if self.playing.is_some() || self.small.is_some() {
             return cx.open_url(&address);
         }
         self.drop_preview();

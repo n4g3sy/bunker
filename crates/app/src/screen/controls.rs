@@ -224,6 +224,14 @@ impl Screen {
                 cx,
             ))
             .child(self.control(
+                "small",
+                "pip",
+                (tr("Petite fenêtre", "Picture in Picture"), "V"),
+                false,
+                |s, w, cx| s.open_small(false, w, cx),
+                cx,
+            ))
+            .child(self.control(
                 "full",
                 if full { "min" } else { "max" },
                 (whole, "F"),
