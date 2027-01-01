@@ -978,6 +978,37 @@ pub struct SubtitlePreferenceUpdate {
     pub subtitle_language: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub subtitle_mode: Option<String>,
+    /// Which track it was. The server forgets what is left out, and the next episode could start with another one in
+    /// the same language.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub track_signature: Option<SubtitleSignatureUpdate>,
+}
+
+/// What tells a track from the others, in any file.
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct SubtitleSignatureUpdate {
+    pub source: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub language: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub codec: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    pub forced: bool,
+    pub hearing_impaired: bool,
+}
+
+impl From<&SubtitleInventoryItemV3> for SubtitleSignatureUpdate {
+    fn from(track: &SubtitleInventoryItemV3) -> Self {
+        Self {
+            source: track.source.clone(),
+            language: track.language.clone(),
+            codec: track.codec.clone(),
+            label: track.label.clone(),
+            forced: track.forced,
+            hearing_impaired: track.hearing_impaired,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Deserialize)]

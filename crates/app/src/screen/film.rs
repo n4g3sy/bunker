@@ -1804,12 +1804,7 @@ impl Screen {
         // What the server drew in the picture only leaves with another stream.
         let burned = p.converted() && find(&p.subtitle).is_some_and(|t| t.delivery == "burn_in_only");
         let chosen = find(&wanted);
-        let habit = SubtitlePreferenceUpdate {
-            subtitle_track_index: chosen.map_or(-1, |t| t.combined_index),
-            subtitle_language: chosen.and_then(|t| t.language.clone()),
-            subtitle_mode: Some(if chosen.is_some() { "always" } else { "off" }.into()),
-        };
-        p.order(Order::PreferSubtitle(habit));
+        p.order(Order::PreferSubtitle(habit(chosen)));
         if burned {
             p.hold();
         }
@@ -2213,6 +2208,16 @@ fn refused(refusal: &Refusal, local: bool) -> &'static str {
     }
 }
 
+/// What the server has to remember for the next episodes. None: no subtitles.
+fn habit(chosen: Option<&SubtitleInventoryItemV3>) -> SubtitlePreferenceUpdate {
+    SubtitlePreferenceUpdate {
+        subtitle_track_index: chosen.map_or(-1, |t| t.combined_index),
+        subtitle_language: chosen.and_then(|t| t.language.clone()),
+        subtitle_mode: Some(if chosen.is_some() { "always" } else { "off" }.into()),
+        track_signature: chosen.map(Into::into),
+    }
+}
+
 /// The subtitles to start with, from the habits the server keeps for this profile.
 fn first_subtitle(detail: &WatchDetail, audio: Option<usize>, tracks: &[SubtitleInventoryItemV3]) -> Option<String> {
     // Who never told the server what they read reads the language of the app.
@@ -2419,5 +2424,32 @@ mod tests {
         assert_eq!(first("always", "en", "eng").as_deref(), Some("en"));
         assert_eq!(first("off", "fr", "eng"), None);
         assert_eq!(first("forced_only", "", "jpn"), None);
+    }
+
+    #[test]
+    fn the_next_episode_starts_with_the_same_subtitles() {
+        let named = |id, label: &str, forced, impaired| SubtitleInventoryItemV3 {
+            label: Some(label.into()),
+            ..track(id, "eng", forced, impaired)
+        };
+        let tracks = [
+            named("en", "English", false, false),
+            named("sdh", "English (SDH)", false, true),
+            named("forced", "Forced", true, false),
+        ];
+        // As the server gives back what it was sent.
+        let next = |chosen: Option<&SubtitleInventoryItemV3>, tracks: &[SubtitleInventoryItemV3]| {
+            let sent = serde_json::to_value(habit(chosen)).unwrap();
+            let mut detail = detail(sent["subtitle_mode"].as_str().unwrap(), "eng", "eng");
+            detail.effective_subtitle_track_signature =
+                sent.get("track_signature").map(|s| serde_json::from_value(s.clone()).unwrap());
+            first_subtitle(&detail, Some(0), tracks)
+        };
+        for track in &tracks {
+            assert_eq!(next(Some(track), &tracks).as_ref(), Some(&track.track_id));
+        }
+        assert_eq!(next(Some(&tracks[1]), &tracks[..1]).as_deref(), Some("en"), "an episode without that track");
+        assert_eq!(next(None, &tracks), None);
+        assert!(serde_json::to_value(habit(None)).unwrap().get("track_signature").is_none());
     }
 }

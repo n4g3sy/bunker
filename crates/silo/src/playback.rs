@@ -265,7 +265,7 @@ impl Attempt {
         if !remembered {
             body["progress_persistence"] = "client".into();
         }
-        let decision: PlaybackDecision = client.post("/playback/start", &body).await?;
+        let decision: PlaybackDecision = client.post_patiently("/playback/start", &body).await?;
         let (session, plan) = match taken(decision)? {
             Ok(taken) => taken,
             Err(terminal) => return Ok(Opened::Refused(terminal)),
@@ -353,7 +353,7 @@ impl Attempt {
             Some((same, from, body)) if same == *why && from == position => body,
             _ => body,
         };
-        let decision = match self.client.post(&format!("/playback/{}/replan", self.session), &body).await {
+        let decision = match self.client.post_patiently(&format!("/playback/{}/replan", self.session), &body).await {
             Err(Error::Offline) => {
                 self.unanswered = Some((why.clone(), position, body));
                 return Err(Error::Offline);
