@@ -299,10 +299,12 @@ impl Live {
         cx.notify();
     }
 
-    /// And no longer does: nothing plays behind the other pages.
+    /// And no longer does: nothing plays behind the other pages. The player goes too: there can be only one, and a film
+    /// that is asked for next would not start while this one rests.
     pub fn leave(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.open = false;
         self.stop_watching(window, cx);
+        self.close_player();
     }
 
     /// The app closes, or a film needs the only player.

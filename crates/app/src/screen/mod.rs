@@ -595,6 +595,9 @@ impl Screen {
             self.close_film(window, cx);
         }
         let Some(live) = self.make_live(window, cx) else { return };
+        // There can be only one player, and a channel makes its own.
+        self.close_trailer(cx);
+        self.drop_preview();
         (self.live_on, self.state.rail_open) = (true, false);
         let settings = self.settings.clone();
         live.update(cx, |live, cx| live.enter(settings, window, cx));
