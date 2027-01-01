@@ -1120,7 +1120,8 @@ fn matches_are_picked_for_the_multiview(cx: &mut TestAppContext) {
         kept.into_iter().map(|c| c.map(|c| c.name).unwrap_or_default()).collect::<Vec<_>>()
     };
     w.screen.update(w.cx, |s, cx| {
-        let games: [(&str, &str, &[usize]); 3] = [("A", "B", &[0]), ("C", "D", &[1, 0]), ("E", "F", &[])];
+        let games: [(&str, &str, &[usize]); 5] =
+            [("A", "B", &[0]), ("C", "D", &[1]), ("E", "F", &[]), ("G", "H", &[1, 0]), ("I", "J", &[1])];
         s.live.as_ref().unwrap().update(cx, |live, cx| live.open_sport_with(&games, cx));
     });
     w.pass();
@@ -1128,6 +1129,14 @@ fn matches_are_picked_for_the_multiview(cx: &mut TestAppContext) {
     w.click("allow-2");
     w.click("pick-1");
     assert_eq!(channels(&mut w), ["Two", "", "", ""]);
+    // The channel has other matches after this one.
+    let marked = |w: &mut Walk| {
+        w.screen.read_with(w.cx, |s, cx| {
+            let live = s.live.as_ref().unwrap().read(cx);
+            (0..5).filter(|k| live.marks(*k)).collect::<Vec<_>>()
+        })
+    };
+    assert_eq!(marked(&mut w), [1]);
     // No channel has this one.
     w.click("pick-2");
     assert_eq!(channels(&mut w), ["Two", "", "", ""]);
@@ -1137,8 +1146,8 @@ fn matches_are_picked_for_the_multiview(cx: &mut TestAppContext) {
     w.click("grid");
     assert_eq!(w.get(|s| (s.settings.multiview, s.settings.multi.layout.clone())), (4, "grid".into()));
     w.click("multi-clear");
-    w.click("pick-more-1");
-    w.click("pick-1-1");
+    w.click("pick-more-3");
+    w.click("pick-3-1");
     assert_eq!(channels(&mut w), ["One", "", "", ""]);
     // Back to the matches, and from one of them to the multiview.
     w.keys("escape");

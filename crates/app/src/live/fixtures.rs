@@ -291,6 +291,19 @@ impl Fixtures {
         first.chain(rest).take(OFFERED)
     }
 
+    /// Whether `channel` shows this match now, or shows it next: it can have several in a day.
+    fn is_next_on(&self, game: &Match, channel: usize, now: Timestamp) -> bool {
+        let turn = |m: &Match| match games::phase(m, now) {
+            Phase::Live => Some(None),
+            Phase::Next => Some(Some(m.fixture.start)),
+            Phase::Over => None,
+        };
+        let Some(own) = turn(game) else { return false };
+        let of_day = self.games.iter().take(self.of_day);
+        let mut others = of_day.filter(|m| turn(m).is_some_and(|turn| turn < own));
+        !others.any(|m| self.places(m).any(|place| place.channel == channel))
+    }
+
     /// What can be watched today, for the list beside the multiview.
     fn to_pick(&self) -> Vec<Line> {
         let mut lines = Vec::new();
@@ -1266,7 +1279,8 @@ impl Live {
         let (now, hides) = (Timestamp::now(), self.sport.hides);
         let live = games::phase(game, now) == Phase::Live;
         let places: Vec<_> = self.sport.places(game).collect();
-        let seated = places.iter().find(|place| self.is_seated(place.channel));
+        let here = |channel| self.is_seated(channel) && self.sport.is_next_on(game, channel, now);
+        let seated = places.iter().find(|place| here(place.channel));
         let side = |team: &Team, score: &Option<String>| {
             let score = score.clone().filter(|s| live && !hides && !s.is_empty() && game.state != State::Planned);
             let name = div().flex_1().min_w_0().truncate().medium(14.).font_weight(FontWeight::SEMIBOLD);
@@ -1429,10 +1443,19 @@ impl Live {
 
 #[cfg(test)]
 impl Live {
-    /// The page with matches that are on now, each with the channels that show it. Nothing is asked from the source.
+    /// Whether the list beside the multiview marks a match as in a window.
+    pub fn marks(&self, at: usize) -> bool {
+        let game = &self.sport.games[at];
+        let mut channels = self.sport.places(game).map(|place| place.channel);
+        channels.any(|c| self.is_seated(c) && self.sport.is_next_on(game, c, Timestamp::now()))
+    }
+
+    /// The page with matches, each with the channels that show it. The first two are on now, the others come after one
+    /// another. Nothing is asked from the source.
     pub fn open_sport_with(&mut self, games: &[(&str, &str, &[usize])], cx: &mut Context<Self>) {
         let now = Timestamp::now();
-        let games = games.iter().map(|(home, away, channels)| {
+        let games = games.iter().enumerate().map(|(k, (home, away, channels))| {
+            let later = k.saturating_sub(1) as i64;
             let team = |name: &str| Team { id: name.into(), name: name.into(), ..Team::default() };
             let game = Match {
                 fixture: sport::Fixture {
@@ -1441,7 +1464,7 @@ impl Live {
                     league: Vec::new(),
                     home: sport::Team { name: (*home).into(), aliases: Vec::new(), nicknames: Vec::new(), code: None },
                     away: sport::Team { name: (*away).into(), aliases: Vec::new(), nicknames: Vec::new(), code: None },
-                    start: now,
+                    start: now + SignedDuration::from_hours(later),
                     length: SignedDuration::from_hours(2),
                 },
                 league: League::default(),
@@ -1449,7 +1472,7 @@ impl Live {
                 away: team(away),
                 timed: true,
                 stage: None,
-                state: State::Live,
+                state: if later == 0 { State::Live } else { State::Planned },
                 detail: None,
                 home_score: None,
                 away_score: None,
