@@ -35,6 +35,13 @@ pub struct Found {
 
 /// Where something comes from, as people may see it: a link often holds a password.
 fn about(origin: &Origin) -> String {
+    match origin {
+        Origin::Xtream(_) if origin.is_blank() => {
+            return tr("Il manque les identifiants", "Needs its login").to_owned();
+        }
+        _ if origin.is_blank() => return tr("Il manque le lien", "Needs its link").to_owned(),
+        _ => {}
+    }
     let host = |link: &str| {
         let rest = link.split_once("://").map_or(link, |(_, rest)| rest);
         let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
@@ -98,7 +105,12 @@ impl Live {
         let lists = self.playlists.iter().map(|p| Listed {
             id: p.id,
             name: p.name.clone(),
-            about: about(&p.origin),
+            about: match &p.origin {
+                Origin::Playlist(Place::File(_)) if p.lost => {
+                    format!("{}, {}", about(&p.origin), tr("fichier introuvable", "file not found"))
+                }
+                origin => about(origin),
+            },
             guide: false,
         });
         let guides =
@@ -109,6 +121,11 @@ impl Live {
     /// The database was read, and there is a playlist.
     pub fn has_playlist(&self) -> Option<bool> {
         self.ready.then_some(!self.playlists.is_empty())
+    }
+
+    /// A playlist that a backup brought without its login, or whose file is not on this PC.
+    pub fn lacking(&self) -> Option<i64> {
+        self.playlists.iter().find(|p| p.lost).map(|p| p.id)
     }
 
     pub fn names(&self) -> Vec<String> {
@@ -135,6 +152,7 @@ impl Live {
                 match changed {
                     Ok(guide) => {
                         (this.form, this.trouble) = (None, None);
+                        this.playlists.iter_mut().filter(|p| p.id == playlist).for_each(|p| p.lost = false);
                         this.playlist = Some(playlist);
                         this.read(false, cx);
                         if let Some(guide) = guide {
@@ -177,6 +195,11 @@ impl Live {
     /// What runs or went wrong, as words.
     pub fn says(&self) -> Option<(gpui::SharedString, bool)> {
         self.trouble.clone().map(|t| (t, true)).or_else(|| self.doing.clone().map(|d| (d, false)))
+    }
+
+    #[cfg(test)]
+    pub fn read_again(&mut self, cx: &mut Context<Self>) {
+        self.read(false, cx);
     }
 
     pub fn is_choosing(&self) -> bool {

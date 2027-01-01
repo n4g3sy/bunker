@@ -34,6 +34,17 @@ pub struct Source {
     pub refreshed: Option<Timestamp>,
 }
 
+impl Source {
+    /// Nothing was ever read of it, and nothing can be: it has no address, or its file is not there.
+    pub fn is_lost(&self) -> bool {
+        let gone = match &self.origin {
+            Origin::Playlist(Place::File(file)) | Origin::Guide(Place::File(file)) => !file.exists(),
+            _ => self.origin.is_blank(),
+        };
+        gone && self.refreshed.is_none()
+    }
+}
+
 /// A channel, in a way that outlives a new copy of its playlist.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Key {
@@ -126,6 +137,16 @@ impl Hidden {
     }
 }
 
+/// A source, and everything that was chosen for it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Chosen {
+    pub name: String,
+    pub origin: Origin,
+    pub favourites: HashSet<Key>,
+    pub hidden: Hidden,
+    pub order: Order,
+}
+
 /// What a guide left in the database.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Kept {
@@ -186,10 +207,7 @@ impl Store {
     // ---- sources -------------------------------------------------------------------------
 
     pub fn add(&self, name: &str, origin: &Origin) -> Result<i64> {
-        self.0.execute(
-            "INSERT INTO source (kind, name, place, file, user, password) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            written(name, origin)?,
-        )?;
+        self.0.execute(ADD, written(name, origin)?)?;
         Ok(self.0.last_insert_rowid())
     }
 
@@ -218,6 +236,54 @@ impl Store {
     /// Forgets a source with its channels or its programmes.
     pub fn remove(&self, id: i64) -> Result<()> {
         self.0.execute("DELETE FROM source WHERE id = ?1", [id])?;
+        Ok(())
+    }
+
+    /// Puts other sources, with all that was chosen for them, in the place of those that are there: all of it, or nothing.
+    /// One that was there already keeps its channels and its programmes. So does one without an address that has the
+    /// name of one that was there, which then keeps its address too.
+    pub fn replace(&mut self, all: &[Chosen]) -> Result<()> {
+        let mut before = self.sources()?;
+        let tx = self.0.transaction()?;
+        for one in all {
+            let same = before.iter().position(|old| old.origin == one.origin).or_else(|| {
+                let kind = std::mem::discriminant(&one.origin);
+                let like = |old: &Source| old.name == one.name && std::mem::discriminant(&old.origin) == kind;
+                before.iter().position(|old| one.origin.is_blank() && like(old))
+            });
+            // It is only its link, and comes back with the one of its playlist.
+            if same.is_none() && one.origin.is_blank() && matches!(one.origin, Origin::Guide(_)) {
+                continue;
+            }
+            let old = same.map(|k| before.remove(k));
+            let origin = old.as_ref().map_or(&one.origin, |old| &old.origin);
+            tx.execute(ADD, written(&one.name, origin)?)?;
+            let new = tx.last_insert_rowid();
+            if let Some(old) = old {
+                for table in ["channel", "station", "watched"] {
+                    tx.execute(&format!("UPDATE {table} SET source = ?1 WHERE source = ?2"), [new, old.id])?;
+                }
+                tx.execute(
+                    "UPDATE source SET (etag, modified, refreshed) =
+                       (SELECT etag, modified, refreshed FROM source WHERE id = ?2) WHERE id = ?1",
+                    [new, old.id],
+                )?;
+                tx.execute("DELETE FROM source WHERE id = ?1", [old.id])?;
+            }
+            for key in &one.favourites {
+                tx.execute(
+                    "INSERT OR IGNORE INTO favourite VALUES (?1, ?2, ?3, ?4)",
+                    params![new, key.name, key.guide, key.nth],
+                )?;
+            }
+            put_hidden(&tx, new, &one.hidden)?;
+            let order: Vec<_> = one.order.iter().map(|(list, keys)| (list.clone(), Some(keys.clone()))).collect();
+            put_lists(&tx, new, &order)?;
+        }
+        for old in before {
+            tx.execute("DELETE FROM source WHERE id = ?1", [old.id])?;
+        }
+        tx.commit()?;
         Ok(())
     }
 
@@ -368,33 +434,7 @@ impl Store {
     /// Puts what is hidden of a source in the place of what was.
     pub fn hide(&mut self, source: i64, hidden: &Hidden) -> Result<()> {
         let tx = self.0.transaction()?;
-        for table in ["hidden_group", "hidden_channel", "seen_group"] {
-            tx.execute(&format!("DELETE FROM {table} WHERE source = ?1"), [source])?;
-        }
-        let Rules { copies, guide, fresh } = hidden.rules;
-        tx.execute(
-            "INSERT OR REPLACE INTO hidden_rule VALUES (?1, ?2, ?3, ?4)",
-            params![source, copies, guide, fresh],
-        )?;
-        {
-            let mut group = tx.prepare("INSERT INTO hidden_group VALUES (?1, ?2)")?;
-            for name in &hidden.groups {
-                group.execute(params![source, name])?;
-            }
-            let mut channel = tx.prepare("INSERT INTO hidden_channel VALUES (?1, ?2, ?3, ?4, ?5)")?;
-            for (key, word) in &hidden.channels {
-                let word = match word {
-                    Word::Shown => 0,
-                    Word::Hidden => 1,
-                    Word::Always => 2,
-                };
-                channel.execute(params![source, key.name, key.guide, key.nth, word])?;
-            }
-            let mut seen = tx.prepare("INSERT INTO seen_group VALUES (?1, ?2)")?;
-            for name in &hidden.seen {
-                seen.execute(params![source, name])?;
-            }
-        }
+        put_hidden(&tx, source, hidden)?;
         tx.commit()?;
         Ok(())
     }
@@ -425,17 +465,7 @@ impl Store {
     /// Gives lists of a source another order. One without any goes back to the order of the playlist.
     pub fn put_order(&mut self, source: i64, lists: &[(Listed, Option<Arc<[Key]>>)]) -> Result<()> {
         let tx = self.0.transaction()?;
-        for (list, keys) in lists {
-            let (kind, list) = list.written();
-            tx.execute(
-                "DELETE FROM placed WHERE source = ?1 AND kind = ?2 AND list = ?3",
-                params![source, kind, list],
-            )?;
-            let mut put = tx.prepare_cached("INSERT INTO placed VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)")?;
-            for (place, key) in keys.iter().flat_map(|keys| keys.iter()).enumerate() {
-                put.execute(params![source, kind, list, place as i64, key.name, key.guide, key.nth])?;
-            }
-        }
+        put_lists(&tx, source, lists)?;
         tx.commit()?;
         Ok(())
     }
@@ -557,6 +587,47 @@ impl Store {
     }
 }
 
+/// Puts what is hidden of a source in the place of what was.
+fn put_hidden(tx: &Transaction, source: i64, hidden: &Hidden) -> Result<()> {
+    for table in ["hidden_group", "hidden_channel", "seen_group"] {
+        tx.execute(&format!("DELETE FROM {table} WHERE source = ?1"), [source])?;
+    }
+    let Rules { copies, guide, fresh } = hidden.rules;
+    tx.execute("INSERT OR REPLACE INTO hidden_rule VALUES (?1, ?2, ?3, ?4)", params![source, copies, guide, fresh])?;
+    {
+        let mut group = tx.prepare("INSERT INTO hidden_group VALUES (?1, ?2)")?;
+        for name in &hidden.groups {
+            group.execute(params![source, name])?;
+        }
+        let mut channel = tx.prepare("INSERT INTO hidden_channel VALUES (?1, ?2, ?3, ?4, ?5)")?;
+        for (key, word) in &hidden.channels {
+            let word = match word {
+                Word::Shown => 0,
+                Word::Hidden => 1,
+                Word::Always => 2,
+            };
+            channel.execute(params![source, key.name, key.guide, key.nth, word])?;
+        }
+        let mut seen = tx.prepare("INSERT INTO seen_group VALUES (?1, ?2)")?;
+        for name in &hidden.seen {
+            seen.execute(params![source, name])?;
+        }
+    }
+    Ok(())
+}
+
+fn put_lists(tx: &Transaction, source: i64, lists: &[(Listed, Option<Arc<[Key]>>)]) -> Result<()> {
+    for (list, keys) in lists {
+        let (kind, list) = list.written();
+        tx.execute("DELETE FROM placed WHERE source = ?1 AND kind = ?2 AND list = ?3", params![source, kind, list])?;
+        let mut put = tx.prepare_cached("INSERT INTO placed VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)")?;
+        for (place, key) in keys.iter().flat_map(|keys| keys.iter()).enumerate() {
+            put.execute(params![source, kind, list, place as i64, key.name, key.guide, key.nth])?;
+        }
+    }
+    Ok(())
+}
+
 type Written<'a> = (u8, &'a str, &'a str, bool, Option<&'a str>, Option<&'a str>);
 
 /// A source, as its table has it.
@@ -572,6 +643,7 @@ fn written<'a>(name: &'a str, origin: &'a Origin) -> Result<Written<'a>> {
     })
 }
 
+const ADD: &str = "INSERT INTO source (kind, name, place, file, user, password) VALUES (?1, ?2, ?3, ?4, ?5, ?6)";
 const SOURCES: &str = "SELECT id, kind, name, place, file, user, password, etag, modified, refreshed
                        FROM source ORDER BY id";
 

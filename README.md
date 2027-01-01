@@ -74,6 +74,7 @@ Bunker is in active development, and the first release isn't out yet.
 | Calendar, Collections and History | Working, in testing |
 | Guided first setup, and themes | Working, in testing |
 | Watching several channels at once | Working, in testing. Off unless you turn it on |
+| Backup and restore | Working, in testing |
 | Update checker | Planned |
 | Packages for all major distros | Planned |
 
@@ -142,6 +143,15 @@ These come from your Silo server, through its MDBList plugin. Whoever runs the s
 ### Themes
 
 Bunker comes with five colour schemes: its own, Catppuccin, Tokyo Night, Gruvbox and Rosé Pine. Each has a dark and a light side, and **Auto** follows your desktop. Change them in **Settings > Appearance**.
+
+### Backup and restore
+
+Moving to another distro or PC? **Settings > Servers and playlists > Back up** saves your setup to one file: playlists, favourites, hidden channels and their order, followed teams, theme and settings. On the new system, choose **Used Bunker before?** on the first screen and pick the file.
+
+Your Silo sign-in is never in the file, so you sign in again once. Playlist links and passwords are in it unless you switch them off.
+
+> [!WARNING]
+> A backup with playlist links and passwords is plain text. Anyone who opens it can use your playlists, so keep it private.
 
 ### Starting over
 
