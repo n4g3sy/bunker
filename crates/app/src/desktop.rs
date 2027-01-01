@@ -10,6 +10,7 @@ use std::time::Duration;
 use ashpd::desktop::Request;
 use ashpd::desktop::inhibit::{InhibitFlags, InhibitOptions, InhibitProxy};
 use ashpd::desktop::network_monitor::NetworkMonitor;
+use ashpd::desktop::settings::{ReducedMotion, Settings};
 use mpris_server::zbus::wire::Variant;
 use mpris_server::zbus::{self, Connection, Proxy};
 use mpris_server::{Metadata, PlaybackStatus, Player, Time, TrackId};
@@ -23,6 +24,24 @@ pub async fn metered() -> bool {
     match NetworkMonitor::new().await {
         Ok(network) => network.is_metered().await.unwrap_or(false),
         Err(_) => false,
+    }
+}
+
+/// Tells whether the desktop asks for less motion, now and each time that changes. Older portals do not say.
+pub async fn follow_motion(tell: flume::Sender<bool>) {
+    let work = async {
+        let settings = Settings::new().await?;
+        // Before it is read, so that nothing is missed in between.
+        let mut changes = std::pin::pin!(settings.receive_reduced_motion_changed().await?);
+        let mut now = settings.reduced_motion().await.unwrap_or_default();
+        while tell.send(now == ReducedMotion::ReducedMotion).is_ok() {
+            let Some(next) = changes.next().await else { break };
+            now = next;
+        }
+        Ok::<_, ashpd::Error>(())
+    };
+    if let Err(error) = work.await {
+        log::info!("the desktop does not say how much motion it wants: {error}");
     }
 }
 

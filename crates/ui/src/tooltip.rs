@@ -218,6 +218,18 @@ mod tests {
         cx.run_until_parked();
     }
 
+    /// Fades follow the real clock, not the one of the test.
+    fn fade(cx: &mut VisualTestContext) {
+        for _ in 0..40 {
+            std::thread::sleep(Duration::from_millis(12));
+            cx.update(|window, cx| {
+                crate::anim::start_frame(cx);
+                window.refresh();
+            });
+            cx.run_until_parked();
+        }
+    }
+
     #[gpui::test]
     fn a_tip_waits_once_and_leaves_at_a_press(cx: &mut TestAppContext) {
         cx.update(|cx| cx.set_reduce_motion(true));
@@ -229,12 +241,16 @@ mod tests {
         pass(cx, REST / 2);
         assert!(cx.debug_bounds("tip-First").is_none(), "too soon");
         pass(cx, REST);
+        fade(cx);
         assert!(cx.debug_bounds("tip-First").unwrap().bottom() < one.y - px(22.), "above the control");
         cx.simulate_mouse_move(two, None, Modifiers::none());
         pass(cx, Duration::ZERO);
-        assert!(cx.debug_bounds("tip-First").is_none() && cx.debug_bounds("tip-Second").is_some(), "at once");
+        assert!(cx.debug_bounds("tip-Second").is_some(), "at once");
+        fade(cx);
+        assert!(cx.debug_bounds("tip-First").is_none());
         cx.simulate_mouse_down(two, MouseButton::Left, Modifiers::none());
         pass(cx, Duration::ZERO);
+        fade(cx);
         assert!(cx.debug_bounds("tip-Second").is_none());
     }
 }

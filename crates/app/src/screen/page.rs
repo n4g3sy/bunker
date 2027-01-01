@@ -8,7 +8,10 @@ use gpui::{
 use library::Title;
 use library::db::Mark;
 use library::sheet::{Episode, SeasonState};
-use ui::theme::{Theme, Type};
+use ui::anim::{Entrance, use_pop, use_spring};
+use ui::controls::sized;
+use ui::spring::Tune;
+use ui::theme::{Theme, Type, mix};
 use ui::{Paragraph, Stars, art, icon, night};
 
 use super::Screen;
@@ -16,7 +19,8 @@ use super::front::{EDGE, SCENE, SCENE_GAP, caption};
 use super::title::season_name;
 use crate::data;
 use crate::i18n::tr;
-use crate::live::look::{action, line, press, square};
+use crate::live::look::{action, around, line, press, square};
+use crate::menu;
 use crate::state::View;
 
 /// The picture behind the top of the page, and where the page starts over it.
@@ -118,6 +122,10 @@ impl Screen {
             .children(run)
             .child(div().absolute().left_0().right_0().bottom_0().h(px(PICTURE * 0.42)).bg(fade(1., 0.72)))
             .child(div().absolute().left_0().right_0().top_0().h(px(PICTURE * 0.58)).bg(fade(0.72, 0.12)));
+        // The page comes in around the poster that travels to it, then its parts, one after the other.
+        let come = self.settle("page", 0, window);
+        let hops = self.hops_to_page();
+        let picture = picture.opacity(come);
         let poster = film.poster.as_ref().and_then(|a| {
             let (w, h) = super::posters::DECODED;
             art::get(a, w, h, window, cx)
@@ -127,18 +135,32 @@ impl Screen {
             .flex_none()
             .flex()
             .gap(px(30.))
-            .child(div().flex_none().w(px(POSTER.0)).h(px(POSTER.1)).child(art::cover(poster, 16., &Theme::dark())))
-            .child(self.what_it_is(&film, here, wide, window, cx));
+            .child(
+                div()
+                    .flex_none()
+                    .w(px(POSTER.0))
+                    .h(px(POSTER.1))
+                    .opacity(if hops { 0. } else { come })
+                    .child(art::cover(poster, 16., &Theme::dark())),
+            )
+            .child(self.what_it_is(&film, here, wide, window, cx).opacity(come));
         let mut parts: Vec<AnyElement> = Vec::new();
         if here && self.unread() && self.page.sheet.cast.is_empty() {
             let text = tr("Lecture de la fiche…", "Reading the details…");
-            parts.push(div().body(15.).text_color(night::muted()).child(text).into_any_element());
+            parts.push(div().body(15.).text_color(night::muted()).opacity(come).child(text).into_any_element());
         }
         if here {
-            parts.extend(self.seasons(&film, room, window, cx));
-            parts.extend(self.scenes_part(&film, room, window, cx));
-            parts.extend(self.people(room, window, cx));
-            parts.push(self.close_and_facts(&film, room, window, cx));
+            let all = [
+                ("seasons", self.seasons(&film, room, window, cx)),
+                ("scenes", self.scenes_part(&film, room, window, cx)),
+                ("people", self.people(room, window, cx)),
+                ("close", Some(self.close_and_facts(&film, room, window, cx))),
+            ];
+            for (k, (name, part)) in all.into_iter().filter_map(|(name, part)| Some((name, part?))).enumerate() {
+                let come = self.settle(name, k as u64, window);
+                let away = if cx.reduce_motion() { 0. } else { 12. * (1. - come) };
+                parts.push(div().relative().top(px(away)).opacity(come).child(part).into_any_element());
+            }
         }
         let back = square("back", tr("Retour", "Back"), "left", 42., (night::card(), night::raised(), night::ink()));
         div()
@@ -176,6 +198,31 @@ impl Screen {
             .into_any_element()
     }
 
+    /// How much of a part of the page is there. It comes in once, the `k`-th of those that come together.
+    fn settle(&mut self, name: &'static str, k: u64, window: &Window) -> f32 {
+        const APART: u64 = 40;
+        const LENGTH: u64 = 280;
+        let Some(entered) = &mut self.page.entered else { return 1. };
+        let come = match entered.iter().find(|(known, _)| *known == name) {
+            Some((_, entrance)) => entrance.at(0, 0, LENGTH),
+            None => {
+                entered.push((name, Entrance::after(APART * k)));
+                0.
+            }
+        };
+        if come < 1. {
+            window.request_animation_frame();
+        }
+        come
+    }
+
+    /// Where the poster of the page is, in the window.
+    pub(super) fn page_poster(&self) -> [f32; 4] {
+        let menu = if self.motion.frame.w >= super::front::WORDS { menu::WIDE } else { menu::NARROW };
+        let top = super::front::HEAD + TOP + f32::from(self.page.scroll.offset().y);
+        [menu + EDGE, top, POSTER.0, POSTER.1]
+    }
+
     /// Its name, what sites say of it, its story and what can be done with it.
     fn what_it_is(
         &self,
@@ -184,7 +231,7 @@ impl Screen {
         wide: f32,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
+    ) -> gpui::Div {
         let sheet = &self.page.sheet;
         let soft = gpui::rgb(0xd6d7db);
         let name = match film.logo.as_ref().and_then(|a| art::get(a, LOGO.0, 1., window, cx)) {
@@ -277,10 +324,10 @@ impl Screen {
                     .text_color(soft)
                     .child(Paragraph::new(film.overview.clone(), story).lines(6)),
             )
-            .child(self.deeds(film, here, cx))
+            .child(self.deeds(film, here, window, cx))
     }
 
-    fn deeds(&self, film: &Title, here: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn deeds(&self, film: &Title, here: bool, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let started = film.progress > 0. && self.settings.resume;
         let play = match &film.next {
             Some(next) if film.is_series() => {
@@ -299,22 +346,27 @@ impl Screen {
             _ => tr("Regarder", "Play").to_owned(),
         };
         let control = (night::control(), night::raised(), night::ink());
-        let blue = (night::blue(), night::blue(), night::ink());
         let mark = |id: &'static str,
                     k: usize,
                     glyph: &'static str,
                     name: &'static str,
                     on: bool,
                     mark: Mark,
+                    window: &mut Window,
                     cx: &mut Context<Self>| {
+            // Of this title: the next one that is opened changes nothing.
+            let of = |part: &str| SharedString::from(format!("{id}-{part}-{}", film.id));
+            let full = use_spring(of("full"), f32::from(on), Tune::FADE, window, cx).clamp(0., 1.);
+            let size = use_pop(of("pop"), on, window, cx);
+            let (back, over) = (mix(night::control(), night::blue(), full), mix(night::raised(), night::blue(), full));
             let act = move |this: &mut Self, _: &mut Window, cx: &mut Context<Self>| {
                 if !this.offline {
                     this.mark(mark, cx);
                 }
             };
-            square(id, name, glyph, 42., if on { blue } else { control })
+            around(id, name, sized(icon(glyph, 20., night::ink()), size), 42., (back, over))
                 .relative()
-                .when(self.offline, |d| d.opacity(0.5))
+                .when(self.offline, |d| d.opacity(0.5).active(|s| s.opacity(0.5)))
                 .child(self.spot(("deed", k), 12., None, cx, act))
                 .on_click(cx.listener(move |this, _, window, cx| act(this, window, cx)))
         };
@@ -365,14 +417,14 @@ impl Screen {
                     .child(self.spot(("deed", 2), 12., None, cx, act))
                     .on_click(cx.listener(move |this, _, window, cx| pressed(this, window, cx)))
             }))
-            .child(mark("later", 3, "book", tr("À voir", "Watchlist"), film.wanted, Mark::Wanted, cx))
-            .child(mark("seen", 4, "check", tr("Vu", "Watched"), film.seen, Mark::Seen, cx))
-            .child(mark("liked", 5, "heart", tr("Favori", "Favourite"), film.liked, Mark::Liked, cx))
+            .child(mark("later", 3, "book", tr("À voir", "Watchlist"), film.wanted, Mark::Wanted, window, cx))
+            .child(mark("seen", 4, "check", tr("Vu", "Watched"), film.seen, Mark::Seen, window, cx))
+            .child(mark("liked", 5, "heart", tr("Favori", "Favourite"), film.liked, Mark::Liked, window, cx))
             .children(self.company_button(film, cx))
             .children(self.keep_button(film, cx).filter(|_| here))
     }
 
-    fn seasons(&self, film: &Title, room: f32, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn seasons(&self, film: &Title, room: f32, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let current = self.season().filter(|_| film.is_series())?;
         let (number, state) = (current.number, current.state);
         let tabs = self.page.sheet.seasons.iter().enumerate().map(|(k, season)| {
@@ -381,6 +433,8 @@ impl Screen {
                 this.state.season = Some(n);
                 this.changed(cx);
             };
+            let id = SharedString::from(format!("season-{n}-{}", film.id));
+            let full = use_spring(id, f32::from(on), Tune::FADE, window, cx).clamp(0., 1.);
             press(("season", n as usize), season_name(n, true))
                 .relative()
                 .h(px(38.))
@@ -388,11 +442,11 @@ impl Screen {
                 .flex()
                 .items_center()
                 .rounded(px(11.))
-                .bg(if on { night::ink() } else { night::card() })
+                .bg(mix(night::card(), night::ink(), full))
                 .when(!on, |d| d.hover(|s| s.bg(night::raised())))
                 .medium(14.)
                 .font_weight(FontWeight::SEMIBOLD)
-                .text_color(if on { night::bg() } else { night::muted() })
+                .text_color(mix(night::muted(), night::bg(), full))
                 .child(season_name(n, true))
                 .child(self.spot(("season", k), 11., None, cx, act))
                 .on_click(cx.listener(move |this, _, window, cx| act(this, window, cx)))

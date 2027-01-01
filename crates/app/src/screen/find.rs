@@ -8,7 +8,7 @@ use library::model::Only;
 use library::text::fold;
 use library::{Art, Kind, Section};
 use silo::together::Invite;
-use ui::anim::{Entrance, use_spring};
+use ui::anim::use_spring;
 use ui::spring::Tune;
 use ui::theme::{Type, theme};
 use ui::{TextField, art, icon};
@@ -70,7 +70,6 @@ pub(super) struct Find {
     people: Vec<Somebody>,
     reading: Task<()>,
     following: Task<()>,
-    pub entered: Entrance,
 }
 
 impl Find {
@@ -89,7 +88,6 @@ impl Find {
             people: Vec::new(),
             reading: Task::ready(()),
             following: Task::ready(()),
-            entered: Entrance::now(),
         }
     }
 
@@ -112,7 +110,6 @@ impl Screen {
         self.state.view = View::Find;
         (self.state.rail_open, self.state.hot, self.state.hot_card) = (false, None, None);
         (self.hover, self.hovered) = (None, None);
-        self.find.entered = Entrance::now();
         self.ask_find(false, typed, cx);
         window.focus(&self.find.field.focus_handle(cx), cx);
         // Even when the text did not change.
@@ -426,7 +423,8 @@ impl Screen {
     }
 
     pub(super) fn find_panel(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let opacity = self.motion.find.alpha();
+        // It is there with the key that asks for it, and only its leaving is seen.
+        let opacity = if self.state.view == View::Find { 1. } else { self.motion.find.alpha() };
         // Drawn from the first frame: a field that is not there loses the keyboard.
         if opacity < 0.02 && self.state.view != View::Find {
             return None;
@@ -437,8 +435,8 @@ impl Screen {
         let width = FIND_W.min(f.w - 48.);
         let goal = FIND_INPUT + find.hits.len() as f32 * FIND_ROW + PAD;
         let height = use_spring("find-height", goal, Tune::PANEL, window, cx);
-        let mark = use_spring("find-mark", find.at as f32 * FIND_ROW, Tune::PANEL, window, cx);
-        let e = if cx.reduce_motion() { 1. } else { find.entered.at(0, 0, 420) };
+        // The arrows move it many times a minute: it does not travel.
+        let mark = find.at as f32 * FIND_ROW;
         let mut lines = Vec::new();
         for (k, hit) in find.hits.iter().enumerate() {
             let image = hit.art.as_ref().map(|a| art::get(a, 200., 300., window, cx));
@@ -481,7 +479,7 @@ impl Screen {
             .id("find")
             .absolute()
             .left(px((f.w - width) / 2.))
-            .top(px(FIND_TOP - 14. * (1. - e)))
+            .top(px(FIND_TOP))
             .w(px(width))
             .h(px(height))
             .rounded(px(22.))
@@ -490,9 +488,11 @@ impl Screen {
             .border_color(t.line)
             .shadow_2xl()
             .overflow_hidden()
-            .occlude()
             .opacity(opacity)
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            // While it leaves, a click is for what is under it.
+            .when(self.state.view == View::Find, |d| {
+                d.occlude().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            })
             .child(
                 div()
                     .h(px(FIND_INPUT))

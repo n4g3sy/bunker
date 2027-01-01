@@ -13,6 +13,7 @@ use library::model::Kind;
 use library::sheet::{Episode, Person, SeasonState};
 use library::{Art, Sheet, Title, sync};
 use silo::types::MediaRequestCreate;
+use ui::anim::Entrance;
 use ui::theme::{Theme, Type, theme};
 use ui::{Button, Caption, Look, Paragraph, Segments, Tile, art, night};
 
@@ -55,6 +56,8 @@ pub(super) struct Open {
     /// Height of the open page, known once it is laid out.
     height: Rc<Cell<f32>>,
     pub scroll: gpui::ScrollHandle,
+    /// What came in since the page was opened, and when. None: it was seen before, and is there at once.
+    pub entered: Option<Vec<(&'static str, Entrance)>>,
     /// What stood out on the pages under this one, and how far they were.
     pub under: Vec<(Option<super::walk::Id>, gpui::Point<gpui::Pixels>)>,
     /// What the server is told, one request at a time per title and mark, and where the user wants it.

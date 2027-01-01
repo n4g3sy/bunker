@@ -427,11 +427,15 @@ impl Screen {
 
     /// Top right, when the server does not answer.
     pub(super) fn notice(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if let Some(text) = &self.trouble {
-            return Some(self.bar(1., text.clone(), None, cx));
-        }
         let show = self.offline && matches!(self.state.view, View::Home | View::Title);
-        let opacity = use_spring("notice", if show { 1. } else { 0. }, Tune::FADE, window, cx).clamp(0., 1.);
+        let fade = |id: &'static str, show: bool, window: &mut Window, cx: &mut Context<Self>| {
+            use_spring(id, f32::from(show), Tune::FADE, window, cx).clamp(0., 1.)
+        };
+        let opacity = fade("notice", show && self.trouble.is_none(), window, cx);
+        let said = fade("trouble", self.trouble.is_some(), window, cx);
+        if self.trouble.is_some() || said >= 0.02 {
+            return Some(self.bar(said, self.said.clone(), None, cx));
+        }
         if opacity < 0.02 {
             return None;
         }
@@ -462,10 +466,12 @@ impl Screen {
 
     fn bar(&self, opacity: f32, text: String, button: Option<Button>, cx: &Context<Self>) -> AnyElement {
         let t = theme(cx);
+        // It drops into its place.
+        let away = if cx.reduce_motion() { 0. } else { 10. * (1. - opacity) };
         div()
             .absolute()
             .right(px(24. + self.company_width()))
-            .top(px(20.))
+            .top(px(20. - away))
             .h(px(52.))
             .pl(px(18.))
             .pr(px(if button.is_some() { 9. } else { 18. }))

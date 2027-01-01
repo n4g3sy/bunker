@@ -256,7 +256,7 @@ pub fn presence(image: &RenderImage, window: &Window, cx: &App) -> f32 {
     let Some(since) = gallery.fresh.get_mut(&image.id) else { return 1. };
     let now = anim::now(cx);
     let t = now.saturating_duration_since(*since.get_or_insert(now)).as_secs_f32() / APPEAR.as_secs_f32();
-    if t >= 1. || cx.reduce_motion() {
+    if t >= 1. {
         gallery.fresh.remove(&image.id);
         return 1.;
     }

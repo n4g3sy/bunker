@@ -21,14 +21,16 @@ use std::time::{Duration, Instant};
 use feeds::{Origin, Refreshed, Store};
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, Context, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, KeyDownEvent, Render,
+    AnyElement, Context, Entity, EventEmitter, FocusHandle, Focusable, Font, FontWeight, KeyDownEvent, Render,
     ScrollStrategy, SharedString, Subscription, Task, UniformListScrollHandle, Window, div, px, uniform_list,
 };
 use jiff::{SignedDuration, Timestamp};
 use tokio::runtime::Handle;
 use tv::guide::Window as Hours;
+use ui::anim::{use_opening, use_spring};
 use ui::input::Changed;
-use ui::theme::Type;
+use ui::spring::Tune;
+use ui::theme::{Type, mix};
 use ui::{TextField, icon, night};
 
 use crate::desktop::{Now, Remote};
@@ -38,7 +40,7 @@ use crate::menu::{self, To};
 use crate::settings::Settings;
 use crate::state::Page;
 use list::{List, Of, On, thousands};
-use look::{Last, line, logo, press, search, square};
+use look::{Last, line, logo, popping, press, search, square};
 
 /// Playlists and guides are read again after this long.
 const FRESH: SignedDuration = SignedDuration::from_hours(12);
@@ -569,7 +571,7 @@ impl Live {
             .justify_center()
             .rounded(px(9.))
             .hover(|s| s.bg(night::control()))
-            .child(icon(glyph, 17., color))
+            .child(popping(format!("pop-{channel}"), on, icon(glyph, 17., color)))
             .on_click(cx.listener(move |this, _, window, cx| {
                 cx.stop_propagation();
                 window.focus(&this.focus, cx);
@@ -792,7 +794,7 @@ impl Live {
         Some(row.into_any_element())
     }
 
-    fn bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn bar(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let name = self.playlists.iter().find(|p| Some(p.id) == self.playlist).map(|p| p.name.clone());
         let quiet = (night::card(), night::raised(), night::muted());
         div()
@@ -830,22 +832,40 @@ impl Live {
                     .on_click(cx.listener(|this, _, _, cx| this.renew(true, cx))),
             )
             .child(search(&self.query, 44.).flex_1())
-            .child(self.views(cx))
+            .child(self.views(window, cx))
     }
 
     /// The channels, or their guide.
-    fn views(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let view = |id, label: &'static str, glyph, guide: bool, cx: &mut Context<Self>| {
+    fn views(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        const SPACE: f32 = 2.;
+        let font = Font { weight: FontWeight::SEMIBOLD, ..gpui::font(ui::theme::SANS) };
+        let wide = |label: &'static str| {
+            (ui::controls::text_width(&label.into(), font.clone(), 14., window) + 2. * 15. + 17. + 8.).ceil()
+        };
+        let (first, second) = (wide("Channels"), wide("Guide"));
+        // The light part goes from one to the other.
+        let at = use_spring("view-at", f32::from(self.guide.on), Tune::PANEL, window, cx);
+        let light = div()
+            .absolute()
+            .top(px(4.))
+            .left(px(4. + (first + SPACE) * at))
+            .w(px(first + (second - first) * at))
+            .h(px(36.))
+            .rounded(px(10.))
+            .bg(night::ink());
+        let view = |id, label: &'static str, glyph, guide: bool, width: f32, cx: &mut Context<Self>| {
             let on = self.guide.on == guide;
-            let ink = if on { night::bg() } else { night::muted() };
+            let under = if guide { at } else { 1. - at }.clamp(0., 1.);
+            let ink = mix(night::muted(), night::bg(), under);
             press(id, label)
+                .relative()
+                .w(px(width))
                 .h(px(36.))
-                .px(px(15.))
                 .flex()
                 .items_center()
+                .justify_center()
                 .gap(px(8.))
                 .rounded(px(10.))
-                .when(on, |d| d.bg(night::ink()))
                 .when(!on, |d| d.hover(|s| s.bg(night::raised())))
                 .medium(14.)
                 .font_weight(FontWeight::SEMIBOLD)
@@ -860,12 +880,14 @@ impl Live {
         div()
             .flex_none()
             .flex()
-            .gap(px(2.))
+            .relative()
+            .gap(px(SPACE))
             .p(px(4.))
             .rounded(px(13.))
             .bg(night::card())
-            .child(view("view-channels", "Channels", "grid", false, cx))
-            .child(view("view-guide", "Guide", "guide", true, cx))
+            .child(light)
+            .child(view("view-channels", "Channels", "grid", false, first, cx))
+            .child(view("view-guide", "Guide", "guide", true, second, cx))
     }
 
     /// What runs, or what went wrong.
@@ -887,7 +909,7 @@ impl Live {
         Some(div().px(px(EDGE)).pt(px(24.)).body(15.).text_color(night::muted()).child(text))
     }
 
-    fn playlists_menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn playlists_menu(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let row = |id: gpui::ElementId, label: SharedString| {
             press(id, label.clone())
                 .h(px(42.))
@@ -919,10 +941,12 @@ impl Live {
                 .on_click(cx.listener(move |this, _, _, cx| this.forget(id, cx)))
         });
         self.menu.then(|| {
+            let (shown, away) = use_opening("playlists", 8., window, cx);
             div()
                 .absolute()
                 .left(px(MENU + GROUPS + EDGE))
-                .top(px(64.))
+                .top(px(64. - away))
+                .opacity(shown)
                 .w(px(300.))
                 .p(px(8.))
                 .rounded(px(16.))
@@ -942,7 +966,7 @@ impl Live {
         })
     }
 
-    fn channels(&mut self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn channels(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let wide = f32::from(window.viewport_size().width) - MENU - GROUPS - 2. * EDGE;
         self.columns = (((wide + GAP) / (CARD + GAP)).floor() as usize).max(1);
         let columns = self.columns;
@@ -991,7 +1015,7 @@ impl Live {
             .h_full()
             .flex()
             .flex_col()
-            .child(self.bar(cx))
+            .child(self.bar(window, cx))
             .child(head)
             .children(self.nothing(cx))
             .child(rows.track_scroll(&self.scroll).flex_1().min_h_0().mt(px(14.)))
@@ -1151,7 +1175,7 @@ impl Render for Live {
         if self.sport_on {
             return root.child(self.sport_page(window, cx)).child(Last);
         }
-        if let Some(form) = self.form_page(cx) {
+        if let Some(form) = self.form_page(window, cx) {
             return root.child(div().flex_1().min_w_0().h_full().child(form));
         }
         if self.playlists.is_empty() {
@@ -1162,6 +1186,6 @@ impl Render for Live {
             true => self.guide_page(window, cx).into_any_element(),
             false => self.channels(window, cx).into_any_element(),
         };
-        root.child(groups).child(channels).children(self.playlists_menu(cx)).child(Last)
+        root.child(groups).child(channels).children(self.playlists_menu(window, cx)).child(Last)
     }
 }

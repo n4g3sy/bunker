@@ -7,7 +7,9 @@ use feeds::{Error, Origin, Place, Result};
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, Entity, FontWeight, SharedString, Window, div, px};
 use tv::playlist::Address;
-use ui::theme::Type;
+use ui::anim::use_spring;
+use ui::spring::Tune;
+use ui::theme::{Type, mix};
 use ui::{TextField, night};
 
 use super::Live;
@@ -206,10 +208,24 @@ impl Live {
         ]
     }
 
-    pub(super) fn form_page(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn form_page(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let form = self.form.as_ref()?;
+        let at = use_spring("kind-at", f32::from(form.login), Tune::PANEL, window, cx);
+        // The light part goes from one half to the other.
+        let light = div().absolute().inset_0().p(px(4.)).child(
+            div().relative().size_full().child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .left(gpui::relative(0.5 * at))
+                    .w(gpui::relative(0.5))
+                    .rounded(px(10.))
+                    .bg(night::ink()),
+            ),
+        );
         let kind = |id: &'static str, label: &'static str, login: bool, cx: &mut Context<Self>| {
-            let on = form.login == login;
+            let under = if login { at } else { 1. - at }.clamp(0., 1.);
             press(id, label)
                 .flex_1()
                 .h(px(38.))
@@ -217,10 +233,9 @@ impl Live {
                 .items_center()
                 .justify_center()
                 .rounded(px(10.))
-                .when(on, |d| d.bg(night::ink()))
                 .medium(14.)
                 .font_weight(FontWeight::SEMIBOLD)
-                .text_color(if on { night::bg() } else { night::muted() })
+                .text_color(mix(night::muted(), night::bg(), under))
                 .child(label)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     if let Some(form) = this.form.as_mut().filter(|f| !f.busy) {
@@ -230,11 +245,12 @@ impl Live {
                 }))
         };
         let kinds = div()
+            .relative()
             .flex()
-            .gap(px(3.))
             .p(px(4.))
             .rounded(px(13.))
             .bg(night::bg())
+            .child(light)
             .child(kind("add-m3u", "M3U link or file", false, cx))
             .child(kind("add-xtream", "Xtream login", true, cx));
         let mut fields: Vec<AnyElement> = vec![row("Name", &form.name).into_any_element()];
@@ -262,7 +278,7 @@ impl Live {
                 .children(form.trouble.clone().map(|t| div().medium(14.).text_color(night::warning()).child(t)))
                 .child(
                     action("add-send", if form.busy { "Reading the playlist…" } else { "Add playlist" }, true)
-                        .when(form.busy, |d| d.opacity(0.6))
+                        .when(form.busy, |d| d.opacity(0.6).active(|s| s.opacity(0.6)))
                         .on_click(cx.listener(|this, _, _, cx| this.send_form(cx))),
                 )
                 .child(div().body(13.).text_color(night::muted()).child(

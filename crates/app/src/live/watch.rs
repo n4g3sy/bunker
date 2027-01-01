@@ -10,11 +10,13 @@ use gpui::{
 };
 use jiff::Timestamp;
 use player::{EndReason, LoadRequest, PlayerEvent, PlayerStats, Track, TrackKind};
+use ui::anim::{use_opening, use_spring};
+use ui::spring::Tune;
 use ui::theme::Type;
 use ui::{Slider, icon, night};
 
 use super::list::{self, share};
-use super::look::{line, press, square};
+use super::look::{around, line, popping, press, square};
 use super::{Live, Told};
 use crate::desktop::Now;
 use crate::engine::Engine;
@@ -460,7 +462,12 @@ impl Live {
             }))
             .children(film)
             .children(self.waiting(watch, shown, cx));
-        Some(page.when(up, |d| d.child(self.watch_controls(watch, cx))).into_any_element())
+        // They come quickly, and take their time to leave.
+        let tune = if up { Tune::FADE } else { Tune::CONTROLS };
+        let there = use_spring("watch-controls", f32::from(up), tune, window, cx).clamp(0., 1.);
+        let controls = (up || there > 0.02).then(|| self.watch_controls(watch, window, cx));
+        let controls = controls.map(|c| div().absolute().inset_0().opacity(there).child(c));
+        Some(page.children(controls).into_any_element())
     }
 
     /// In the middle, while there is nothing to look at.
@@ -491,7 +498,7 @@ impl Live {
         Some(div().absolute().inset_0().flex().items_center().justify_center().child(panel).into_any_element())
     }
 
-    fn watch_controls(&self, watch: &Watch, cx: &mut Context<Self>) -> AnyElement {
+    fn watch_controls(&self, watch: &Watch, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let glass = (night::glass(), night::control(), night::ink());
         let now = Timestamp::now();
         let programme = self.list.on(watch.channel, &self.on);
@@ -581,7 +588,8 @@ impl Live {
                 let (name, glyph) =
                     if on { ("Remove from favourites", "star") } else { ("Add to favourites", "unstar") };
                 let ink = if on { night::warning() } else { night::ink() };
-                square("watch-star", name, glyph, 48., (night::glass(), night::control(), ink))
+                let glyph = popping(format!("pop-{channel}"), on, icon(glyph, 20., ink));
+                around("watch-star", name, glyph, 48., (night::glass(), night::control()))
                     .on_click(cx.listener(move |this, _, _, cx| this.star(channel, cx)))
             }))
             .child(panel_button(Panel::Facts, "watch-facts", "Stream details", "info", cx))
@@ -615,10 +623,14 @@ impl Live {
             .child(head)
             .child(foot)
             .children(panel.map(|panel| {
+                // From the button under it.
+                let name = if watch.panel == Some(Panel::Facts) { "facts" } else { "tracks" };
+                let (shown, away) = use_opening(name, 8., window, cx);
                 div()
                     .absolute()
                     .right(px(24.))
-                    .bottom(px(124.))
+                    .bottom(px(124. - away))
+                    .opacity(shown)
                     .p(px(18.))
                     .rounded(px(20.))
                     .bg(night::sheet())

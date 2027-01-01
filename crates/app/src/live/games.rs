@@ -288,6 +288,48 @@ pub fn sport_name(sport: &str) -> &'static str {
     }
 }
 
+/// Whose score: of one team, or both on one line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Side {
+    Home,
+    Away,
+    Both,
+}
+
+/// The scores of matches that run which are not in `after` what they were in `before`.
+pub fn new_scores(before: &[Match], after: &[Match]) -> Vec<((String, Side), String)> {
+    let known: HashMap<_, _> =
+        before.iter().filter(|m| m.state == State::Live).map(|m| (m.fixture.id.as_str(), m)).collect();
+    let mut all = Vec::new();
+    for game in after {
+        let Some(old) = known.get(game.fixture.id.as_str()) else { continue };
+        let sides = [
+            (Side::Home, old.home_score.clone(), game.home_score.clone()),
+            (Side::Away, old.away_score.clone(), game.away_score.clone()),
+            (Side::Both, both_scores(old), both_scores(game)),
+        ];
+        for (side, was, is) in sides {
+            let was = was.filter(|s| !s.is_empty());
+            if let (Some(was), Some(is)) = (was, is)
+                && was != is
+                && !is.is_empty()
+            {
+                all.push(((game.fixture.id.clone(), side), was));
+            }
+        }
+    }
+    all
+}
+
+/// "2 : 1", when both are known.
+pub fn both_scores(game: &Match) -> Option<String> {
+    // Cricket adds the overs: "384 & 329/8 (88.1 ov)".
+    let known = |s: &Option<String>| {
+        s.as_deref().and_then(|s| s.split(" (").next()).filter(|s| !s.is_empty()).map(str::to_owned)
+    };
+    Some(format!("{} : {}", known(&game.home_score)?, known(&game.away_score)?))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -341,6 +383,28 @@ http://h/4
 "#;
     const GUIDE: &str = r#"<tv><channel id="cricket.au"><display-name>Cricket One</display-name></channel>
 <programme start="20261221080000 +0000" stop="20261221120000 +0000" channel="cricket.au"><title>Big Bash</title><sub-title>Sydney Sixers v Perth Scorchers</sub-title></programme></tv>"#;
+
+    #[test]
+    fn only_a_score_that_changes_during_a_match_is_new() {
+        let scored = |id, state, home: &str, away: &str| {
+            let mut game = game(id, "a", "x", "y", "2026-12-21T08:00:00Z", state);
+            (game.home_score, game.away_score) = (Some(home.into()), Some(away.into()));
+            game
+        };
+        let before =
+            [scored(1, State::Live, "1", "0"), scored(2, State::Live, "", "3"), scored(3, State::Over, "1", "1")];
+        let after = [
+            scored(1, State::Over, "2", "0"),
+            scored(2, State::Live, "7", "3"),
+            scored(3, State::Over, "2", "1"),
+            scored(4, State::Live, "5", "5"),
+        ];
+        let was = |side, text: &str| (("1".to_owned(), side), text.to_owned());
+        assert_eq!(new_scores(&before, &after), [was(Side::Home, "1"), was(Side::Both, "1 : 0")]);
+        assert!(new_scores(&[], &after).is_empty() && new_scores(&after, &after).is_empty());
+        let cricket = scored(5, State::Live, "384 & 329/8 (88.1 ov)", "250");
+        assert_eq!(both_scores(&cricket).as_deref(), Some("384 & 329/8 : 250"));
+    }
 
     #[test]
     fn a_match_is_found_on_the_channels_of_the_list() {

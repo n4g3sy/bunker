@@ -13,12 +13,13 @@ use gpui::{
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
 use tv::guide::Programme;
+use ui::anim::use_opening;
 use ui::theme::Type;
 use ui::{icon, night};
 
 use super::fixtures::clock;
 use super::list::{Station, left};
-use super::look::{logo, press, square};
+use super::look::{around, logo, popping, press};
 use super::{EDGE, GROUPS, Live, MENU, week};
 
 /// Seconds in the width of one pixel: half an hour is 150 wide.
@@ -327,7 +328,7 @@ impl Live {
             .h_full()
             .flex()
             .flex_col()
-            .child(self.bar(cx))
+            .child(self.bar(window, cx))
             .children(self.note().map(|note| note.flex_none().px(px(EDGE)).pb(px(12.))))
             .children(chosen)
             .child(
@@ -345,7 +346,7 @@ impl Live {
                     .child(rows.track_scroll(&self.guide.scroll).flex_1().min_h_0())
                     .children(line)
                     .children(badge)
-                    .children(self.days_menu(now, cx)),
+                    .children(self.days_menu(now, window, cx)),
             )
     }
 
@@ -401,7 +402,7 @@ impl Live {
             }))
     }
 
-    fn days_menu(&self, now: Timestamp, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn days_menu(&self, now: Timestamp, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let shown = Timestamp::from_second(self.guide.from(now)).ok().map(day);
         let days = (-1..7).filter_map(|k| {
             let at = now.checked_add(SignedDuration::from_hours(24 * k)).ok()?;
@@ -433,11 +434,14 @@ impl Live {
                 }));
             Some(row)
         });
+        let days: Vec<_> = days.collect();
         self.guide.days.then(|| {
+            let (shown, away) = use_opening("days", 8., window, cx);
             div()
                 .absolute()
                 .left(px(EDGE - 8.))
-                .top(px(HEAD + 4.))
+                .top(px(HEAD + 4. - away))
+                .opacity(shown)
                 .w(px(200.))
                 .p(px(8.))
                 .rounded(px(16.))
@@ -449,7 +453,7 @@ impl Live {
                     this.guide.days = false;
                     cx.notify();
                 }))
-                .children(days.collect::<Vec<_>>())
+                .children(days)
                 .into_any_element()
         })
     }
@@ -498,7 +502,8 @@ impl Live {
         let (name, glyph_star) =
             if starred { ("Remove from favourites", "star") } else { ("Add to favourites", "unstar") };
         let ink = if starred { night::warning() } else { night::ink() };
-        let star = square("guide-star", name, glyph_star, 42., (night::control(), night::raised(), ink))
+        let glyph_star = popping(format!("pop-{channel}"), starred, icon(glyph_star, 20., ink));
+        let star = around("guide-star", name, glyph_star, 42., (night::control(), night::raised()))
             .on_click(cx.listener(move |this, _, _, cx| this.star(channel, cx)));
         let panel = div()
             .flex_none()

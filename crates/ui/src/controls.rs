@@ -4,8 +4,8 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    App, ClickEvent, CursorStyle, ElementId, FontWeight, IntoElement, MouseButton, Rgba, SharedString, Svg, Window,
-    div, px, svg,
+    App, ClickEvent, CursorStyle, ElementId, FontWeight, IntoElement, MouseButton, Rgba, SharedString, Svg,
+    Transformation, Window, div, px, svg,
 };
 
 use crate::anim::use_spring;
@@ -17,6 +17,11 @@ pub type OnClick = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
 pub fn icon(name: &'static str, size: f32, color: Rgba) -> Svg {
     svg().path(SharedString::from(format!("icons/{name}.svg"))).size(px(size)).flex_none().text_color(color)
+}
+
+/// The same icon, drawn `scale` times as large around its middle. It takes no more room.
+pub fn sized(icon: Svg, scale: f32) -> Svg {
+    if scale == 1. { icon } else { icon.with_transformation(Transformation::scale(gpui::size(scale, scale))) }
 }
 
 /// How a button looks.
