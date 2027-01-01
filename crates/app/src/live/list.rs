@@ -10,6 +10,7 @@ use library::Art;
 use tv::guide::Programme;
 use tv::pair::Finder;
 use tv::playlist::{Address, Role};
+use tv::words::{Quality, channel_key, is_backup, without_quality};
 
 /// A station of a guide: the source, and its name there.
 pub type Station = (i64, String);
@@ -31,12 +32,21 @@ pub struct Channel {
     /// Its name in the guide according to the playlist, and its place among the channels with the same names.
     guide: String,
     nth: u32,
+    pub quality: Quality,
+    /// The copies of a channel have the same number, and the best one the highest rank.
+    pub copy: usize,
+    pub rank: (Quality, bool),
 }
 
 impl Channel {
     /// What it is remembered by.
     pub fn key(&self) -> Key {
         Key { name: self.name.to_string(), guide: self.guide.clone(), nth: self.nth }
+    }
+
+    /// Whether its name holds `query`, in small letters.
+    pub fn holds(&self, query: &str) -> bool {
+        self.low.contains(query)
     }
 }
 
@@ -58,6 +68,41 @@ pub struct Group {
     pub channels: Vec<usize>,
 }
 
+impl Group {
+    pub fn holds(&self, query: &str) -> bool {
+        self.low.contains(query)
+    }
+}
+
+/// Tells which channels are copies of one: they have the same name but for its quality, in the same country, and share
+/// their station or their group.
+#[derive(Default)]
+struct Copies(HashMap<(String, Option<String>, String), usize>);
+
+impl Copies {
+    /// The number of a channel. `alone` is the one of a channel without copies.
+    fn number(&mut self, channel: &tv::playlist::Channel, alone: usize) -> usize {
+        let name = channel_key(&channel.name);
+        if name.is_empty() {
+            return alone;
+        }
+        let country = tv::country::country(channel);
+        let group = channel.groups.first().map(|g| format!("group {}", without_quality(g)));
+        let guide = channel.guide_id.as_ref().filter(|id| !id.is_empty());
+        let guide = guide.map(|id| format!("guide {}", id.to_lowercase()));
+        let keys: Vec<_> = [guide, Some(group.unwrap_or_default())]
+            .into_iter()
+            .flatten()
+            .map(|by| (name.clone(), country.clone(), by))
+            .collect();
+        let number = keys.iter().find_map(|key| self.0.get(key)).copied().unwrap_or(alone);
+        for key in keys {
+            self.0.entry(key).or_insert(number);
+        }
+        number
+    }
+}
+
 /// The channels of a playlist, without the titles and the empty events that providers put between them.
 #[derive(Debug, Default, PartialEq)]
 pub struct List {
@@ -75,12 +120,16 @@ impl List {
         let mut list = Self::default();
         let mut known: HashMap<String, usize> = HashMap::new();
         let mut same: HashMap<(String, String), u32> = HashMap::new();
+        let mut copies = Copies::default();
         for channel in store.channels(playlist)? {
             if channel.role() != Role::Station {
                 continue;
             }
             let station =
                 finders.iter().find_map(|(id, finder)| Some((*id, finder.find(&channel, None).station()?.to_owned())));
+            let copy = copies.number(&channel, list.channels.len());
+            let quality = Quality::of(&channel.name);
+            let rank = (quality, !is_backup(&channel.name));
             let logo = picture(channel.logo);
             for name in channel.groups {
                 let at = *known.entry(name).or_insert_with_key(|name| {
@@ -105,6 +154,9 @@ impl List {
                 number: channel.number.map(Into::into),
                 guide,
                 nth,
+                quality,
+                copy,
+                rank,
             });
         }
         Ok(list)

@@ -72,6 +72,50 @@ pub fn channel_key(name: &str) -> String {
         .join(" ")
 }
 
+/// The words of a name without its quality: `UK | Sport HD` and `UK | Sport FHD` have the same.
+pub fn without_quality(name: &str) -> String {
+    words(name).into_iter().filter(|w| !NOISE.contains(&w.as_str())).collect::<Vec<_>>().join(" ")
+}
+
+/// What a name says of its picture, from the worst to the best.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Quality {
+    Sd,
+    /// It says nothing.
+    Unsaid,
+    Hd,
+    FullHd,
+    UltraHd,
+}
+
+impl Quality {
+    pub fn of(name: &str) -> Self {
+        let one = |word: &String| match word.as_str() {
+            "4k" | "8k" | "uhd" | "2160p" | "3840p" => Some(Self::UltraHd),
+            "fhd" | "1080p" => Some(Self::FullHd),
+            "hd" | "720p" => Some(Self::Hd),
+            "sd" => Some(Self::Sd),
+            _ => None,
+        };
+        words(name).iter().filter_map(one).max().unwrap_or(Self::Unsaid)
+    }
+
+    pub fn name(self) -> Option<&'static str> {
+        match self {
+            Self::Sd => Some("SD"),
+            Self::Unsaid => None,
+            Self::Hd => Some("HD"),
+            Self::FullHd => Some("FHD"),
+            Self::UltraHd => Some("4K"),
+        }
+    }
+}
+
+/// Whether a name says that it stands in for another.
+pub fn is_backup(name: &str) -> bool {
+    words(name).iter().any(|w| matches!(w.as_str(), "backup" | "bk"))
+}
+
 /// `AU: Nine`, `UK | Sky` and `[US] ESPN` lose their prefix. `Sky: Arts` keeps it.
 fn strip_country(name: &str) -> &str {
     let name = name.trim();
@@ -129,6 +173,18 @@ mod tests {
         ] {
             assert_eq!(channel_key(name), key, "{name}");
         }
+    }
+
+    #[test]
+    fn names_say_how_good_they_look() {
+        for (name, quality) in
+            [("UK: Sky Arts ᶠᴴᴰ", "FHD"), ("Sky Arts 4K HDR", "4K"), ("Sky Arts 720p", "HD"), ("Sky Arts SD", "SD")]
+        {
+            assert_eq!(Quality::of(name).name(), Some(quality), "{name}");
+        }
+        assert!(Quality::Hd > Quality::of("Sky Arts") && Quality::of("Sky Arts") > Quality::Sd);
+        assert!(is_backup("Sky Arts (backup)") && !is_backup("Back to Back"));
+        assert_eq!(without_quality("UK | Sport ᴴᴰ"), without_quality("UK | Sport FHD"));
     }
 
     #[test]

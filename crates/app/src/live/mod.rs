@@ -5,6 +5,7 @@
 
 mod add;
 pub mod airing;
+mod choose;
 mod fixtures;
 mod games;
 mod guide;
@@ -95,8 +96,11 @@ pub struct Live {
     /// What is hidden of each playlist that was read. What the database has is older, or the same.
     hidden: HashMap<i64, Hidden>,
     away: hide::Away,
-    /// What is hidden is on screen too, to choose.
-    choosing: bool,
+    /// What was hidden before each change, to take it back.
+    past: Vec<(i64, Hidden)>,
+    picker: choose::Picker,
+    /// A playlist that was just added: with many channels, one starts by choosing.
+    greet: Option<i64>,
     saving: Option<JoinHandle<()>>,
     guide: guide::Guide,
     /// A channel that was asked for before its playlist was read.
@@ -213,6 +217,7 @@ impl Live {
     pub fn new(handle: Handle, file: PathBuf, cx: &mut Context<Self>) -> Self {
         let query = cx.new(|cx| TextField::new("Search channels and programmes", cx));
         let filter = cx.new(|cx| TextField::new("Filter groups", cx));
+        let find = cx.new(|cx| TextField::new("Search categories and channels", cx));
         let subscriptions = vec![
             cx.subscribe(&query, |this: &mut Self, _, _: &Changed, cx| {
                 this.hot = None;
@@ -220,6 +225,7 @@ impl Live {
                 this.to_top();
             }),
             cx.subscribe(&filter, |this: &mut Self, _, _: &Changed, cx| this.pick(cx)),
+            cx.subscribe(&find, |this: &mut Self, _, _: &Changed, cx| this.arrange(cx)),
         ];
         let beat = cx.spawn(async move |this, cx| {
             loop {
@@ -246,7 +252,9 @@ impl Live {
             stars: HashSet::new(),
             hidden: HashMap::new(),
             away: hide::Away::default(),
-            choosing: false,
+            past: Vec::new(),
+            picker: choose::Picker::new(find),
+            greet: None,
             saving: None,
             guide: guide::Guide::default(),
             wanted: None,
@@ -280,6 +288,7 @@ impl Live {
     /// The window shows this page.
     pub fn enter(&mut self, settings: Settings, window: &mut Window, cx: &mut Context<Self>) {
         (self.open, self.settings, self.sport_on) = (true, settings, false);
+        self.picker.open = false;
         window.focus(&self.focus, cx);
         self.look(cx);
         cx.notify();
@@ -413,8 +422,10 @@ impl Live {
         (self.hot, self.looked, self.stars) = (None, Instant::now(), stars);
         if let Some(id) = playlist {
             self.hidden.entry(id).or_insert(hidden);
+            self.meet_groups(id, cx);
         }
-        self.sort_out();
+        self.picker.forget(&self.list);
+        self.sort_out(cx);
         self.guide.forget();
         self.search_again(cx);
         self.pick(cx);
@@ -468,6 +479,7 @@ impl Live {
                 match added {
                     Ok((playlist, guide)) => {
                         (this.form, this.playlist, this.group) = (None, Some(playlist), Of::All);
+                        this.greet = Some(playlist);
                         this.read(false, cx);
                         if let Some(guide) = guide {
                             this.bring_guide(guide, cx);
@@ -540,16 +552,14 @@ impl Live {
     // ---- what is shown -------------------------------------------------------------------
 
     fn pick(&mut self, cx: &mut Context<Self>) {
-        if matches!(self.group, Of::Group(group) if !self.choosing && self.away.groups.contains(&group)) {
+        if matches!(self.group, Of::Group(group) if self.away.groups.contains(&group)) {
             self.group = Of::All;
             self.to_top();
         }
         self.shown = self.list.pick(self.group, &self.stars, self.query.read(cx).text(), &self.on);
         self.groups = self.list.groups(self.filter.read(cx).text());
-        if !self.choosing {
-            self.shown.retain(|k| !self.away.channels.contains(k));
-            self.groups.retain(|g| !self.away.groups.contains(g));
-        }
+        self.shown.retain(|k| !self.away.channels.contains(k));
+        self.groups.retain(|g| !self.away.groups.contains(g));
         self.hot = self.hot.filter(|k| *k < self.shown.len());
         cx.notify();
     }
@@ -577,7 +587,7 @@ impl Live {
             }
         })
         .detach();
-        self.sort_out();
+        self.sort_out(cx);
         self.pick(cx);
     }
 
@@ -616,7 +626,7 @@ impl Live {
     }
 
     fn typing(&self, window: &Window, cx: &gpui::App) -> bool {
-        [&self.query, &self.filter].iter().any(|f| f.focus_handle(cx).is_focused(window))
+        [&self.query, &self.filter, &self.picker.find].iter().any(|f| f.focus_handle(cx).is_focused(window))
             || self.form.as_ref().is_some_and(|form| form.typing(window, cx))
             || self.teams_typing(window, cx)
     }
@@ -648,6 +658,10 @@ impl Live {
 
     fn key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let stroke = &event.keystroke;
+        if self.picker.open && stroke.modifiers.control && stroke.key == "z" && !self.typing(window, cx) {
+            self.undo(cx);
+            return cx.stop_propagation();
+        }
         if stroke.modifiers.control || stroke.modifiers.alt || stroke.modifiers.platform {
             return;
         }
@@ -691,6 +705,12 @@ impl Live {
             }
             return;
         }
+        if self.picker.open {
+            if self.picker_key(key, window, cx) {
+                cx.stop_propagation();
+            }
+            return;
+        }
         match key {
             "escape" if self.form.is_some() => {
                 self.form = None;
@@ -705,7 +725,6 @@ impl Live {
             }
             "escape" if !ours => window.focus(&self.focus, cx),
             "escape" if self.guide.close_days() => {}
-            "escape" if self.choosing => self.choose_hidden(false, cx),
             "escape" => cx.emit(Told::Go(Page::Home)),
             "enter" if self.guide.on => self.watch_chosen(window, cx),
             "enter" => {
@@ -782,7 +801,12 @@ impl Live {
             .gap(px(10.))
             .border_r_1()
             .border_color(night::line())
-            .child(self.groups_head(cx))
+            .child(
+                div().flex_none().flex().gap(px(8.)).child(search(&self.filter, 40.).flex_1().min_w_0()).child(
+                    square("choose", "Choose channels", "eye", 40., (night::card(), night::raised(), night::muted()))
+                        .on_click(cx.listener(|this, _, window, cx| this.open_picker(Default::default(), window, cx))),
+                ),
+            )
             .child(rows.flex_1().min_h_0())
     }
 
@@ -817,17 +841,16 @@ impl Live {
         };
         let picture = logo(picture, 24., 24., window, cx);
         let glyph = picture.is_none().then(|| icon(glyph.0, 18., glyph.1));
-        let (eye, dim) = match group {
-            Of::Group(at) => (Some(self.group_eye(k, at, cx)), self.away.groups.contains(&at)),
-            _ => (None, false),
+        let eye = match group {
+            Of::Group(at) => Some(self.group_eye(k, at, cx)),
+            _ => None,
         };
-        // The eye takes the place of the count: under the pointer, or everywhere while one chooses.
+        // Under the pointer, the eye takes the place of the count.
         let hover: SharedString = format!("group-row-{k}").into();
-        let choosing = self.choosing;
         let (covered, over) = (eye.is_some(), hover.clone());
         let eye = eye.map(|eye| {
             let eye = eye.absolute().top(px(8.)).right(px(4.));
-            eye.when(!choosing, |d| d.invisible().group_hover(hover.clone(), |s| s.visible()))
+            eye.invisible().group_hover(hover.clone(), |s| s.visible())
         });
         let row = press(("group", k), name.clone())
             .group(hover.clone())
@@ -853,18 +876,16 @@ impl Live {
                     .justify_center()
                     .rounded(px(9.))
                     .bg(night::raised())
-                    .when(dim, |d| d.opacity(hide::DIM))
                     .children(picture)
                     .children(glyph),
             )
-            .child(div().flex_1().min_w_0().truncate().when(dim, |d| d.opacity(hide::DIM)).child(name))
+            .child(div().flex_1().min_w_0().truncate().child(name))
             .child(
                 div()
                     .flex_none()
                     .body(12.5)
                     .text_color(night::faint())
-                    .when(covered && choosing, |d| d.invisible())
-                    .when(covered && !choosing, |d| d.group_hover(over, |s| s.invisible()))
+                    .when(covered, |d| d.group_hover(over, |s| s.invisible()))
                     .child(thousands(count)),
             )
             .children(eye)
@@ -979,7 +1000,7 @@ impl Live {
     fn nothing(&self, cx: &gpui::App) -> Option<gpui::Div> {
         let text = match self.group {
             _ if !self.shown.is_empty() => return None,
-            _ if !self.choosing && self.away.channels.len() == self.list.channels.len() => {
+            _ if self.away.channels.len() == self.list.channels.len() => {
                 "Every channel is hidden. Press the eye above the groups to bring some back."
             }
             Of::Favourites if self.query.read(cx).text().trim().is_empty() => {
@@ -1070,7 +1091,7 @@ impl Live {
             .gap(px(12.))
             .child(div().flex_none().medium(22.).font_weight(FontWeight::BOLD).text_color(night::ink()).child(title))
             .child(div().flex_none().body(14.).text_color(night::muted()).child(found))
-            .children(self.hidden_note(window, cx))
+            .children(self.hidden_note(cx))
             .child(div().flex_1())
             .children(self.note());
         let rows = uniform_list(
@@ -1131,21 +1152,18 @@ impl Live {
         let hot = self.hot == Some(k);
         let starred = self.stars.contains(&channel);
         let group: SharedString = format!("card-{k}").into();
-        // The corner is for the one that is always there.
-        let (star_at, eye_at) = if self.choosing { (40., 6.) } else { (6., 40.) };
         let star = self
             .star_button(("star", k), channel, 32., cx)
             .absolute()
             .top(px(6.))
-            .right(px(star_at))
+            .right(px(6.))
             .when(!starred && !hot, |d| d.invisible().group_hover(group.clone(), |s| s.visible()));
         let eye = self
-            .eye_button(("hide", k), channel, 32., cx)
+            .channel_eye(k, channel, cx)
             .absolute()
             .top(px(6.))
-            .right(px(eye_at))
-            .when(!self.choosing && !hot, |d| d.invisible().group_hover(group.clone(), |s| s.visible()));
-        let dim = self.away.channels.contains(&channel);
+            .right(px(40.))
+            .when(!hot, |d| d.invisible().group_hover(group.clone(), |s| s.visible()));
         press(("channel", k), item.name.clone())
             .group(group)
             .relative()
@@ -1171,13 +1189,11 @@ impl Live {
                     // Inside the border: what overflows is cut straight, not round.
                     .rounded_t(px(14.))
                     .bg(night::raised())
-                    .when(dim, |d| d.opacity(hide::DIM))
                     .children(picture)
                     .children(letters),
             )
             .child(
                 div()
-                    .when(dim, |d| d.opacity(hide::DIM))
                     .px(px(12.))
                     .pt(px(8.))
                     .flex()
@@ -1253,6 +1269,12 @@ impl Render for Live {
         if self.ready && self.wanted.is_some() {
             cx.defer_in(window, Self::play_wanted);
         }
+        if self.greet.is_some() && self.greet == self.playlist && !self.list.channels.is_empty() {
+            self.greet = None;
+            if self.list.channels.len() > choose::MANY {
+                cx.defer_in(window, |this, window, cx| this.open_picker(Default::default(), window, cx));
+            }
+        }
         let root = div()
             .id("live")
             .size_full()
@@ -1280,6 +1302,10 @@ impl Render for Live {
             true => self.guide_page(window, cx).into_any_element(),
             false => self.channels(window, cx).into_any_element(),
         };
-        root.child(groups).child(channels).children(self.playlists_menu(window, cx)).child(Last)
+        root.child(groups)
+            .child(channels)
+            .children(self.playlists_menu(window, cx))
+            .children(self.picker_window(window, cx))
+            .child(Last)
     }
 }

@@ -1,14 +1,16 @@
 //! What the pages of the channels are made of.
 
+use gpui::accesskit::Toggled;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, Div, ElementId, Entity, FontWeight, MouseButton, Rgba, SharedString, Stateful, Svg, Window,
     canvas, div, px,
 };
 use library::Art;
-use ui::anim::use_pop;
+use ui::anim::{use_pop, use_spring};
 use ui::controls::sized;
-use ui::theme::Type;
+use ui::spring::Tune;
+use ui::theme::{Type, mix};
 use ui::{TextField, art, icon, night};
 
 /// How much of a button shows while it is held down.
@@ -144,4 +146,44 @@ impl RenderOnce for Last {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         canvas(|_, window, cx| art::end_frame(window, cx), |_, (), _, _| ()).absolute().size_0()
     }
+}
+
+/// Something that is on, off, or on for a part of it. `of` is what it is about: the lines of a list are drawn again for
+/// others.
+#[derive(IntoElement)]
+struct Switch {
+    of: SharedString,
+    share: f32,
+}
+
+impl RenderOnce for Switch {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let at = use_spring(self.of, self.share, Tune::PANEL, window, cx);
+        let full = at.clamp(0., 1.);
+        let knob = div().absolute().top(px(3.)).left(px(3. + 16. * at)).size(px(18.)).rounded_full();
+        div()
+            .relative()
+            .w(px(40.))
+            .h(px(24.))
+            .flex_none()
+            .rounded_full()
+            .bg(mix(night::control(), night::blue(), full))
+            .child(knob.bg(mix(night::faint(), night::ink(), full)))
+    }
+}
+
+pub fn toggle(
+    id: impl Into<ElementId>,
+    of: &str,
+    name: impl Into<SharedString>,
+    on: impl Into<Toggled>,
+) -> Stateful<Div> {
+    let on = on.into();
+    let share = match on {
+        Toggled::False => 0.,
+        Toggled::Mixed => 0.5,
+        Toggled::True => 1.,
+    };
+    let switch = Switch { of: format!("switch-{of}").into(), share };
+    press(id, name).role(gpui::accesskit::Role::Switch).aria_toggled(on).rounded_full().child(switch)
 }

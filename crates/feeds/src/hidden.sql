@@ -10,6 +10,6 @@ CREATE TABLE IF NOT EXISTS hidden_channel (
   name TEXT NOT NULL,
   guide TEXT NOT NULL,
   nth INTEGER NOT NULL,
-  hidden INTEGER NOT NULL,
+  hidden INTEGER NOT NULL,           -- 0: shown, 1: hidden, 2: shown whatever the rules say
   PRIMARY KEY (source, name, guide, nth)
 ) WITHOUT ROWID;

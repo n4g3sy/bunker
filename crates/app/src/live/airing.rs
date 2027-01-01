@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use feeds::store::{Hidden, Key};
+use feeds::store::Key;
 use feeds::{Origin, Result, Store};
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, EventEmitter, FontWeight, SharedString, Task, Window, div, px};
@@ -107,7 +107,7 @@ fn known(store: &Store) -> Result<Option<Vec<Known>>> {
     }
     let (hidden, stars) = (store.hidden(first.id)?, store.favourites(first.id)?);
     // Whole groups can be hidden at the start of the playlist.
-    let first_ones = if hidden == Hidden::default() { FIRST } else { usize::MAX >> 1 };
+    let first_ones = if hidden.is_empty() { FIRST } else { usize::MAX >> 1 };
     let mut same: HashMap<Key, u32> = HashMap::new();
     for channel in store.first_channels(first.id, first_ones)?.into_iter().filter(|c| c.role() == Role::Station) {
         let mut key = key(&channel, 0);
@@ -347,6 +347,7 @@ mod tests {
     #![allow(clippy::unwrap_used)]
 
     use super::*;
+    use feeds::store::Hidden;
 
     #[test]
     fn what_is_hidden_is_left_out() {
