@@ -6,7 +6,7 @@
 mod add;
 pub mod airing;
 mod choose;
-mod fixtures;
+pub mod fixtures;
 mod games;
 mod guide;
 mod hide;
@@ -82,6 +82,8 @@ struct Playlist {
     id: i64,
     name: SharedString,
     origin: Origin,
+    /// It waits for its login, or for its file.
+    lost: bool,
 }
 
 pub struct Live {
@@ -189,6 +191,9 @@ async fn renew(file: PathBuf, all: bool) -> feeds::Result<()> {
     let now = Timestamp::now();
     let mut wrong = None;
     for source in Store::open(&file)?.sources()? {
+        if source.is_lost() {
+            continue;
+        }
         let old = source.refreshed.is_none_or(|at| now.duration_since(at) >= FRESH);
         if (all || old)
             && let Err(error) = feeds::refresh(&client, &file, source.id, week()).await
@@ -216,12 +221,14 @@ fn read(file: &std::path::Path, wanted: Option<i64>) -> feeds::Result<Read> {
     let store = Store::open(file)?;
     let sources = store.sources()?;
     let now = Timestamp::now();
-    let old = sources.iter().any(|s| s.refreshed.is_none_or(|at| now.duration_since(at) >= FRESH));
+    let old = sources.iter().any(|s| !s.is_lost() && s.refreshed.is_none_or(|at| now.duration_since(at) >= FRESH));
     let (guides, lists): (Vec<_>, Vec<_>) = sources.into_iter().partition(|s| matches!(s.origin, Origin::Guide(_)));
     let guides =
         guides.into_iter().map(|s| manage::Guide { id: s.id, name: s.name.into(), origin: s.origin }).collect();
-    let playlists: Vec<_> =
-        lists.into_iter().map(|s| Playlist { id: s.id, name: s.name.into(), origin: s.origin }).collect();
+    let playlists: Vec<_> = lists
+        .into_iter()
+        .map(|s| Playlist { id: s.id, lost: s.is_lost(), name: s.name.into(), origin: s.origin })
+        .collect();
     let known = wanted.filter(|id| playlists.iter().any(|p| p.id == *id));
     let playlist = known.or(playlists.first().map(|p| p.id));
     let list = playlist.map(|id| List::read(&store, id)).transpose()?.unwrap_or_default();

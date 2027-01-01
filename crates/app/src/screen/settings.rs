@@ -21,10 +21,10 @@ use crate::data::{capital, language};
 use crate::i18n::{count, tr};
 use crate::knob::{Knob, PICTURE, STYLE};
 use crate::live::look::press;
-use crate::settings::{NEXT, Settings, Show};
+use crate::settings::{AHEAD, NEXT, Settings, Show};
 use crate::update::{self, Update, Way};
 
-const SECTIONS: [(&str, &str); 8] = [
+const SECTIONS: [(&str, &str); 9] = [
     ("Lecture", "Playback"),
     ("Image", "Picture"),
     ("Son", "Sound"),
@@ -33,14 +33,16 @@ const SECTIONS: [(&str, &str); 8] = [
     ("Apparence", "Appearance"),
     ("Raccourcis", "Shortcuts"),
     ("À propos", "About"),
+    ("Notifications", "Notifications"),
 ];
 /// The order they are shown in.
-const ORDER: [usize; 8] = [SOURCES, 0, 1, 2, 3, APPEARANCE, 6, ABOUT];
+const ORDER: [usize; 9] = [SOURCES, 0, 1, 2, 3, NOTICES, APPEARANCE, 6, ABOUT];
 pub(super) const SOUND: usize = 2;
 pub(crate) const SUBTITLES: usize = 3;
 pub(super) const SOURCES: usize = 4;
 const APPEARANCE: usize = 5;
 const ABOUT: usize = 7;
+const NOTICES: usize = 8;
 /// Between the output of the sound and its language.
 const HEARING: [Knob; 4] = [Knob::Raw, Knob::Night, Knob::Voices, Knob::AudioDelay];
 /// Longest choice shown on one line.
@@ -99,6 +101,12 @@ impl Default for Page {
             way: update::way(),
             scroll: gpui::ScrollHandle::new(),
         }
+    }
+}
+
+impl Page {
+    pub fn browsers(&self) -> &[(&'static str, &'static str)] {
+        &self.browsers
     }
 }
 
@@ -546,6 +554,8 @@ impl Screen {
             page = page
                 .child(title(tr("Listes de chaînes et guides", "Playlists and TV guides")).pt(px(16.)))
                 .child(card(self.channel_lines(cx)))
+                .child(title(tr("Sauvegarde", "Backup")).pt(px(16.)))
+                .child(card(self.backup_lines(cx)))
                 .child(title(tr("Installation", "Setup")).pt(px(16.)))
                 .child(card(self.over_lines(cx)))
                 .child(thanks);
@@ -560,6 +570,18 @@ impl Screen {
                     .child(title(tr("Interface", "Interface")).pt(px(16.)));
             }
             page = page.child(card(self.lines(cx)));
+            if here == NOTICES {
+                let note = tr(
+                    "Les alertes arrivent tant que Bunker est ouvert, même réduit ou derrière une autre fenêtre. Rien \
+                     n’arrive quand il est fermé.",
+                    "Alerts arrive while Bunker is open, even minimised or behind another window. Nothing arrives once \
+                     it is closed.",
+                );
+                page = page
+                    .child(title(tr("Matchs", "Matches")).pt(px(16.)))
+                    .child(card(self.match_lines(cx)))
+                    .child(div().px(px(4.)).body(13.5).text_color(night::muted()).child(note));
+            }
             if here == PLAYBACK {
                 page = page.child(title(tr("Bandes-annonces", "Trailers")).pt(px(16.))).child(self.trailer_card(cx));
                 for text in TRAILERS.map(|(fr, en)| tr(fr, en)) {
@@ -578,7 +600,7 @@ impl Screen {
                     .px(px(EDGE))
                     .pt(px(8.))
                     .child(div().heading(28., "Geist T30").text_color(night::ink()).child(tr("Réglages", "Settings")))
-                    .child(div().mt(px(10.)).mb(px(18.)).ml(px(-14.)).flex().gap(px(2.)).children(tabs)),
+                    .child(div().mt(px(10.)).mb(px(18.)).ml(px(-14.)).flex().flex_wrap().gap(px(2.)).children(tabs)),
             )
             .child(
                 div()
@@ -592,6 +614,42 @@ impl Screen {
                     .child(page),
             )
             .into_any_element()
+    }
+
+    /// When to tell that a team is about to play.
+    fn match_lines(&self, cx: &mut Context<Self>) -> Vec<Line> {
+        let s = &self.settings;
+        let teams = tr("Les équipes suivies dans la page Sport", "For the teams you follow on the Sport page");
+        let mut lines = vec![Line {
+            note: Some(teams.into()),
+            ..self.toggle(
+                tr("Prévenir avant les matchs de mes équipes", "Notify me before my teams play"),
+                s.matches,
+                |s, on| s.matches = on > 0,
+                cx,
+            )
+        }];
+        if !s.matches {
+            return lines;
+        }
+        let names = [
+            tr("30 minutes avant", "30 minutes before"),
+            tr("10 minutes avant", "10 minutes before"),
+            tr("5 minutes avant", "5 minutes before"),
+            tr("Au début du match", "When the match starts"),
+        ];
+        lines.extend(AHEAD.into_iter().zip(names).map(|(minutes, name)| {
+            let screen = cx.entity().downgrade();
+            let control = Toggle::new(name, name, s.ahead.contains(&minutes), move |on, window, cx| {
+                let change = |s: &mut Settings| {
+                    s.ahead.retain(|m| *m != minutes);
+                    s.ahead.extend(on.then_some(minutes));
+                };
+                _ = screen.update(cx, |this, cx| this.set(change, window, cx));
+            });
+            Line { name: name.into(), note: None, control: Some(control.into_any_element()) }
+        }));
+        lines
     }
 
     /// The browser whose YouTube sign-in trailers may use.
@@ -697,14 +755,6 @@ impl Screen {
                         },
                         cx,
                     ),
-                    self.toggle(
-                        tr("Prévenir des arrivées et des nouveaux épisodes", "Notify of arrivals and new episodes"),
-                        s.notify,
-                        |s, on| {
-                            s.notify = on > 0;
-                        },
-                        cx,
-                    ),
                     Line {
                         note: Some(
                             tr("Dans une petite fenêtre, par-dessus les autres", "In a small window, over the others")
@@ -746,6 +796,12 @@ impl Screen {
             }
             SOURCES => self.account_lines(cx),
             ABOUT => self.about_lines(cx),
+            NOTICES => vec![self.toggle(
+                tr("Prévenir des arrivées et des nouveaux épisodes", "Notify of arrivals and new episodes"),
+                s.notify,
+                |s, on| s.notify = on > 0,
+                cx,
+            )],
             APPEARANCE => {
                 let motion = [tr("Complètes", "Full"), tr("Réduites", "Reduced")];
                 let sizes = ["90 %", "100 %", "115 %"];
