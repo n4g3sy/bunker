@@ -17,7 +17,7 @@ icons!(
     "anime", "back", "book", "calendar", "camera", "cc", "check", "close", "corner", "cup", "down", "eye", "film",
     "fold", "folder", "fwd", "gear", "grid", "guide", "heart", "history", "home", "inbox", "info", "left", "live",
     "logo", "max", "min", "minus", "moon", "mute", "next", "pause", "people", "play", "plus", "prev", "quiet",
-    "refresh", "right", "search", "shuffle", "stack", "stalk", "star", "tmdb", "tomato", "tune", "tv", "uneye",
+    "refresh", "right", "search", "shuffle", "stack", "stalk", "star", "tmdb", "tomato", "tune", "tv", "undo", "uneye",
     "unstar", "up", "vol",
 );
 

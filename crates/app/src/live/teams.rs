@@ -5,21 +5,19 @@ use std::collections::HashMap;
 use feeds::matches::{Favourite, Followed, League, Matches, Team, refresh_leagues, refresh_teams};
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, Context, Div, Entity, FontWeight, SharedString, Stateful, Subscription, UniformListScrollHandle,
-    Window, div, px, uniform_list,
+    AnyElement, Context, Entity, FontWeight, SharedString, Subscription, UniformListScrollHandle, Window, div, px,
+    uniform_list,
 };
 use jiff::Timestamp;
 use library::Art;
 use tv::words::words;
-use ui::anim::use_spring;
 use ui::input::Changed;
-use ui::spring::Tune;
-use ui::theme::{Type, mix};
+use ui::theme::Type;
 use ui::{TextField, icon, night};
 
 use super::fixtures::{badge, crest};
 use super::games::{KNOWN, known, short, sport_name};
-use super::look::{action, popping, press, search};
+use super::look::{action, popping, press, search, toggle};
 use super::{EDGE, GAP, Live, MENU, sentence};
 
 const SIDE: f32 = 340.;
@@ -137,37 +135,9 @@ fn picture(league: &League) -> Option<Art> {
     league.logo_dark.clone().or_else(|| league.logo.clone()).map(Art::Web)
 }
 
-/// Something that is on or off. `of` is what it is about: the lines of a list are drawn again for others.
-#[derive(IntoElement)]
-struct Switch {
-    of: SharedString,
-    on: bool,
-}
-
-impl RenderOnce for Switch {
-    fn render(self, window: &mut Window, cx: &mut gpui::App) -> impl IntoElement {
-        let at = use_spring(self.of, f32::from(self.on), Tune::PANEL, window, cx);
-        let full = at.clamp(0., 1.);
-        let knob = div().absolute().top(px(3.)).left(px(3. + 16. * at)).size(px(18.)).rounded_full();
-        div()
-            .relative()
-            .w(px(40.))
-            .h(px(24.))
-            .flex_none()
-            .rounded_full()
-            .bg(mix(night::control(), night::blue(), full))
-            .child(knob.bg(mix(night::faint(), night::ink(), full)))
-    }
-}
-
 fn star(of: &str, on: bool) -> impl IntoElement + use<> {
     let glyph = if on { icon("star", 18., night::warning()) } else { icon("unstar", 18., night::faint()) };
     popping(format!("pop-{of}"), on, glyph)
-}
-
-fn toggle(id: impl Into<gpui::ElementId>, of: &str, name: impl Into<SharedString>, on: bool) -> Stateful<Div> {
-    let switch = Switch { of: format!("switch-{of}").into(), on };
-    press(id, name).role(gpui::accesskit::Role::Switch).aria_toggled(on.into()).rounded_full().child(switch)
 }
 
 impl Teams {

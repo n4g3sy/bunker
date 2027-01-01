@@ -20,7 +20,7 @@ use crate::{Error, Origin, Place, Result};
 const STEPS: [&str; 2] = [include_str!("schema.sql"), include_str!("watched.sql")];
 /// Tables that came later and change none of the others. They leave the version alone, so that an older build still opens
 /// the file.
-const BESIDE: [&str; 2] = [include_str!("favourite.sql"), include_str!("hidden.sql")];
+const BESIDE: [&str; 3] = [include_str!("favourite.sql"), include_str!("hidden.sql"), include_str!("rules.sql")];
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Source {
@@ -42,19 +42,60 @@ pub struct Key {
     pub nth: u32,
 }
 
+/// What was said of one channel, against what its groups say.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Word {
+    Shown,
+    Hidden,
+    /// Shown, even when a rule would hide it.
+    Always,
+}
+
+/// What is hidden without being chosen one by one.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Rules {
+    /// Only the best copy of each channel is shown.
+    pub copies: bool,
+    /// The channels without a guide are hidden.
+    pub guide: bool,
+    /// The groups a provider adds are hidden until they are asked for.
+    pub fresh: bool,
+}
+
 /// What the user does not want to see of a playlist.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Hidden {
     pub groups: HashSet<String>,
-    /// The channels that differ from their groups, and whether they are hidden.
-    pub channels: HashMap<Key, bool>,
+    /// The channels that differ from their groups.
+    pub channels: HashMap<Key, Word>,
+    pub rules: Rules,
+    /// The groups the playlist had once. Any other is new.
+    pub seen: HashSet<String>,
 }
 
 impl Hidden {
-    /// Whether a channel is not to be seen. One without a word of its own goes with its groups: it is hidden when all
+    /// Everything is shown.
+    pub fn is_empty(&self) -> bool {
+        self.groups.is_empty() && self.channels.is_empty() && !self.rules.copies && !self.rules.guide
+    }
+
+    /// Takes note of the groups a playlist has. Returns whether some were new: those are hidden when the rules say so,
+    /// unless the playlist itself is.
+    pub fn meet<'a>(&mut self, groups: impl Iterator<Item = &'a str>) -> bool {
+        let first = self.seen.is_empty();
+        let new: Vec<_> = groups.filter(|g| !self.seen.contains(*g)).map(str::to_owned).collect();
+        if self.rules.fresh && !first {
+            self.groups.extend(new.iter().cloned());
+        }
+        let met = !new.is_empty();
+        self.seen.extend(new);
+        met
+    }
+
+    /// Whether a channel was chosen not to be seen, leaving the rules aside. One without a word of its own goes with its groups: it is hidden when all
     /// of them are, unless it has a star.
     pub fn hides(&self, channel: &Key, groups: &[String], star: bool) -> bool {
-        let own = || self.channels.get(channel).copied();
+        let own = || self.channels.get(channel).map(|word| *word == Word::Hidden);
         let all = || !star && !groups.is_empty() && groups.iter().all(|g| self.groups.contains(g));
         own().unwrap_or_else(all)
     }
@@ -97,8 +138,8 @@ impl Store {
         // Nothing to prepare: a refresh that writes for a while does not hold up who only reads.
         let version: u32 = sql.query_row("PRAGMA user_version", [], |row| row.get(0))?;
         let beside = "SELECT count(*) FROM sqlite_master WHERE type = 'table'
-                      AND name IN ('favourite', 'hidden_group', 'hidden_channel')";
-        if version as usize == STEPS.len() && sql.query_row(beside, [], |row| row.get::<_, u32>(0))? == 3 {
+                      AND name IN ('favourite', 'hidden_group', 'hidden_channel', 'hidden_rule', 'seen_group')";
+        if version as usize == STEPS.len() && sql.query_row(beside, [], |row| row.get::<_, u32>(0))? == 5 {
             return Ok(Self(sql));
         }
         let tx = sql.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
@@ -277,9 +318,20 @@ impl Store {
         let mut channels =
             self.0.prepare_cached("SELECT name, guide, nth, hidden FROM hidden_channel WHERE source = ?1")?;
         let channels = channels.query_map([source], |row| {
-            Ok((Key { name: row.get(0)?, guide: row.get(1)?, nth: row.get(2)? }, row.get(3)?))
+            let word = match row.get(3)? {
+                0 => Word::Shown,
+                1 => Word::Hidden,
+                _ => Word::Always,
+            };
+            Ok((Key { name: row.get(0)?, guide: row.get(1)?, nth: row.get(2)? }, word))
         })?;
+        let mut rules = self.0.prepare_cached("SELECT copies, guide, fresh FROM hidden_rule WHERE source = ?1")?;
+        let rules =
+            rules.query_row([source], |row| Ok(Rules { copies: row.get(0)?, guide: row.get(1)?, fresh: row.get(2)? }));
+        let mut seen = self.0.prepare_cached("SELECT name FROM seen_group WHERE source = ?1")?;
         Ok(Hidden {
+            rules: rules.optional()?.unwrap_or_default(),
+            seen: seen.query_map([source], |row| row.get(0))?.collect::<rusqlite::Result<_>>()?,
             groups: groups.query_map([source], |row| row.get(0))?.collect::<rusqlite::Result<_>>()?,
             channels: channels.collect::<rusqlite::Result<_>>()?,
         })
@@ -288,16 +340,31 @@ impl Store {
     /// Puts what is hidden of a source in the place of what was.
     pub fn hide(&mut self, source: i64, hidden: &Hidden) -> Result<()> {
         let tx = self.0.transaction()?;
-        tx.execute("DELETE FROM hidden_group WHERE source = ?1", [source])?;
-        tx.execute("DELETE FROM hidden_channel WHERE source = ?1", [source])?;
+        for table in ["hidden_group", "hidden_channel", "seen_group"] {
+            tx.execute(&format!("DELETE FROM {table} WHERE source = ?1"), [source])?;
+        }
+        let Rules { copies, guide, fresh } = hidden.rules;
+        tx.execute(
+            "INSERT OR REPLACE INTO hidden_rule VALUES (?1, ?2, ?3, ?4)",
+            params![source, copies, guide, fresh],
+        )?;
         {
             let mut group = tx.prepare("INSERT INTO hidden_group VALUES (?1, ?2)")?;
             for name in &hidden.groups {
                 group.execute(params![source, name])?;
             }
             let mut channel = tx.prepare("INSERT INTO hidden_channel VALUES (?1, ?2, ?3, ?4, ?5)")?;
-            for (key, hides) in &hidden.channels {
-                channel.execute(params![source, key.name, key.guide, key.nth, hides])?;
+            for (key, word) in &hidden.channels {
+                let word = match word {
+                    Word::Shown => 0,
+                    Word::Hidden => 1,
+                    Word::Always => 2,
+                };
+                channel.execute(params![source, key.name, key.guide, key.nth, word])?;
+            }
+            let mut seen = tx.prepare("INSERT INTO seen_group VALUES (?1, ?2)")?;
+            for name in &hidden.seen {
+                seen.execute(params![source, name])?;
             }
         }
         tx.commit()?;
