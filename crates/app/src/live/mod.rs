@@ -792,6 +792,12 @@ impl Live {
             }
             return;
         }
+        if self.sport_on && self.multi.on {
+            if self.multi_key(key, window, cx) {
+                cx.stop_propagation();
+            }
+            return;
+        }
         if self.sport_on {
             let done = match key {
                 "escape" if !ours && self.typing(window, cx) => {
@@ -1056,20 +1062,25 @@ impl Live {
             ("view-guide", "Guide", "guide"),
             ("view-multi", "Multiview", "multi"),
         ];
+        const SPORT: [(&str, &str, &str); 2] =
+            [("view-matches", "Matches", "grid"), ("view-sport-multi", "Multiview", "multi")];
+        let sport = self.sport_on;
+        let views = if sport { &SPORT[..] } else { &VIEWS[..] };
         let font = Font { weight: FontWeight::SEMIBOLD, ..gpui::font(ui::theme::SANS) };
-        let widths = VIEWS.map(|(_, label, _)| {
-            (ui::controls::text_width(&label.into(), font.clone(), 14., window) + 2. * 15. + 17. + 8.).ceil()
-        });
-        let here = if self.multi.on { 2 } else { usize::from(self.guide.on) };
+        let width = |(_, label, _): &(&'static str, &'static str, &'static str)| {
+            (ui::controls::text_width(&(*label).into(), font.clone(), 14., window) + 2. * 15. + 17. + 8.).ceil()
+        };
+        let widths: Vec<_> = views.iter().map(width).collect();
+        let here = if self.multi.on { views.len() - 1 } else { usize::from(self.guide.on && !sport) };
         // The light part goes from one to the other.
         let left = widths[..here].iter().map(|w| w + SPACE).sum();
-        let left = use_spring("view-left", left, Tune::PANEL, window, cx);
-        let width = use_spring("view-width", widths[here], Tune::PANEL, window, cx);
+        let left = use_spring(("view-left", usize::from(sport)), left, Tune::PANEL, window, cx);
+        let width = use_spring(("view-width", usize::from(sport)), widths[here], Tune::PANEL, window, cx);
         let light =
             div().absolute().top(px(4.)).left(px(4. + left)).w(px(width)).h(px(36.)).rounded(px(10.)).bg(night::ink());
-        let views = VIEWS.into_iter().enumerate().map(|(k, (id, label, glyph))| {
+        let views = views.iter().enumerate().map(|(k, &(id, label, glyph))| {
             let on = here == k;
-            let under = use_spring(("view-under", k), f32::from(on), Tune::PANEL, window, cx).clamp(0., 1.);
+            let under = use_spring((id, 1usize), f32::from(on), Tune::PANEL, window, cx).clamp(0., 1.);
             let ink = mix(night::muted(), night::bg(), under);
             press(id, label)
                 .relative()
@@ -1089,7 +1100,8 @@ impl Live {
                 .on_click(cx.listener(move |this, _, window, cx| {
                     window.focus(&this.focus, cx);
                     match k {
-                        2 => this.open_multi(cx),
+                        _ if id.ends_with("multi") => this.open_multi(cx),
+                        _ if this.sport_on => this.leave_multi(cx),
                         _ => this.show_guide(k == 1, cx),
                     }
                 }))
@@ -1415,7 +1427,7 @@ impl Render for Live {
             return root.child(page);
         }
         let root = root.child(self.main_menu(cx));
-        if self.sport_on {
+        if self.sport_on && !self.multi.on {
             return root.child(self.sport_page(window, cx)).child(Last);
         }
         if let Some(form) = self.form_page(window, cx) {
@@ -1423,6 +1435,9 @@ impl Render for Live {
         }
         if self.multi.on && self.multi.full {
             return root.child(self.multi_tiles(window, cx)).child(Last);
+        }
+        if self.sport_on {
+            return root.child(self.matches_column(cx)).child(self.multi_page(window, cx)).child(Last);
         }
         if self.playlists.is_empty() {
             return root.children(self.ready.then(|| div().flex_1().h_full().child(self.welcome(cx))));
