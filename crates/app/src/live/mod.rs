@@ -13,6 +13,7 @@ mod hide;
 mod list;
 pub mod look;
 pub mod manage;
+mod order;
 mod teams;
 mod watch;
 use std::collections::{HashMap, HashSet};
@@ -20,7 +21,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use feeds::store::Hidden;
+use feeds::store::{Hidden, Order};
 use feeds::{Origin, Refreshed, Store};
 use gpui::prelude::*;
 use gpui::{
@@ -63,6 +64,8 @@ const GAP: f32 = 12.;
 const CARD: f32 = 240.;
 const CARD_H: f32 = 158.;
 const LOGO_H: f32 = 86.;
+/// A row of the groups.
+const GROUP_H: f32 = 48.;
 
 /// What the window has to do.
 pub enum Told {
@@ -99,8 +102,12 @@ pub struct Live {
     /// What is hidden of each playlist that was read. What the database has is older, or the same.
     hidden: HashMap<i64, Hidden>,
     away: hide::Away,
-    /// What was hidden before each change, to take it back.
-    past: Vec<(i64, Hidden)>,
+    /// The order given to the lists of each playlist that was read, like `hidden`.
+    orders: HashMap<i64, Order>,
+    lineup: order::Lineup,
+    dragging: Option<order::Dragging>,
+    /// What was hidden before each change, or the order, to take it back.
+    past: Vec<(i64, hide::Before)>,
     picker: choose::Picker,
     /// A playlist that was just added: with many channels, one starts by choosing.
     greet: Option<i64>,
@@ -115,6 +122,8 @@ pub struct Live {
     hot: Option<usize>,
     columns: usize,
     scroll: UniformListScrollHandle,
+    /// Of the groups.
+    side: UniformListScrollHandle,
     /// The list of playlists is open.
     menu: bool,
     /// The matches are shown instead of the channels.
@@ -194,6 +203,7 @@ struct Read {
     list: List,
     stars: HashSet<usize>,
     hidden: Hidden,
+    order: Order,
     on: On,
     old: bool,
 }
@@ -214,7 +224,8 @@ fn read(file: &std::path::Path, wanted: Option<i64>) -> feeds::Result<Read> {
     let stars = playlist.map(|id| store.favourites(id)).transpose()?.unwrap_or_default();
     let stars = list.starred(&stars);
     let hidden = playlist.map(|id| store.hidden(id)).transpose()?.unwrap_or_default();
-    Ok(Read { playlists, guides, playlist, list, stars, hidden, on: list::on_at(&store, now)?, old })
+    let order = playlist.map(|id| store.order(id)).transpose()?.unwrap_or_default();
+    Ok(Read { playlists, guides, playlist, list, stars, hidden, order, on: list::on_at(&store, now)?, old })
 }
 
 impl Live {
@@ -257,6 +268,9 @@ impl Live {
             stars: HashSet::new(),
             hidden: HashMap::new(),
             away: hide::Away::default(),
+            orders: HashMap::new(),
+            lineup: order::Lineup::default(),
+            dragging: None,
             past: Vec::new(),
             picker: choose::Picker::new(find),
             greet: None,
@@ -270,6 +284,7 @@ impl Live {
             hot: None,
             columns: 1,
             scroll: UniformListScrollHandle::new(),
+            side: UniformListScrollHandle::new(),
             menu: false,
             sport_on: false,
             sport: fixtures::Fixtures::new(matches),
@@ -303,6 +318,7 @@ impl Live {
     /// that is asked for next would not start while this one rests.
     pub fn leave(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.open = false;
+        self.drag_nothing(cx);
         self.stop_watching(window, cx);
         self.close_player();
     }
@@ -410,7 +426,7 @@ impl Live {
     }
 
     fn show(&mut self, read: Read, cx: &mut Context<Self>) {
-        let Read { playlists, guides, playlist, list, stars, hidden, on, .. } = read;
+        let Read { playlists, guides, playlist, list, stars, hidden, order, on, .. } = read;
         // The numbers of the channels change with the playlist: what is on screen is found again by its name.
         if let Of::Group(group) = self.group {
             let old = self.list.groups.get(group);
@@ -429,8 +445,11 @@ impl Live {
         (self.hot, self.looked, self.stars, self.guides) = (None, Instant::now(), stars, guides);
         if let Some(id) = playlist {
             self.hidden.entry(id).or_insert(hidden);
+            self.orders.entry(id).or_insert(order);
             self.meet_groups(id, cx);
         }
+        self.dragging = None;
+        self.line_up();
         self.picker.forget(&self.list);
         self.sort_out(cx);
         self.guide.forget();
@@ -536,6 +555,8 @@ impl Live {
     pub fn forget(&mut self, playlist: i64, cx: &mut Context<Self>) {
         self.menu = false;
         self.hidden.remove(&playlist);
+        self.orders.remove(&playlist);
+        self.past.retain(|(of, _)| *of != playlist);
         let file = self.file.clone();
         let work = self.run_blocking(move || {
             let store = Store::open(&file)?;
@@ -565,8 +586,8 @@ impl Live {
             self.group = Of::All;
             self.to_top();
         }
-        self.shown = self.list.pick(self.group, &self.stars, self.query.read(cx).text(), &self.on);
-        self.groups = self.list.groups(self.filter.read(cx).text());
+        self.shown = self.list.pick(self.lineup.channels(&self.list, self.group), self.query.read(cx).text(), &self.on);
+        self.groups = self.list.groups(&self.lineup.groups, self.filter.read(cx).text());
         self.shown.retain(|k| !self.away.channels.contains(k));
         self.groups.retain(|g| !self.away.groups.contains(g));
         self.hot = self.hot.filter(|k| *k < self.shown.len());
@@ -596,6 +617,7 @@ impl Live {
             }
         })
         .detach();
+        self.line_up();
         self.sort_out(cx);
         self.pick(cx);
     }
@@ -667,8 +689,16 @@ impl Live {
 
     fn key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let stroke = &event.keystroke;
-        if self.picker.open && stroke.modifiers.control && stroke.key == "z" && !self.typing(window, cx) {
+        if stroke.key == "escape" && self.drag_nothing(cx) {
+            cx.stop_active_drag(window);
+            return cx.stop_propagation();
+        }
+        let listing = self.watch.is_none() && !self.sport_on && self.form.is_none() && !self.typing(window, cx);
+        if listing && stroke.modifiers.control && stroke.key == "z" {
             self.undo(cx);
+            return cx.stop_propagation();
+        }
+        if listing && !self.picker.open && stroke.modifiers.alt && self.nudge(&stroke.key, cx) {
             return cx.stop_propagation();
         }
         if stroke.modifiers.control || stroke.modifiers.alt || stroke.modifiers.platform {
@@ -816,7 +846,7 @@ impl Live {
                         .on_click(cx.listener(|this, _, window, cx| this.open_picker(Default::default(), window, cx))),
                 ),
             )
-            .child(rows.flex_1().min_h_0())
+            .child(rows.track_scroll(&self.side).flex_1().min_h_0())
     }
 
     fn group_row(&self, k: usize, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -865,7 +895,7 @@ impl Live {
             .group(hover.clone())
             .relative()
             .w_full()
-            .h(px(48.))
+            .h(px(GROUP_H))
             .pl(px(8.))
             .pr(px(10.))
             .flex()
@@ -899,7 +929,11 @@ impl Live {
             )
             .children(eye)
             .on_click(cx.listener(move |this, _, window, cx| this.choose_group(group, window, cx)));
-        Some(row.into_any_element())
+        let Of::Group(at) = group else { return Some(row.into_any_element()) };
+        let item = order::Item::Group(at);
+        let (shows, _, down) = self.drawn(item, order::Place::Side, (0, k), window, cx);
+        let row = row.top(px(down * GROUP_H)).when(shows < 1., |d| d.opacity(shows));
+        Some(self.draggable(row, item, order::Place::Side, cx).into_any_element())
     }
 
     fn bar(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1101,6 +1135,7 @@ impl Live {
             .child(div().flex_none().medium(22.).font_weight(FontWeight::BOLD).text_color(night::ink()).child(title))
             .child(div().flex_none().body(14.).text_color(night::muted()).child(found))
             .children(self.hidden_note(cx))
+            .children(self.order_note(cx))
             .child(div().flex_1())
             .children(self.note());
         let rows = uniform_list(
@@ -1173,7 +1208,11 @@ impl Live {
             .top(px(6.))
             .right(px(40.))
             .when(!hot, |d| d.invisible().group_hover(group.clone(), |s| s.visible()));
-        press(("channel", k), item.name.clone())
+        let dragged = order::Item::Channel(self.group, channel);
+        let columns = self.columns.max(1);
+        let (shows, across, down) = self.drawn(dragged, order::Place::Page, (k % columns, k / columns), window, cx);
+        let wide = f32::from(window.viewport_size().width) - MENU - GROUPS - 2. * EDGE + GAP;
+        let card = press(("channel", k), item.name.clone())
             .group(group)
             .relative()
             .flex_1()
@@ -1232,8 +1271,11 @@ impl Live {
             )
             .child(star)
             .child(eye)
-            .on_click(cx.listener(move |this, _, window, cx| this.watch(channel, window, cx)))
-            .into_any_element()
+            .left(px(across * wide / columns as f32))
+            .top(px(down * (CARD_H + GAP)))
+            .when(shows < 1., |d| d.opacity(shows))
+            .on_click(cx.listener(move |this, _, window, cx| this.watch(channel, window, cx)));
+        self.draggable(card, dragged, order::Place::Page, cx).into_any_element()
     }
 
     fn welcome(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -1313,6 +1355,7 @@ impl Render for Live {
         };
         root.child(groups)
             .child(channels)
+            .child(self.drag_watcher(cx))
             .children(self.playlists_menu(window, cx))
             .children(self.picker_window(MENU + GROUPS + 16., window, cx))
             .child(Last)

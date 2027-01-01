@@ -3,7 +3,7 @@
 use std::collections::{HashMap, HashSet};
 
 use feeds::Store;
-use feeds::store::{Hidden, Word};
+use feeds::store::{Hidden, Order, Word};
 use gpui::prelude::*;
 use gpui::{Context, ElementId, SharedString, px};
 use ui::theme::Type;
@@ -15,6 +15,23 @@ use super::{Live, sentence};
 
 /// Changes that can be taken back.
 const PAST: usize = 50;
+/// And the channels they may hold together: the order of a whole playlist is long.
+const HEAVY: usize = 200_000;
+
+/// What was before a change.
+pub enum Before {
+    Hidden(Hidden),
+    Order(Order),
+}
+
+impl Before {
+    fn weight(&self) -> usize {
+        match self {
+            Self::Hidden(hidden) => hidden.channels.len(),
+            Self::Order(order) => order.values().map(|keys| keys.len()).sum(),
+        }
+    }
+}
 
 /// What is hidden of a list, by its numbers.
 #[derive(Debug, Default, PartialEq)]
@@ -162,12 +179,19 @@ impl Live {
         if *hidden == before {
             return;
         }
+        self.before(source, Before::Hidden(before));
+        self.keep_hidden(source, cx);
+    }
+
+    /// Keeps what was before a change, to go back to it.
+    pub(super) fn before(&mut self, source: i64, before: Before) {
         self.past.retain(|(of, _)| *of == source);
-        if self.past.len() == PAST {
+        self.past.push((source, before));
+        while self.past.len() > PAST
+            || self.past.len() > 1 && self.past.iter().map(|(_, b)| b.weight()).sum::<usize>() > HEAVY
+        {
             self.past.remove(0);
         }
-        self.past.push((source, before));
-        self.keep_hidden(source, cx);
     }
 
     pub(super) fn can_undo(&self) -> bool {
@@ -180,6 +204,10 @@ impl Live {
             return;
         }
         let Some((source, before)) = self.past.pop() else { return };
+        let before = match before {
+            Before::Hidden(before) => before,
+            Before::Order(before) => return self.undo_order(source, &before, cx),
+        };
         let hidden = self.hidden.entry(source).or_default();
         let seen = std::mem::take(&mut hidden.seen);
         *hidden = Hidden { seen, ..before };
@@ -202,6 +230,16 @@ impl Live {
 
     fn save_hidden(&mut self, source: i64, cx: &mut Context<Self>) {
         let Some(hidden) = self.hidden.get(&source).cloned() else { return };
+        self.save("What is hidden was not saved.", move |store| store.hide(source, &hidden), cx);
+    }
+
+    /// Writes in the database. `wrong` is what to say when it cannot.
+    pub(super) fn save(
+        &mut self,
+        wrong: &'static str,
+        work: impl FnOnce(&mut Store) -> feeds::Result<()> + Send + 'static,
+        cx: &mut Context<Self>,
+    ) {
         let (file, before) = (self.file.clone(), self.saving.take());
         let (tell, told) = tokio::sync::oneshot::channel();
         // One after the other: the last choice has to be the one that stays.
@@ -209,13 +247,13 @@ impl Live {
             if let Some(before) = before {
                 _ = before.await;
             }
-            let saved = tokio::task::spawn_blocking(move || Store::open(&file)?.hide(source, &hidden)).await;
+            let saved = tokio::task::spawn_blocking(move || work(&mut Store::open(&file)?)).await;
             _ = tell.send(saved.unwrap_or_else(|e| Err(feeds::Error::Io(std::io::Error::other(e)))));
         }));
         cx.spawn(async move |this, cx| {
             if let Ok(Err(error)) = told.await {
                 _ = this.update(cx, |this, cx| {
-                    this.trouble = Some(format!("What is hidden was not saved. {}", sentence(&error)).into());
+                    this.trouble = Some(format!("{wrong} {}", sentence(&error)).into());
                     cx.notify();
                 });
             }

@@ -20,6 +20,7 @@ use ui::{icon, night};
 use super::fixtures::clock;
 use super::list::{Station, left};
 use super::look::{around, logo, popping, press, square};
+use super::order::{Item, Place};
 use super::{EDGE, GROUPS, Live, MENU, week};
 
 /// Seconds in the width of one pixel: half an hour is 150 wide.
@@ -30,7 +31,7 @@ const DAY: i64 = 24 * HOUR;
 /// Channels, on the left.
 const SIDE: f32 = 250.;
 const HEAD: f32 = 36.;
-const ROW: f32 = 66.;
+pub const ROW: f32 = 66.;
 /// Between two programmes.
 const SLIT: f32 = 4.;
 /// Narrower than this, only the title of a programme.
@@ -568,9 +569,54 @@ impl Live {
         let Some((channel, item)) = self.shown.get(k).and_then(|c| Some((*c, self.list.channels.get(*c)?))) else {
             return row.into_any_element();
         };
-        let hot = self.hot.unwrap_or(0) == k;
+        let dragged = Item::Channel(self.group, channel);
+        let (shows, _, down) = self.drawn(dragged, Place::Page, (0, k), window, cx);
+        let row = row.relative().top(px(down * ROW)).when(shows < 1., |d| d.opacity(shows));
+        let hot = self.hot.unwrap_or(0) == k && self.dragging.is_none();
         let picture = logo(item.logo.as_ref(), 40., 34., window, cx);
         let glyph = picture.is_none().then(|| icon("live", 18., night::faint()));
+        let name = press(("guide-channel", k), item.name.clone())
+            .tab_stop(false)
+            .flex_1()
+            .min_w_0()
+            .h(px(56.))
+            .px(px(8.))
+            .flex()
+            .items_center()
+            .gap(px(11.))
+            .rounded(px(12.))
+            .hover(|s| s.bg(night::card()))
+            .children(
+                item.number
+                    .clone()
+                    .map(|n| div().w(px(28.)).flex_none().body(12.5).text_color(night::faint()).child(n)),
+            )
+            .child(
+                div()
+                    .w(px(52.))
+                    .h(px(46.))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(11.))
+                    .bg(night::raised())
+                    .children(picture)
+                    .children(glyph),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .medium(13.5)
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(night::ink())
+                    .line_height(px(17.))
+                    .line_clamp(2)
+                    .text_ellipsis()
+                    .child(item.name.clone()),
+            )
+            .on_click(cx.listener(move |this, _, window, cx| this.watch(channel, window, cx)));
         let side = div()
             .w(px(SIDE))
             .h_full()
@@ -579,50 +625,7 @@ impl Live {
             .pr(px(6.))
             .flex()
             .items_center()
-            .child(
-                press(("guide-channel", k), item.name.clone())
-                    .tab_stop(false)
-                    .flex_1()
-                    .min_w_0()
-                    .h(px(56.))
-                    .px(px(8.))
-                    .flex()
-                    .items_center()
-                    .gap(px(11.))
-                    .rounded(px(12.))
-                    .hover(|s| s.bg(night::card()))
-                    .children(
-                        item.number
-                            .clone()
-                            .map(|n| div().w(px(28.)).flex_none().body(12.5).text_color(night::faint()).child(n)),
-                    )
-                    .child(
-                        div()
-                            .w(px(52.))
-                            .h(px(46.))
-                            .flex_none()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded(px(11.))
-                            .bg(night::raised())
-                            .children(picture)
-                            .children(glyph),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .medium(13.5)
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(night::ink())
-                            .line_height(px(17.))
-                            .line_clamp(2)
-                            .text_ellipsis()
-                            .child(item.name.clone()),
-                    )
-                    .on_click(cx.listener(move |this, _, window, cx| this.watch(channel, window, cx))),
-            )
+            .child(self.draggable(name, dragged, Place::Page, cx))
             .child(self.star_button(("guide-star", k), channel, 30., cx));
         let width = self.guide.width;
         let mut blocks = Vec::new();
