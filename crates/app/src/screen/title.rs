@@ -36,7 +36,7 @@ const PERSON_HEAD: f32 = 306.;
 pub(super) struct Open {
     pub sheet: Sheet,
     /// Everything there is to know was read: tabs will not come and go.
-    ready: bool,
+    pub(super) ready: bool,
     /// What the cards show, to tell when they change.
     cards: (String, Option<Tab>, u32),
     pub person: Person,

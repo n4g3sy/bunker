@@ -103,6 +103,14 @@ impl<'a> Walk<'a> {
     fn click(&mut self, selector: &str) {
         let started = Instant::now();
         let name: &'static str = selector.to_owned().leak();
+        if self.get(|s| s.titled()) {
+            // What the server says of a title moves its buttons: one would be gone from under the pointer.
+            while !self.get(|s| s.page.ready) {
+                assert!(started.elapsed() < Duration::from_secs(20), "the page of the title is never read");
+                self.pass();
+            }
+            self.pass();
+        }
         let bounds = loop {
             if let Some(bounds) = self.cx.debug_bounds(name) {
                 break bounds;
