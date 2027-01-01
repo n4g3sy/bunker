@@ -104,6 +104,12 @@ impl Default for Page {
     }
 }
 
+impl Page {
+    pub fn browsers(&self) -> &[(&'static str, &'static str)] {
+        &self.browsers
+    }
+}
+
 #[cfg(test)]
 impl Page {
     pub fn settled(&self) -> bool {
@@ -548,6 +554,8 @@ impl Screen {
             page = page
                 .child(title(tr("Listes de chaînes et guides", "Playlists and TV guides")).pt(px(16.)))
                 .child(card(self.channel_lines(cx)))
+                .child(title(tr("Sauvegarde", "Backup")).pt(px(16.)))
+                .child(card(self.backup_lines(cx)))
                 .child(title(tr("Installation", "Setup")).pt(px(16.)))
                 .child(card(self.over_lines(cx)))
                 .child(thanks);
