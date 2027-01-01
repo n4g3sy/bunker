@@ -134,8 +134,13 @@ fn shade(team: &Team) -> Rgba {
 }
 
 /// The logo of a team, or its letters.
-pub(super) fn badge(team: &Team, side: f32, window: &Window, cx: &gpui::App) -> Div {
-    let art = team.logo_dark.clone().or_else(|| team.logo.clone()).map(Art::Web);
+pub fn badge(team: &Team, side: f32, window: &Window, cx: &gpui::App) -> Div {
+    let (mut first, mut second) = (&team.logo_dark, &team.logo);
+    // A logo made for a dark page can be white.
+    if night::bg().r > 0.5 {
+        std::mem::swap(&mut first, &mut second);
+    }
+    let art = first.clone().or_else(|| second.clone()).map(Art::Web);
     crest(art.as_ref(), team.code.as_deref().unwrap_or(&team.name), side, window, cx)
 }
 

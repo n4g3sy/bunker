@@ -9,7 +9,7 @@ use gpui::{Context, Window};
 use jiff::{SignedDuration, Timestamp};
 use tv::guide::Window as Hours;
 
-use super::Screen;
+use super::{Screen, alert};
 use crate::desktop;
 use crate::i18n::{french, tr};
 use crate::live::fixtures::clock;
@@ -53,13 +53,11 @@ impl Said {
 /// The title and the text of a notification.
 fn words(game: &Match, now: Timestamp) -> (String, String) {
     let start = game.fixture.start;
-    // Said a few seconds late, 30 minutes are still 30 minutes.
-    let left = start.duration_since(now).as_secs().max(0).cast_unsigned().div_ceil(60);
-    let when = match left {
+    let when = match alert::left(game, now) {
         0 => tr("Ça commence", "Starting now").to_owned(),
         1 => tr("Dans 1 minute", "Starts in 1 minute").to_owned(),
-        _ if french() => format!("Dans {left} minutes, à {}", clock(start)),
-        _ => format!("Starts in {left} minutes, at {}", clock(start)),
+        left if french() => format!("Dans {left} minutes, à {}", clock(start)),
+        left => format!("Starts in {left} minutes, at {}", clock(start)),
     };
     (format!("{} v {}", game.home.name, game.away.name), format!("{when} · {}", game.league.name))
 }
@@ -123,7 +121,7 @@ impl Screen {
                     }
                 };
                 for game in said.due(games, &ahead, now) {
-                    if this.update_in(cx, |this, window, cx| this.remind(&game, now, window, cx)).is_err() {
+                    if this.update_in(cx, |this, window, cx| this.remind(game, now, window, cx)).is_err() {
                         return;
                     }
                 }
@@ -132,26 +130,63 @@ impl Screen {
         .detach();
     }
 
-    /// The desktop says that a match is about to start. A click leads to it, and to its channels.
-    fn remind(&self, game: &Match, now: Timestamp, window: &mut Window, cx: &mut Context<Self>) {
-        let (title, body) = words(game, now);
-        let id = game.fixture.id.clone();
+    /// A card in the corner of the screen says that a match is about to start, or else the desktop does: never both. A
+    /// click leads to the match, and to its channels.
+    fn remind(&self, game: Match, now: Timestamp, window: &mut Window, cx: &mut Context<Self>) {
         cx.spawn_in(window, async move |this, cx| {
-            if !cx.background_executor().spawn(async move { desktop::announce(&title, &body).await }).await {
-                return;
+            // When many start together, the last ones wait for the first to go.
+            let place = loop {
+                let free = this.update(cx, |this, _| {
+                    let place = (0..alert::MOST).find(|k| !this.alerts.contains(k));
+                    this.alerts.extend(place);
+                    place
+                });
+                match free {
+                    Ok(Some(place)) => break place,
+                    Ok(None) => cx.background_executor().timer(Duration::from_secs(1)).await,
+                    Err(_) => return,
+                }
+            };
+            let id = game.fixture.id.clone();
+            let card = alert::show(game.clone(), alert::left(&game, now), place, cx).await;
+            let (card, clicked) = match card {
+                Ok((card, clicked)) => (Some(card), clicked.recv_async().await.unwrap_or(false)),
+                Err(error) => {
+                    log::info!("no card over the other windows: {error}");
+                    let fetch = this.update(cx, |this, _| {
+                        this.alerts.remove(&place);
+                        this.backend.as_ref().map(|b| b.fetcher())
+                    });
+                    let Ok(fetch) = fetch else { return };
+                    let told = cx.background_executor().spawn(async move {
+                        let (title, body) = words(&game, now);
+                        let picture = fetch.and_then(|fetch| alert::both(&game, fetch));
+                        desktop::announce(&title, &body, picture).await
+                    });
+                    (None, told.await)
+                }
+            };
+            if clicked {
+                _ = this.update_in(cx, |this, window, cx| this.open_reminded(id, window, cx));
             }
-            _ = this.update_in(cx, |this, window, cx| {
-                window.activate_window();
-                if this.setup.on {
-                    return;
-                }
-                this.go_to(To::Live, window, cx);
-                if let Some(live) = this.live.clone().filter(|_| this.live_on) {
-                    live.update(cx, |live, cx| live.open_match(id, window, cx));
-                }
-            });
+            // After the click was used: the desktop gives the focus to the window for its sake.
+            if let Some(card) = card {
+                alert::close(card, cx).await;
+                _ = this.update(cx, |this, _| this.alerts.remove(&place));
+            }
         })
         .detach();
+    }
+
+    fn open_reminded(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
+        window.activate_window();
+        if self.setup.on {
+            return;
+        }
+        self.go_to(To::Live, window, cx);
+        if let Some(live) = self.live.clone().filter(|_| self.live_on) {
+            live.update(cx, |live, cx| live.open_match(id, window, cx));
+        }
     }
 }
 

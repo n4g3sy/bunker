@@ -1,5 +1,6 @@
 //! The window: turns what the user does into changes of the state, and draws what the springs say.
 
+mod alert;
 mod backup;
 mod calendar;
 mod collections;
@@ -36,7 +37,7 @@ mod together;
 mod trailer;
 mod walk;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use gpui::prelude::*;
@@ -147,6 +148,8 @@ pub struct Screen {
     playing: Option<film::Playing>,
     /// Media keys, and the screen that stays on. From the first film.
     desktop: Option<Desktop>,
+    /// Where there is a card about a match in the corner of the screen, from the top.
+    alerts: HashSet<usize>,
     /// The channels, once they were asked for, and whether the window shows them.
     live: Option<Entity<Live>>,
     live_on: bool,
@@ -330,6 +333,7 @@ impl Screen {
             spots: walk::Spots::default(),
             playing: None,
             desktop: None,
+            alerts: HashSet::new(),
             live: None,
             live_on: false,
             preview: preview::Preview::default(),
@@ -531,7 +535,8 @@ impl Screen {
         let known = id.as_ref().and_then(|id| self.library.on_silo(id)).map(|k| self.library.titles[k].title.clone());
         let Some((title, body)) = data::notice(&notice, known).filter(|_| self.settings.notify) else { return };
         cx.spawn_in(window, async move |this, cx| {
-            let clicked = cx.background_executor().spawn(async move { desktop::announce(&title, &body).await }).await;
+            let clicked =
+                cx.background_executor().spawn(async move { desktop::announce(&title, &body, None).await }).await;
             let Some(id) = id.filter(|_| clicked) else { return };
             _ = this.update_in(cx, |this, window, cx| {
                 window.activate_window();
