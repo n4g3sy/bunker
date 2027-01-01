@@ -14,7 +14,7 @@ use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
 use tv::guide::Programme;
 use ui::anim::use_opening;
-use ui::theme::Type;
+use ui::theme::{Type, mix};
 use ui::{icon, night};
 
 use super::fixtures::clock;
@@ -296,6 +296,7 @@ impl Live {
                 .justify_center()
                 .rounded(px(7.))
                 .bg(night::live())
+                .text_color(night::on_live())
                 .medium(12.5)
                 .font_weight(FontWeight::BOLD)
                 .child(clock(now).split(' ').next().unwrap_or_default().to_owned())
@@ -563,7 +564,7 @@ impl Live {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let row = div().w_full().h(px(ROW)).flex().border_b_1().border_color(gpui::rgba(0xffffff0a));
+        let row = div().w_full().h(px(ROW)).flex().border_b_1().border_color(ui::theme::alpha(night::line(), 0.5));
         let Some((channel, item)) = self.shown.get(k).and_then(|c| Some((*c, self.list.channels.get(*c)?))) else {
             return row.into_any_element();
         };
@@ -700,7 +701,7 @@ impl Live {
         let over = programme.stop <= now;
         let (back, ink, faint) = match is_on(programme, now) {
             true => (night::control(), night::ink(), night::muted()),
-            false if over => (gpui::rgb(0x151619), night::faint(), night::faint()),
+            false if over => (mix(night::bg(), night::card(), 0.5), night::faint(), night::faint()),
             false => (night::card(), night::ink(), night::muted()),
         };
         let to = moment(programme, now);

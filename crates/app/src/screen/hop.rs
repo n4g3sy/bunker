@@ -7,7 +7,7 @@ use gpui::{AnyElement, Bounds, Context, Pixels, Window, div, px};
 use ui::anim::MAX_STEP;
 use ui::art;
 use ui::spring::{Spring, Tune};
-use ui::theme::Theme;
+use ui::theme::theme;
 
 use super::Screen;
 use super::walk::Id;
@@ -119,7 +119,7 @@ impl Screen {
         let image = poster.and_then(|a| art::get(a, w, h, window, cx));
         let [x, y, w, h] = hop.rect();
         let poster = div().absolute().left(px(x)).top(px(y)).w(px(w)).h(px(h));
-        Some(poster.child(art::cover(image, 15., &Theme::dark())).into_any_element())
+        Some(poster.child(art::cover(image, 15., &theme(cx))).into_any_element())
     }
 }
 

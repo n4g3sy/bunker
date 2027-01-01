@@ -70,6 +70,7 @@ Bunker is in active development, and the first release isn't out yet.
 | Requests | Working, in testing |
 | Trailers inside the app | Working, in testing |
 | Calendar, Collections and History | Working, in testing |
+| Guided first setup, and themes | Working, in testing |
 | Watching several channels at once | Planned, and off unless you turn it on |
 | Update checker | Planned |
 | Packages for all major distros | Planned |
@@ -93,7 +94,7 @@ rustup toolchain install
 cargo run --release -p bunker
 ```
 
-When it opens, enter your Silo server's address and sign in. Then open Live TV to add a playlist.
+The first time it opens, Bunker helps you connect your Silo server, add a playlist and pick a theme. You can skip any step.
 
 ## Setup
 
@@ -103,34 +104,13 @@ Everything here is optional. Your library and channels work without it.
 
 <img src="brand/screens/requests.webp" width="100%" alt="The Requests page: films to ask for, one request downloading at 56 percent, and another waiting for approval">
 
-Requests go from Bunker to Silo, and Silo passes them to Sonarr, Radarr or an app that works like them, such as HolyArrs. Whoever runs the Silo server sets this up once:
-
-1. In Silo, open **Admin > Requests > Settings** and turn on **Allow requests**.
-2. Install Silo's requests plugin for Sonarr and Radarr.
-3. Add your Sonarr and Radarr servers to the plugin, each with its address and API key.
+Ask for a film or series in Bunker, and Silo passes it to Sonarr, Radarr or an app that works like them, such as HolyArrs. Whoever runs the Silo server turns this on once: [how to set up requests](docs/more-from-silo.md#requests).
 
 After that, anyone on the server can use it:
 
 1. Open **Requests** in Bunker, search for a film or series, and ask for it.
 2. An admin approves it on Silo's Requests page.
 3. Bunker shows the download's progress, and the title joins your library when it's ready.
-
-<details>
-<summary><b>Using HolyArrs</b></summary>
-<br>
-
-Add HolyArrs to the plugin twice, once for each type of library:
-
-| Add it as | Address | API key |
-|:--|:--|:--|
-| Sonarr | `http://holyarrs:6262/sonarr` | Its Shows key |
-| Radarr | `http://holyarrs:6262/radarr` | Its Movies key |
-
-`holyarrs` is the container's name, so Silo and HolyArrs need to share a Docker network. Change it if yours has another name.
-
-</details>
-
-HolyArrs is the only one tested with Bunker so far.
 
 ### Trailers inside the app
 
@@ -155,11 +135,15 @@ This is off until you choose a browser, and it's used only when YouTube refuses.
 
 ### Rotten Tomatoes scores
 
-These come from your Silo server:
+These come from your Silo server, through its MDBList plugin. Whoever runs the server turns them on once: [how to set up the scores](docs/more-from-silo.md#rotten-tomatoes-scores).
 
-1. Install the [MDBList plugin](https://github.com/Silo-Server/silo-plugin-metadata-mdblist) in Silo.
-2. In each library's metadata providers, put MDBList below TMDB.
-3. Still in Silo, turn the scores on in **Settings > Library & Metadata > Ratings**.
+### Themes
+
+Bunker comes with five colour schemes: its own, Catppuccin, Tokyo Night, Gruvbox and Rosé Pine. Each has a dark and a light side, and **Auto** follows your desktop. Change them in **Settings > Appearance**.
+
+### Starting over
+
+**Settings > Servers and playlists** is where you change or remove your Silo server and playlists. **Start over** at the bottom removes your sign-in, playlists, followed teams and settings from your computer, then runs the first setup again. Your Silo server and video files aren't touched.
 
 ## Questions
 

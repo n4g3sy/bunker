@@ -38,6 +38,21 @@ impl Show {
     }
 }
 
+/// Which side of the colour scheme is shown.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Mode {
+    /// The one of the desktop.
+    Auto,
+    #[default]
+    Dark,
+    Light,
+}
+
+impl Mode {
+    pub const ALL: [Self; 3] = [Self::Auto, Self::Dark, Self::Light];
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -88,6 +103,13 @@ pub struct Settings {
     pub reduced: bool,
     /// Size of the interface, one of [`ZOOMS`].
     pub size: usize,
+    pub mode: Mode,
+    /// The colour scheme, by its name. A newer version may know more of them.
+    pub scheme: String,
+    /// The collections made on the server are shown next to those Bunker makes.
+    pub server_collections: bool,
+    /// The setup of the first launch was started and not finished.
+    pub setting_up: bool,
 }
 
 impl Default for Settings {
@@ -122,6 +144,10 @@ impl Default for Settings {
             libraries: HashMap::new(),
             reduced: false,
             size: 1,
+            mode: Mode::Dark,
+            scheme: ui::Scheme::default().id().to_owned(),
+            server_collections: true,
+            setting_up: false,
         }
     }
 }
@@ -232,6 +258,19 @@ impl Settings {
         let part = file.with_extension("part");
         std::fs::write(&part, text)?;
         std::fs::rename(&part, file)
+    }
+
+    pub fn scheme(&self) -> ui::Scheme {
+        ui::Scheme::from_id(&self.scheme)
+    }
+
+    /// Whether the light side shows, on a desktop that is light or not.
+    pub fn is_light(&self, desktop: bool) -> bool {
+        match self.mode {
+            Mode::Auto => desktop,
+            Mode::Dark => false,
+            Mode::Light => true,
+        }
     }
 
     pub fn zoom(&self) -> f32 {

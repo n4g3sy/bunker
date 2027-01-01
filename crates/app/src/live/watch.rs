@@ -13,7 +13,7 @@ use player::{EndReason, LoadRequest, PlayerEvent, PlayerStats, Track, TrackKind}
 use ui::anim::{use_opening, use_spring};
 use ui::spring::Tune;
 use ui::theme::Type;
-use ui::{Slider, icon, night};
+use ui::{Slider, icon, night, night::film};
 
 use super::list::{self, share};
 use super::look::{around, line, popping, press, square};
@@ -481,6 +481,7 @@ impl Live {
             Stage::Lost => "This channel is not answering.",
         };
         let again = (watch.stage == Stage::Lost).then(|| {
+            let _dark = night::on_side(false);
             super::look::action("again", "Try again", false).on_click(cx.listener(|this, _, _, cx| this.insist(cx)))
         });
         let panel = div()
@@ -490,16 +491,16 @@ impl Live {
             .px(px(20.))
             .py(px(14.))
             .rounded(px(16.))
-            .bg(night::glass())
+            .bg(film::glass())
             .medium(15.)
-            .text_color(night::ink())
+            .text_color(film::ink())
             .child(text)
             .children(again);
         Some(div().absolute().inset_0().flex().items_center().justify_center().child(panel).into_any_element())
     }
 
     fn watch_controls(&self, watch: &Watch, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let glass = (night::glass(), night::control(), night::ink());
+        let glass = (film::glass(), film::control(), film::ink());
         let now = Timestamp::now();
         let programme = self.list.on(watch.channel, &self.on);
         let name = self.list.channels.get(watch.channel).map(|c| c.name.clone()).unwrap_or_default();
@@ -507,14 +508,14 @@ impl Live {
             Some(p) => (p.title.clone().into(), name),
             None => (name, "Live".into()),
         };
-        let clear = night::shade(0.);
+        let clear = film::shade(0.);
         let head = div()
             .absolute()
             .left_0()
             .right_0()
             .top_0()
             .h(px(150.))
-            .bg(linear_gradient(180., linear_color_stop(night::shade(0.7), 0.), linear_color_stop(clear, 1.)))
+            .bg(linear_gradient(180., linear_color_stop(film::shade(0.7), 0.), linear_color_stop(clear, 1.)))
             .child(
                 div()
                     .absolute()
@@ -532,7 +533,7 @@ impl Live {
                         div()
                             .min_w_0()
                             .child(div().medium(18.).font_weight(FontWeight::BOLD).truncate().child(title))
-                            .child(div().body(13.5).text_color(night::muted()).truncate().child(below)),
+                            .child(div().body(13.5).text_color(film::muted()).truncate().child(below)),
                     ),
             );
         let time = programme.map(|p| {
@@ -543,14 +544,14 @@ impl Live {
                 .gap(px(14.))
                 .medium(14.)
                 .child(clock(p.start))
-                .child(div().flex_1().child(line(share(p, now), 5., night::track(), night::ink())))
+                .child(div().flex_1().child(line(share(p, now), 5., film::track(), film::ink())))
                 .child(clock(p.stop))
         });
-        let white = (night::ink(), night::muted(), night::bg());
+        let white = (film::ink(), film::muted(), film::bg());
         let on = watch.paused.is_none() && watch.stage != Stage::Lost;
         let panel_button = |panel, id, name, glyph, cx: &mut Context<Self>| {
             let colors =
-                if watch.panel == Some(panel) { (night::control(), night::control(), night::ink()) } else { glass };
+                if watch.panel == Some(panel) { (film::control(), film::control(), film::ink()) } else { glass };
             square(id, name, glyph, 48., colors)
                 .on_click(cx.listener(move |this, _, _, cx| this.toggle_panel(panel, cx)))
         };
@@ -587,9 +588,9 @@ impl Live {
                 let on = self.stars.contains(&channel);
                 let (name, glyph) =
                     if on { ("Remove from favourites", "star") } else { ("Add to favourites", "unstar") };
-                let ink = if on { night::warning() } else { night::ink() };
+                let ink = if on { film::warning() } else { film::ink() };
                 let glyph = popping(format!("pop-{channel}"), on, icon(glyph, 20., ink));
-                around("watch-star", name, glyph, 48., (night::glass(), night::control()))
+                around("watch-star", name, glyph, 48., (film::glass(), film::control()))
                     .on_click(cx.listener(move |this, _, _, cx| this.star(channel, cx)))
             }))
             .child(panel_button(Panel::Facts, "watch-facts", "Stream details", "info", cx))
@@ -609,7 +610,7 @@ impl Live {
             .flex()
             .flex_col()
             .gap(px(14.))
-            .bg(linear_gradient(0., linear_color_stop(night::shade(0.88), 0.), linear_color_stop(clear, 1.)))
+            .bg(linear_gradient(0., linear_color_stop(film::shade(0.88), 0.), linear_color_stop(clear, 1.)))
             .children(time)
             .child(buttons);
         let panel = watch.panel.map(|panel| match panel {
@@ -619,7 +620,7 @@ impl Live {
         div()
             .absolute()
             .inset_0()
-            .text_color(night::ink())
+            .text_color(film::ink())
             .child(head)
             .child(foot)
             .children(panel.map(|panel| {
@@ -633,7 +634,7 @@ impl Live {
                     .opacity(shown)
                     .p(px(18.))
                     .rounded(px(20.))
-                    .bg(night::sheet())
+                    .bg(film::sheet())
                     .occlude()
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .child(panel)
@@ -651,11 +652,11 @@ impl Live {
                 .justify_between()
                 .gap(px(8.))
                 .rounded(px(10.))
-                .when(on, |d| d.bg(night::control()))
-                .hover(|s| s.bg(night::raised()))
+                .when(on, |d| d.bg(film::control()))
+                .hover(|s| s.bg(film::raised()))
                 .medium(14.)
                 .child(div().min_w_0().truncate().child(label))
-                .children(on.then(|| icon("check", 16., night::ink())))
+                .children(on.then(|| icon("check", 16., film::ink())))
         };
         let column = |name: &'static str, kind: TrackKind, cx: &mut Context<Self>| {
             let of: Vec<_> = watch.tracks.iter().filter(|t| t.kind == kind).collect();
@@ -664,7 +665,7 @@ impl Live {
                     .on_click(cx.listener(move |this, _, _, cx| this.choose_track(kind, None, cx)))
             });
             let none = (of.is_empty() && kind != TrackKind::Subtitle)
-                .then(|| div().px(px(12.)).body(14.).text_color(night::muted()).child("None"));
+                .then(|| div().px(px(12.)).body(14.).text_color(film::muted()).child("None"));
             let lines: Vec<_> = of
                 .iter()
                 .map(|t| {
@@ -681,7 +682,7 @@ impl Live {
                         .pb(px(8.))
                         .medium(14.)
                         .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(night::muted())
+                        .text_color(film::muted())
                         .child(name),
                 )
                 .children(off)
@@ -712,7 +713,7 @@ fn live_mark(on: bool) -> impl IntoElement {
         .flex()
         .items_center()
         .rounded(px(7.))
-        .bg(if on { night::live() } else { night::control() })
+        .bg(if on { film::live() } else { film::control() })
         .medium(12.5)
         .font_weight(FontWeight::BOLD)
         .child("Live")
@@ -741,7 +742,7 @@ fn facts_panel(stats: &PlayerStats) -> AnyElement {
             .flex()
             .justify_between()
             .gap(px(20.))
-            .child(div().flex_none().text_color(night::muted()).child(name))
+            .child(div().flex_none().text_color(film::muted()).child(name))
             .child(div().min_w_0().truncate().child(value))
     });
     div().w(px(384.)).flex().flex_col().gap(px(10.)).medium(14.).children(lines).into_any_element()

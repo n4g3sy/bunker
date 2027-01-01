@@ -23,9 +23,12 @@ mod preview;
 mod quick;
 mod requests;
 mod settings;
+mod setup;
 mod shelves;
+mod sources;
 #[cfg(test)]
 mod tests;
+mod themes;
 mod title;
 mod together;
 mod trailer;
@@ -81,6 +84,10 @@ pub struct Screen {
     /// None with the sample content.
     backend: Option<Backend>,
     hello: Hello,
+    setup: setup::Setup,
+    /// The button that waits for a second press.
+    sure: Option<gpui::SharedString>,
+    over: Option<sources::Over>,
     settings: Settings,
     settings_page: settings::Page,
     key: key::Key,
@@ -88,6 +95,8 @@ pub struct Screen {
     offline: bool,
     /// The desktop asks for less motion.
     calm: bool,
+    /// The desktop is light.
+    daylight: bool,
     /// Everything there is was read, once at least.
     whole: bool,
     /// Something the user asked for did not work. Goes away by itself.
@@ -237,6 +246,10 @@ impl Screen {
             cx.observe_window_bounds(window, |_, _, cx| cx.notify()),
             cx.observe_window_activation(window, |this: &mut Self, window, cx| {
                 this.preview.away = (!window.is_window_active()).then(Instant::now);
+                // Back from the browser, where something may have been turned on.
+                if window.is_window_active() {
+                    this.look_for_extras(cx);
+                }
                 this.aim_preview(cx);
             }),
             cx.on_app_quit(|this, cx| {
@@ -267,11 +280,15 @@ impl Screen {
             home,
             backend,
             hello: Hello::new(cx),
+            setup: setup::Setup::default(),
+            sure: None,
+            over: None,
             settings,
             settings_page: settings::Page::default(),
             key: key::Key::new(cx),
             offline: false,
             calm: false,
+            daylight: false,
             whole: true,
             trouble: None,
             said: String::new(),
@@ -439,7 +456,11 @@ impl Screen {
         (self.shelves_told, self.asked) = (content.collections, content.requests);
 
         let chosen = self.state.collection.and_then(|k| self.home.collections.get(k)).map(|c| c.key.clone());
-        self.home = Home::new(&self.library, &self.shelves_told, &self.asked);
+        self.home = Home::new(&self.library, self.shelves(), &self.asked);
+        // Without a title there was nothing to look at.
+        if self.setup.ratings.is_none() && !self.library.titles.is_empty() {
+            self.look_for_extras(cx);
+        }
         let chosen = chosen.and_then(|key| self.home.collections.iter().position(|c| c.key == key));
         self.state.collection = chosen;
         let to = |old: usize| self.library.find(&before.titles.get(old)?.id);
@@ -475,11 +496,16 @@ impl Screen {
         self.changed(cx);
     }
 
+    /// The collections of the server, unless they are not wanted.
+    fn shelves(&self) -> &[library::sync::Collection] {
+        if self.settings.server_collections { &self.shelves_told } else { &[] }
+    }
+
     /// The user chose where the libraries go.
     pub(super) fn arrange(&mut self, cx: &mut Context<Self>) {
         self.library.arrange(&self.settings.libraries);
         cx.set_global(Sections(self.library.shown.clone()));
-        self.home = Home::new(&self.library, &self.shelves_told, &self.asked);
+        self.home = Home::new(&self.library, self.shelves(), &self.asked);
         self.state.renumber(Some, self.home.row());
         self.state.collection = None;
         self.changed(cx);
@@ -536,7 +562,7 @@ impl Screen {
         }
         self.aim_preview(cx);
         self.prepare_trailer(cx);
-        let home = self.fronted() && self.state.page == Page::Home && !self.live_on;
+        let home = (self.fronted() && self.state.page == Page::Home && !self.live_on) || self.setup.on;
         if let Some(airing) = self.front.airing.clone() {
             airing.update(cx, |airing, cx| airing.show(home, cx));
         }
@@ -556,7 +582,7 @@ impl Screen {
         self.state.rail_open = false;
         self.clear_filter(window, cx);
         match page {
-            Page::Settings => self.open_section(self.state.section, cx),
+            Page::Settings => self.open_section(self.state.section, window, cx),
             Page::Requests => self.open_requests(cx),
             _ => {}
         }
@@ -565,16 +591,30 @@ impl Screen {
 
     /// The channels instead of the pages of the library. A film that plays is left: nothing else plays with a channel.
     pub(super) fn open_live(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((handle, file)) = self.backend.as_ref().and_then(|b| Some((b.handle()?, b.channels_file()))) else {
-            return;
-        };
         if self.playing.is_some() {
             self.close_film(window, cx);
         }
+        let Some(live) = self.make_live(window, cx) else { return };
+        (self.live_on, self.state.rail_open) = (true, false);
+        let settings = self.settings.clone();
+        live.update(cx, |live, cx| live.enter(settings, window, cx));
+        self.changed(cx);
+    }
+
+    /// The channels, which may not be what shows.
+    pub(super) fn make_live(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<Entity<Live>> {
+        let (handle, file) = self.backend.as_ref().and_then(|b| Some((b.handle()?, b.channels_file())))?;
         let live = match &self.live {
             Some(live) => live.clone(),
             None => {
                 let live = cx.new(|cx| Live::new(handle, file, cx));
+                // The settings and the setup show what is in them.
+                self._subscriptions.push(cx.observe_in(&live, window, |this, _, window, cx| {
+                    this.setup_hears(window, cx);
+                    if !this.live_on {
+                        cx.notify();
+                    }
+                }));
                 self._subscriptions.push(cx.subscribe_in(&live, window, |this, _, told, window, cx| match told {
                     live::Told::Go(page) => this.leave_live(*page, window, cx),
                     live::Told::Volume(volume) => {
@@ -592,10 +632,7 @@ impl Screen {
                 live
             }
         };
-        (self.live_on, self.state.rail_open) = (true, false);
-        let settings = self.settings.clone();
-        live.update(cx, |live, cx| live.enter(settings, window, cx));
-        self.changed(cx);
+        Some(live)
     }
 
     fn leave_live(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
@@ -1084,6 +1121,12 @@ impl Screen {
     fn key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         self.wake();
         let stroke = &event.keystroke;
+        if self.setup.on {
+            return self.setup_key(event, window, cx);
+        }
+        if self.sources_key(event, window, cx) {
+            return;
+        }
         if self.quick_key(&stroke.key, window, cx) || self.company_key(event, window, cx) {
             return cx.stop_propagation();
         }
@@ -1238,6 +1281,9 @@ impl Render for Screen {
         if let Some(live) = self.live.clone().filter(|_| self.live_on) {
             return live.into_any_element();
         }
+        if self.setup.on {
+            return self.setup_page(window, cx);
+        }
         let now = ui::anim::now(cx);
         let hopping = self.step_hop(now);
         self.spots.start_frame();
@@ -1284,6 +1330,7 @@ impl Render for Screen {
                 .children(self.company_panel(window, cx))
                 .children(self.quick_menu(window, cx))
                 .children(self.find_panel(window, cx))
+                .children(self.sources_panel(window, cx))
                 .children(self.notice(window, cx))
                 .children(self.hello_panel(window, cx))
                 .children(meter::probe(started, !self.library.titles.is_empty(), moving || entering));

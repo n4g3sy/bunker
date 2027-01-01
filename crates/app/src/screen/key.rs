@@ -137,6 +137,13 @@ impl Screen {
         cx.notify();
     }
 
+    /// With everything else.
+    pub(super) fn forget_key_of_tmdb(&mut self, cx: &mut Context<Self>) {
+        if self.key.state == State::Kept {
+            self.forget_key(cx);
+        }
+    }
+
     fn forget_key(&mut self, cx: &mut Context<Self>) {
         self.key.state = State::None;
         self.use_key(None);

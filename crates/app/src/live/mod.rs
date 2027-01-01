@@ -12,9 +12,9 @@ mod guide;
 mod hide;
 mod list;
 pub mod look;
+pub mod manage;
 mod teams;
 mod watch;
-
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -43,6 +43,7 @@ use crate::heap;
 use crate::menu::{self, To};
 use crate::settings::Settings;
 use crate::state::Page;
+pub use choose::MANY;
 use list::{List, Of, On, thousands};
 use look::{Last, line, logo, popping, press, search, square};
 
@@ -75,6 +76,7 @@ pub enum Told {
 struct Playlist {
     id: i64,
     name: SharedString,
+    origin: Origin,
 }
 
 pub struct Live {
@@ -85,6 +87,7 @@ pub struct Live {
     /// It is what the window shows.
     open: bool,
     playlists: Vec<Playlist>,
+    guides: Vec<manage::Guide>,
     playlist: Option<i64>,
     list: Arc<List>,
     on: Arc<On>,
@@ -186,6 +189,7 @@ async fn renew(file: PathBuf, all: bool) -> feeds::Result<()> {
 
 struct Read {
     playlists: Vec<Playlist>,
+    guides: Vec<manage::Guide>,
     playlist: Option<i64>,
     list: List,
     stars: HashSet<usize>,
@@ -199,18 +203,18 @@ fn read(file: &std::path::Path, wanted: Option<i64>) -> feeds::Result<Read> {
     let sources = store.sources()?;
     let now = Timestamp::now();
     let old = sources.iter().any(|s| s.refreshed.is_none_or(|at| now.duration_since(at) >= FRESH));
-    let playlists: Vec<_> = sources
-        .into_iter()
-        .filter(|s| !matches!(s.origin, Origin::Guide(_)))
-        .map(|s| Playlist { id: s.id, name: s.name.into() })
-        .collect();
+    let (guides, lists): (Vec<_>, Vec<_>) = sources.into_iter().partition(|s| matches!(s.origin, Origin::Guide(_)));
+    let guides =
+        guides.into_iter().map(|s| manage::Guide { id: s.id, name: s.name.into(), origin: s.origin }).collect();
+    let playlists: Vec<_> =
+        lists.into_iter().map(|s| Playlist { id: s.id, name: s.name.into(), origin: s.origin }).collect();
     let known = wanted.filter(|id| playlists.iter().any(|p| p.id == *id));
     let playlist = known.or(playlists.first().map(|p| p.id));
     let list = playlist.map(|id| List::read(&store, id)).transpose()?.unwrap_or_default();
     let stars = playlist.map(|id| store.favourites(id)).transpose()?.unwrap_or_default();
     let stars = list.starred(&stars);
     let hidden = playlist.map(|id| store.hidden(id)).transpose()?.unwrap_or_default();
-    Ok(Read { playlists, playlist, list, stars, hidden, on: list::on_at(&store, now)?, old })
+    Ok(Read { playlists, guides, playlist, list, stars, hidden, on: list::on_at(&store, now)?, old })
 }
 
 impl Live {
@@ -244,6 +248,7 @@ impl Live {
             settings: Settings::default(),
             open: false,
             playlists: Vec::new(),
+            guides: Vec::new(),
             playlist: None,
             list: Arc::default(),
             on: Arc::default(),
@@ -403,7 +408,7 @@ impl Live {
     }
 
     fn show(&mut self, read: Read, cx: &mut Context<Self>) {
-        let Read { playlists, playlist, list, stars, hidden, on, .. } = read;
+        let Read { playlists, guides, playlist, list, stars, hidden, on, .. } = read;
         // The numbers of the channels change with the playlist: what is on screen is found again by its name.
         if let Of::Group(group) = self.group {
             let old = self.list.groups.get(group);
@@ -419,7 +424,7 @@ impl Live {
             watch.channel = same.unwrap_or(usize::MAX);
         }
         (self.playlists, self.playlist, self.list, self.on) = (playlists, playlist, Arc::new(list), Arc::new(on));
-        (self.hot, self.looked, self.stars) = (None, Instant::now(), stars);
+        (self.hot, self.looked, self.stars, self.guides) = (None, Instant::now(), stars, guides);
         if let Some(id) = playlist {
             self.hidden.entry(id).or_insert(hidden);
             self.meet_groups(id, cx);
@@ -482,7 +487,7 @@ impl Live {
                         this.greet = Some(playlist);
                         this.read(false, cx);
                         if let Some(guide) = guide {
-                            this.bring_guide(guide, cx);
+                            this.bring_guide(guide, true, cx);
                         }
                     }
                     Err(error) => {
@@ -498,12 +503,13 @@ impl Live {
     }
 
     /// The channels are there before their guide, which takes longer.
-    fn bring_guide(&mut self, guide: i64, cx: &mut Context<Self>) {
+    /// One that is `new` is not kept when it cannot be read.
+    fn bring_guide(&mut self, guide: i64, new: bool, cx: &mut Context<Self>) {
         self.doing = Some("Reading the TV guide…".into());
         let file = self.file.clone();
         let work = self.run(async move {
             let done = feeds::refresh(&feeds::fetch::client()?, &file, guide, week()).await;
-            if done.is_err() {
+            if done.is_err() && new {
                 Store::open(&file)?.remove(guide)?;
             }
             done
@@ -524,7 +530,8 @@ impl Live {
         .detach();
     }
 
-    fn forget(&mut self, playlist: i64, cx: &mut Context<Self>) {
+    /// Removes a playlist, or a guide.
+    pub fn forget(&mut self, playlist: i64, cx: &mut Context<Self>) {
         self.menu = false;
         self.hidden.remove(&playlist);
         let file = self.file.clone();
@@ -625,7 +632,7 @@ impl Live {
         self.pick(cx);
     }
 
-    fn typing(&self, window: &Window, cx: &gpui::App) -> bool {
+    pub fn typing(&self, window: &Window, cx: &gpui::App) -> bool {
         [&self.query, &self.filter, &self.picker.find].iter().any(|f| f.focus_handle(cx).is_focused(window))
             || self.form.as_ref().is_some_and(|form| form.typing(window, cx))
             || self.teams_typing(window, cx)
@@ -1305,7 +1312,7 @@ impl Render for Live {
         root.child(groups)
             .child(channels)
             .children(self.playlists_menu(window, cx))
-            .children(self.picker_window(window, cx))
+            .children(self.picker_window(MENU + GROUPS + 16., window, cx))
             .child(Last)
     }
 }

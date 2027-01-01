@@ -161,21 +161,24 @@ impl Store {
     // ---- sources -------------------------------------------------------------------------
 
     pub fn add(&self, name: &str, origin: &Origin) -> Result<i64> {
-        let (kind, place, login) = match origin {
-            Origin::Playlist(place) => (0, Some(place), None),
-            Origin::Xtream(login) => (1, None, Some(login)),
-            Origin::Guide(place) => (2, Some(place), None),
-        };
-        let (place, file) = match (place, login) {
-            (Some(Place::File(path)), _) => (path.to_str().ok_or(Error::BadAddress)?, true),
-            (Some(Place::Web(address)), _) => (address.reveal(), false),
-            (None, login) => (login.map_or("", |l| l.server.reveal()), false),
-        };
         self.0.execute(
             "INSERT INTO source (kind, name, place, file, user, password) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            params![kind, name, place, file, login.map(|l| l.user.reveal()), login.map(|l| l.password.reveal())],
+            written(name, origin)?,
         )?;
         Ok(self.0.last_insert_rowid())
+    }
+
+    /// Another name or another place for a source. It keeps its channels until it is refreshed, and what was said of
+    /// them: the stars and what is hidden.
+    pub fn change(&self, id: i64, name: &str, origin: &Origin) -> Result<()> {
+        let (kind, name, place, file, user, password) = written(name, origin)?;
+        // What the server said was of the other place.
+        self.0.execute(
+            "UPDATE source SET kind = ?2, name = ?3, place = ?4, file = ?5, user = ?6, password = ?7,
+             etag = NULL, modified = NULL WHERE id = ?1",
+            params![id, kind, name, place, file, user, password],
+        )?;
+        Ok(())
     }
 
     pub fn sources(&self) -> Result<Vec<Source>> {
@@ -486,6 +489,21 @@ impl Store {
             some.query_map(params![source, station, window.from.as_second(), window.to.as_second()], programme)?;
         rows.collect::<rusqlite::Result<Vec<_>>>().map_err(Error::from)
     }
+}
+
+type Written<'a> = (u8, &'a str, &'a str, bool, Option<&'a str>, Option<&'a str>);
+
+/// A source, as its table has it.
+fn written<'a>(name: &'a str, origin: &'a Origin) -> Result<Written<'a>> {
+    let at = |place: &'a Place| match place {
+        Place::File(path) => path.to_str().map(|path| (path, true)).ok_or(Error::BadAddress),
+        Place::Web(address) => Ok((address.reveal(), false)),
+    };
+    Ok(match origin {
+        Origin::Playlist(place) => at(place).map(|(place, file)| (0, name, place, file, None, None))?,
+        Origin::Xtream(l) => (1, name, l.server.reveal(), false, Some(l.user.reveal()), Some(l.password.reveal())),
+        Origin::Guide(place) => at(place).map(|(place, file)| (2, name, place, file, None, None))?,
+    })
 }
 
 const SOURCES: &str = "SELECT id, kind, name, place, file, user, password, etag, modified, refreshed

@@ -2,7 +2,7 @@
 
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, FontWeight, Window, div, px};
-use ui::theme::{Theme, Type};
+use ui::theme::{Type, theme};
 use ui::{art, night};
 
 use super::Screen;
@@ -67,7 +67,7 @@ impl Screen {
             (false, tr("D’après ta bibliothèque", "Made from your library")),
         ] {
             let ours: Vec<usize> = (0..all.len()).filter(|k| all[*k].server == server).collect();
-            if ours.is_empty() && !server {
+            if server && !self.settings.server_collections {
                 continue;
             }
             page = page
@@ -111,13 +111,17 @@ impl Screen {
         let pictures = pictures.into_iter().map(|a| {
             let place = div().flex_none().w(px(wide)).h(px(PICTURE_H));
             match a {
-                Some(a) => place.child(art::cover(art::get(a, DECODED.0, DECODED.1, window, cx), 10., &Theme::dark())),
+                Some(a) => place.child(art::cover(art::get(a, DECODED.0, DECODED.1, window, cx), 10., &theme(cx))),
                 None => place.rounded(px(10.)).bg(night::raised()),
             }
         });
         let pictures: Vec<_> = pictures.collect();
         let open =
             move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| this.open_collection(k, window, cx);
+        let about = match c.titles.len() {
+            0 => tr("Les titres que tu gardes viennent ici", "Titles you save show here").to_owned(),
+            n => count(n, ("titre", "title"), ("titres", "titles")),
+        };
         press(("collection", k), c.name.clone())
             .relative()
             .w(px(width))
@@ -138,11 +142,7 @@ impl Screen {
                     .text_color(night::ink())
                     .child(c.name.clone()),
             )
-            .child(div().mt(px(2.)).body(13.5).text_color(night::muted()).child(count(
-                c.titles.len(),
-                ("titre", "title"),
-                ("titres", "titles"),
-            )))
+            .child(div().mt(px(2.)).body(13.5).text_color(night::muted()).truncate().child(about))
             .child(self.spot(("collection", k), 18., None, cx, open))
             .on_click(cx.listener(move |this, _, window, cx| open(this, window, cx)))
             .into_any_element()
