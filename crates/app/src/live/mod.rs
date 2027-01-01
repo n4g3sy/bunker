@@ -6,7 +6,7 @@
 mod add;
 pub mod airing;
 mod choose;
-mod fixtures;
+pub mod fixtures;
 mod games;
 mod guide;
 mod hide;

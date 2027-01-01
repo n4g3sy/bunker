@@ -614,7 +614,6 @@ fn every_setting_does_something(cx: &mut TestAppContext) {
     w.click("section-0");
     w.toggles("Reprendre là où je me suis arrêté", |s| s.resume);
     w.toggles("Passer les génériques de début", |s| s.skip_intros);
-    w.toggles("Prévenir des arrivées et des nouveaux épisodes", |s| s.notify);
     w.choices("next", 3, |s| s.next);
     w.choices("quality", 4, |s| s.quality.clone());
     w.toggles("Animer l’image des titres", |s| s.animate);
@@ -653,6 +652,13 @@ fn every_setting_does_something(cx: &mut TestAppContext) {
     }
     let wide = w.get(|s| s.motion.frame.w);
     assert!((wide - 1440. / 1.15).abs() < 1., "{wide}");
+    w.click("section-8");
+    w.toggles("Prévenir des arrivées et des nouveaux épisodes", |s| s.notify);
+    w.toggles("30 minutes avant", |s| s.ahead.contains(&30));
+    w.toggles("10 minutes avant", |s| s.ahead.contains(&10));
+    w.toggles("5 minutes avant", |s| s.ahead.contains(&5));
+    w.toggles("Au début du match", |s| s.ahead.contains(&0));
+    w.toggles("Prévenir avant les matchs de mes équipes", |s| s.matches);
     w.click("section-6");
     w.click("section-7");
     w.toggles("Vérifier les mises à jour", |s| s.updates);
