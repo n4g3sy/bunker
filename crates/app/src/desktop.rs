@@ -66,8 +66,14 @@ pub async fn follow_light(tell: flume::Sender<bool>) {
 /// How long a click on a notification is waited for.
 const CLICK: Duration = Duration::from_secs(15 * 60);
 
+/// A square image, 4 bytes per pixel: red, green, blue, alpha.
+pub struct Picture {
+    pub side: i32,
+    pub rgba: Vec<u8>,
+}
+
 /// Shows a notification. True once it is clicked, false when it went away or nobody shows any.
-pub async fn announce(title: &str, body: &str) -> bool {
+pub async fn announce(title: &str, body: &str, picture: Option<Picture>) -> bool {
     let shown = async {
         let bus = Connection::session().await?;
         let name = "org.freedesktop.Notifications";
@@ -75,7 +81,11 @@ pub async fn announce(title: &str, body: &str) -> bool {
         // Before it is shown: a click can be quick.
         let mut clicks = server.receive_signal("ActionInvoked").await?;
         let mut ends = server.receive_signal("NotificationClosed").await?;
-        let hints = HashMap::from([("desktop-entry", Variant::from(crate::APP_ID))]);
+        let mut hints = HashMap::from([("desktop-entry", Variant::from(crate::APP_ID))]);
+        if let Some(Picture { side, rgba }) = picture {
+            // Width, height, bytes per line, whether it has alpha, bits per colour and colours.
+            hints.insert("image-data", Variant::new((side, side, side * 4, true, 8i32, 4i32, rgba)));
+        }
         let actions = ["default", tr("Ouvrir", "Open")];
         // Some servers read markup in the text.
         let body = body.replace('&', "&amp;").replace('<', "&lt;");
