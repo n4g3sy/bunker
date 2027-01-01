@@ -24,7 +24,7 @@ jobs:
       - name: System packages
         run: |
           pacman -Syu --noconfirm --needed clang cmake git mold rustup wayland-protocols \
-            fontconfig freetype2 libglvnd libva libxkbcommon mesa mpv vulkan-swrast vulkan-icd-loader wayland
+            fontconfig freetype2 libglvnd libva libxkbcommon mesa mpv openssh vulkan-swrast vulkan-icd-loader wayland
       - uses: actions/checkout@v7
       - name: Build the package
         run: |
