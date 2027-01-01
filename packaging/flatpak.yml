@@ -136,6 +136,8 @@ modules:
     build-commands:
       - cargo build --release --locked -p bunker
       - packaging/install.sh target/release/bunker /app
+      # It checks who signed an update. The platform does not have it, the SDK does.
+      - install -Dm755 "$(command -v ssh-keygen)" -t /app/bin/
     sources:
       - type: dir
         path: ..

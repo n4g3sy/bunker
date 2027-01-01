@@ -160,6 +160,8 @@ Bunker looks for a new version when it opens, then once a day, and puts a dot on
 - **Flatpak:** the update opens in your desktop's software app, where you finish it.
 - **Built from source:** the button opens the release page.
 
+From 1.0.1, Bunker installs an update only if it's [signed with Bunker's own key](docs/releasing.md), which isn't kept on GitHub. 1.0.0 doesn't check this and won't tell you about pre-releases, so install 1.0.1 by hand when it's out.
+
 ## Setup
 
 Everything here is optional. Your library and channels work without it.

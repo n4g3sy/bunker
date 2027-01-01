@@ -13,6 +13,8 @@ for size in 48 64 128 256 512; do
 done
 install -Dm644 "data/$id.metainfo.xml" -t "$to/share/metainfo/"
 install -Dm644 LICENSE THIRD_PARTY.md crates/ui/fonts/OFL.txt vendor/LICENSE-APACHE -t "$to/share/licenses/bunker/"
+# Who signs the releases. Without it, no update could be checked: there is no package either.
+install -Dm644 packaging/update/signers -t "$to/lib/bunker/"
 if [ "${3-}" = update ]; then
   install -Dm755 packaging/update/update -t "$to/lib/bunker/"
   install -Dm644 "packaging/update/$id.policy" -t "$to/share/polkit-1/actions/"

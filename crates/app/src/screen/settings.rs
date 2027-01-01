@@ -251,7 +251,7 @@ impl Screen {
         let Some(backend) = self.backend.as_ref().filter(|_| !before.is_busy()) else { return };
         let asked = backend.run(async {
             match feeds::fetch::client() {
-                Ok(client) => update::look(&client, update::LATEST).await,
+                Ok(client) => update::look(&client, update::RELEASES).await,
                 Err(_) => Update::Failed,
             }
         });
@@ -313,7 +313,7 @@ impl Screen {
                 .detach();
             }
             Way::Page => {
-                cx.open_url(update::PAGE);
+                cx.open_url(&update::page(&version));
                 self.say_update(update, cx);
             }
         }
@@ -345,10 +345,11 @@ impl Screen {
         };
         let note = if tr("fr", "en") == "fr" { fr } else { en };
         let page = || {
+            let page = update::page(version);
             Button::new("get-update", Look::Tile)
                 .small()
                 .label(tr("Voir la version", "View release"))
-                .on_click(|_, _, cx| cx.open_url(update::PAGE))
+                .on_click(move |_, _, cx| cx.open_url(&page))
         };
         let buttons = div().flex().gap(px(8.));
         let buttons = match &update {

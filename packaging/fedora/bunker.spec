@@ -17,6 +17,8 @@ Requires:       libglvnd-egl%{?_isa}
 Requires:       libwayland-client%{?_isa}
 Requires:       vulkan-loader%{?_isa}
 Requires:       mesa-vulkan-drivers%{?_isa}
+# ssh-keygen, which checks who signed an update.
+Requires:       openssh
 Recommends:     gnome-keyring
 Recommends:     xdg-desktop-portal
 Recommends:     polkit
