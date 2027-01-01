@@ -549,6 +549,19 @@ impl Pip {
                 }
             }),
         ];
+        if layer {
+            let this = cx.weak_entity();
+            subscriptions.push(cx.observe_displays(move |_, cx| {
+                _ = this.update(cx, |this, cx| {
+                    let Some(room) = this.room else { return };
+                    match rooms(cx).into_iter().find(|r| r.id == room.id) {
+                        Some(room) => this.room = Some(room),
+                        // Some desktops leave the window of a screen that is switched off as it is, unseen.
+                        None => close(me, cx),
+                    }
+                });
+            }));
+        }
         if let Some(screen) = screen.upgrade() {
             subscriptions.push(cx.observe(&screen, Self::follow));
             if let Some(live) = screen.read(cx).live.clone() {
