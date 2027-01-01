@@ -4,7 +4,7 @@
 use gpui::prelude::*;
 use gpui::{
     AnyElement, Context, CursorStyle, Decorations, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Point,
-    ResizeEdge, Size, Tiling, Window, WindowButton, WindowButtonLayout, div, px,
+    ResizeEdge, Size, Tiling, Window, WindowButton, WindowButtonLayout, div, linear_color_stop, linear_gradient, px,
 };
 use ui::frame::BAR;
 use ui::night;
@@ -18,6 +18,7 @@ const GRIP: f32 = 6.;
 /// The corners are wider: they are harder to find.
 const CORNER: f32 = 14.;
 const BUTTON: f32 = 26.;
+const SHADOW: f32 = 14.;
 
 /// The page, in the frame when that is for Bunker to draw.
 pub(super) fn around(page: AnyElement, window: &mut Window, cx: &mut Context<Screen>) -> AnyElement {
@@ -33,11 +34,23 @@ pub(super) fn around(page: AnyElement, window: &mut Window, cx: &mut Context<Scr
         .flex_col()
         .bg(night::bg())
         .child(bar(window, cx))
-        .child(div().relative().flex_1().min_h_0().w_full().overflow_hidden().child(page))
+        .child(div().relative().flex_1().min_h_0().w_full().overflow_hidden().child(page).child(shadow()))
         // Nothing else tells a dark window from a dark one behind it.
         .children((!whole).then(|| div().absolute().inset_0().border_1().border_color(night::line())))
         .children(grips(window.viewport_size(), tiling))
         .into_any_element()
+}
+
+/// Of the bar on the page, so that what starts under it does not look cut. Two ramps, one short and one long: a single
+/// one ends in a line.
+fn shadow() -> impl IntoElement {
+    let dark = if night::worn().light { 0.07 } else { 0.32 };
+    let ramp = |high: f32| {
+        let from = linear_color_stop(gpui::black().opacity(dark), 0.);
+        let to = linear_color_stop(gpui::black().opacity(0.), 1.);
+        div().absolute().top_0().left_0().w_full().h(px(high)).bg(linear_gradient(180., from, to))
+    };
+    div().absolute().top_0().left_0().w_full().h(px(SHADOW)).child(ramp(SHADOW)).child(ramp(SHADOW / 2.))
 }
 
 fn bar(window: &mut Window, cx: &mut Context<Screen>) -> impl IntoElement + use<> {
@@ -57,6 +70,10 @@ fn bar(window: &mut Window, cx: &mut Context<Screen>) -> impl IntoElement + use<
         .flex_none()
         .w_full()
         .h(px(BAR))
+        // A step above the page.
+        .bg(night::card())
+        .border_b_1()
+        .border_color(night::line())
         .px(px(8.))
         .flex()
         .items_center()
@@ -127,7 +144,7 @@ fn button(which: WindowButton, window: &Window, cx: &mut Context<Screen>) -> Opt
         .justify_center()
         .rounded_full()
         .cursor_pointer()
-        .bg(night::card())
+        .bg(night::raised())
         .hover(|s| s.bg(night::control()))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .child(ui::icon(glyph, 16., night::ink()));
