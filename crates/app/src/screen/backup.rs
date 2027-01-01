@@ -14,12 +14,13 @@ use super::setup::{plain, small};
 use crate::backup::{Backup, Files, Wrong};
 use crate::i18n::{count, tr};
 use crate::live::look::toggle;
+use crate::report::{self, Fault};
 use crate::settings::{Mode, Settings};
 
 /// What is over the page.
 pub(super) enum Panel {
     Save { backup: Box<Backup>, logins: bool, trouble: bool, busy: bool },
-    Restore { backup: Box<Backup>, trouble: Option<SharedString>, busy: bool },
+    Restore { backup: Box<Backup>, trouble: Option<Fault>, busy: bool },
     Said { title: &'static str, text: Vec<String> },
 }
 
@@ -108,7 +109,7 @@ impl Screen {
                 Err(error) => {
                     log::error!("no backup: {error}");
                     let text = tr("La sauvegarde n’a pas pu être préparée.", "The backup could not be made.");
-                    this.complain(text, cx);
+                    this.fail(Fault::new(text), cx);
                 }
             });
         })
@@ -141,7 +142,7 @@ impl Screen {
     }
 
     fn no_chooser(&mut self, cx: &mut Context<Self>) {
-        self.complain(tr("Le choix de fichier ne s’ouvre pas.", "The file chooser does not open."), cx);
+        self.fail(Fault::new(tr("Le choix de fichier ne s’ouvre pas.", "The file chooser does not open.")), cx);
     }
 
     pub(super) fn save_backup(&mut self, file: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
@@ -262,7 +263,7 @@ impl Screen {
                         log::error!("the backup was not restored: {error}");
                         let text = tr("La restauration a échoué. Réessaie.", "It could not be restored. Try again.");
                         if let Some(Panel::Restore { trouble, busy, .. }) = &mut this.backup {
-                            (*trouble, *busy) = (Some(text.into()), false);
+                            (*trouble, *busy) = (Some(Fault::new(text)), false);
                         }
                     }
                 }
@@ -444,7 +445,9 @@ impl Screen {
                         "It has no playlist links or passwords, so you’ll enter those next.",
                     )));
                 }
-                parts.extend(trouble.clone().map(wrong));
+                parts.extend(trouble.clone().map(|fault| {
+                    wrong(fault.said().into()).flex().gap(px(10.)).child(report::link("report-restore", fault))
+                }));
                 let title = tr("Restaurer cette sauvegarde ?", "Restore this backup?");
                 (title, parts, tr("Restaurer", "Restore"), *busy)
             }
