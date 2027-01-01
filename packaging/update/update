@@ -1,7 +1,8 @@
 #!/bin/sh
 # Installs a release of Bunker, as root: `update 1.2.3`. Bunker runs it with pkexec, which asks for the password.
 # It takes a version and nothing else, and only brings the packages of the releases of Bunker: whoever calls it
-# cannot have it install anything else, nor go back to an older one.
+# cannot have it install anything else, nor go back to an older one. What it brings must be signed by the key whose
+# public half is next to it. The other half was never on GitHub: see docs/releasing.md.
 set -eu
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
 export PATH
@@ -45,10 +46,17 @@ trap 'rm -rf "$dir"' EXIT
 # The download of apt has a user of its own.
 chmod 755 "$dir"
 cd "$dir"
-for name in "$file" SHA256SUMS; do
+for name in SHA256SUMS SHA256SUMS.sig "$file"; do
   curl --fail --silent --show-error --location --proto =https --max-time 900 --output "$name" \
     "https://github.com/n4g3sy/bunker/releases/download/v$version/$name"
 done
-grep " $file\$" SHA256SUMS > wanted
+# Nothing of what was downloaded is believed before this.
+ssh-keygen -Y verify -f /usr/lib/bunker/signers -I bunker -n bunker-release -s SHA256SUMS.sig < SHA256SUMS
+# An older release is signed too: it must not pass for this one.
+if [ "$(head -n 1 SHA256SUMS)" != "# Bunker $version" ]; then
+  echo "The signature is that of another version." >&2
+  exit 5
+fi
+grep -Ex "[0-9a-f]{64}  $file" SHA256SUMS > wanted
 sha256sum --check --strict wanted
 install_it "$dir/$file"

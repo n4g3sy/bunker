@@ -1,6 +1,10 @@
 <picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/n4g3sy/bunker/baec766197bd3c8cfd6536f0b472d1d4e00ac29d/brand/banners/header-night.svg"><img src="https://raw.githubusercontent.com/n4g3sy/bunker/baec766197bd3c8cfd6536f0b472d1d4e00ac29d/brand/banners/header-day.svg" width="100%" alt="Bunker. One Linux app for your Silo library, live TV and sport."></picture>
 
-The first release of Bunker, a native Linux player for your [Silo](https://github.com/Silo-Server/silo-server) server and your IPTV playlists.
+Bunker is a native Linux player for your [Silo](https://github.com/Silo-Server/silo-server) server and your IPTV playlists.
+
+**New in 1.0.1:** releases are now signed. Before Bunker installs an update, it checks that the signature comes from Bunker's own key, which isn't kept on GitHub. If the signature is missing or wrong, nothing is installed.
+
+**If you have 1.0.0,** install this version by hand, with the same steps as below. 1.0.0 doesn't see pre-releases, so it won't tell you about this one. Your sign-in, playlists and settings stay.
 
 https://github.com/user-attachments/assets/8d56fb95-d8f8-4206-9749-0c68e1c14620
 
@@ -8,7 +12,7 @@ https://github.com/user-attachments/assets/8d56fb95-d8f8-4206-9749-0c68e1c14620
 > **Bunker is only a player.** It doesn't come with films, series, channels or playlists. Bring your own Silo server, your own IPTV playlist, or both.
 
 > [!NOTE]
-> **This is early access.** Every feature below is built, but Bunker is new, so expect bugs. To report one, open **Settings > About** and press **Report a problem**.
+> **This is a pre-release,** until Bunker has been tested on more graphics cards and distros. Every feature below is built, but Bunker is new, so expect bugs. To report one, open **Settings > About** and press **Report a problem**.
 
 ## Install
 
@@ -23,7 +27,7 @@ You need a Wayland desktop and a graphics card with a Vulkan driver. Download th
 
 Bunker is then in your app launcher, like any other app. The first time it opens, it helps you connect your Silo server, add a playlist and pick a theme.
 
-From the next version on, Bunker tells you when there's an update. Open **Settings > About** and press **Update** to install it.
+From here on, Bunker tells you when there's an update. Open **Settings > About** and press **Update** to install it. To check this download yourself, see [how releases are signed](https://github.com/n4g3sy/bunker/blob/main/docs/releasing.md#check-a-download-yourself).
 
 To watch trailers inside Bunker, also install `yt-dlp` and `deno`. The Flatpak already has them.
 
@@ -75,7 +79,7 @@ The [project page](https://github.com/n4g3sy/bunker#readme) has more pictures, a
 
 - NVIDIA and Intel graphics cards
 - Video playback on a real PC with Debian, Ubuntu, Fedora or the Flatpak
-- Updating from inside the app with a real release, since this is the first one
+- Updating from inside the app with a real release, since this is the first signed one
 
 **Good to know:**
 

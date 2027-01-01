@@ -1,6 +1,7 @@
 //! Whether a newer Bunker is out, and its installation when the user asks for it.
 
 use std::fs::File;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
@@ -12,15 +13,15 @@ use sha2::{Digest, Sha256};
 use tv::playlist::Address;
 
 pub const HERE: &str = env!("CARGO_PKG_VERSION");
-/// The last release that is not a draft nor a trial.
-pub const LATEST: &str = "https://api.github.com/repos/n4g3sy/bunker/releases/latest";
-/// What the user opens: what changed, and the packages.
-pub const PAGE: &str = "https://github.com/n4g3sy/bunker/releases/latest";
+/// The last releases, without the drafts.
+pub const RELEASES: &str = "https://api.github.com/repos/n4g3sy/bunker/releases?per_page=20";
 const FILES: &str = "https://github.com/n4g3sy/bunker/releases/download";
 const FLATPAK: &str = "bunker.flatpak";
 /// Where the packages put the app, and what updates it: see `packaging/update`.
 pub const PROGRAM: &str = "/usr/bin/bunker";
 const HELPER: &str = "/usr/lib/bunker/update";
+/// Who signs the releases, in the Flatpak. The helper has its own.
+const SIGNERS: &str = "/app/lib/bunker/signers";
 /// As the app opens, once its window is there.
 pub const FIRST: Duration = Duration::from_secs(1);
 /// While the app stays open.
@@ -95,21 +96,32 @@ impl Update {
 #[derive(Deserialize)]
 struct Release {
     tag_name: String,
+    #[serde(default)]
+    prerelease: bool,
+}
+
+/// What the user opens: what changed in a version, and its packages.
+pub fn page(version: &str) -> String {
+    format!("https://github.com/n4g3sy/bunker/releases/tag/v{version}")
+}
+
+/// The newest release. The ones still being tried only count while there are no others.
+fn newest(releases: &[Release]) -> Option<[u32; 3]> {
+    let of = |trial| releases.iter().filter(|r| r.prerelease == trial).filter_map(|r| numbers(&r.tag_name)).max();
+    of(false).or_else(|| of(true))
 }
 
 /// Asks for the last release.
 pub async fn look(client: &Client, address: &str) -> Update {
     let answer = match small(client, address).await {
         Ok(answer) => answer,
-        // Nothing is released yet.
-        Err(feeds::Error::Refused(404)) => return Update::None,
         Err(error) => {
             log::warn!("no answer about updates: {error}");
             return Update::Failed;
         }
     };
-    let release = serde_json::from_slice::<Release>(&answer).ok();
-    match release.and_then(|r| numbers(&r.tag_name)) {
+    let releases = serde_json::from_slice::<Vec<Release>>(&answer).unwrap_or_default();
+    match newest(&releases) {
         Some(out) if Some(out) > numbers(HERE) => Update::Out(out.map(|n| n.to_string()).join(".")),
         Some(_) => Update::None,
         None => {
@@ -146,14 +158,28 @@ pub fn install(version: String) -> Update {
 
 /// Downloads the Flatpak of a version into `dir`.
 pub async fn download(client: &Client, version: &str, dir: &Path) -> Result<PathBuf, String> {
-    download_from(client, &format!("{FILES}/v{version}"), dir).await
+    download_from(client, &format!("{FILES}/v{version}"), version, dir, Path::new(SIGNERS)).await
 }
 
-async fn download_from(client: &Client, from: &str, dir: &Path) -> Result<PathBuf, String> {
-    let sums = small(client, &format!("{from}/SHA256SUMS")).await.map_err(|e| e.to_string())?;
-    let sums = String::from_utf8_lossy(&sums);
-    let wanted = sums.lines().find_map(|line| line.strip_suffix(FLATPAK)).ok_or("no checksum")?.trim().to_owned();
+async fn download_from(
+    client: &Client,
+    from: &str,
+    version: &str,
+    dir: &Path,
+    signers: &Path,
+) -> Result<PathBuf, String> {
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let sums = small(client, &format!("{from}/SHA256SUMS")).await.map_err(|e| e.to_string())?;
+    let signature = small(client, &format!("{from}/SHA256SUMS.sig")).await.map_err(|e| format!("no signature: {e}"))?;
+    let kept = dir.join("SHA256SUMS.sig");
+    std::fs::write(&kept, signature).map_err(|e| e.to_string())?;
+    signed(&sums, &kept, signers)?;
+    let sums = String::from_utf8_lossy(&sums);
+    // An older release is signed too: it must not pass for this one.
+    if sums.lines().next() != Some(&format!("# Bunker {version}")) {
+        return Err("the signature is that of another version".to_owned());
+    }
+    let wanted = sums.lines().find_map(|line| line.strip_suffix(&format!("  {FLATPAK}"))).ok_or("no checksum")?;
     let path = dir.join(FLATPAK);
     let mut file = File::create(&path).map_err(|e| e.to_string())?;
     let address = Address::new(format!("{from}/{FLATPAK}"));
@@ -167,6 +193,28 @@ async fn download_from(client: &Client, from: &str, dir: &Path) -> Result<PathBu
         return Err("the file is not the one of the release".to_owned());
     }
     Ok(path)
+}
+
+/// Whether the key of the releases signed this. Its other half was never on GitHub: see `docs/releasing.md`.
+fn signed(text: &[u8], signature: &Path, signers: &Path) -> Result<(), String> {
+    let mut asked = Command::new("ssh-keygen")
+        .args(["-Y", "verify", "-I", "bunker", "-n", "bunker-release", "-f"])
+        .arg(signers)
+        .arg("-s")
+        .arg(signature)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| format!("the signature cannot be checked: {e}"))?;
+    if let Some(mut input) = asked.stdin.take() {
+        // It closes early when it refuses, which its answer tells.
+        _ = input.write_all(text);
+    }
+    match asked.wait() {
+        Ok(status) if status.success() => Ok(()),
+        _ => Err("the signature is not that of Bunker".to_owned()),
+    }
 }
 
 fn sum_of(path: &Path) -> std::io::Result<String> {
@@ -185,7 +233,7 @@ fn sum_of(path: &Path) -> std::io::Result<String> {
 mod tests {
     #![allow(clippy::unwrap_used)]
 
-    use std::io::{Read, Write};
+    use std::io::Read;
 
     use super::*;
 
@@ -207,41 +255,85 @@ mod tests {
 
     #[test]
     fn only_a_newer_release_is_an_update() {
-        let tag = |tag: &str| told("200 OK", &format!(r#"{{"tag_name":"{tag}","draft":false}}"#));
+        let tag = |tag: &str| told("200 OK", &format!(r#"[{{"tag_name":"{tag}","draft":false}}]"#));
         assert_eq!(tag("v999.0.1"), Update::Out("999.0.1".into()));
         assert_eq!(tag(HERE), Update::None);
         assert_eq!(tag("v0.0.9"), Update::None);
         assert_eq!(tag("nightly"), Update::Failed);
-        assert_eq!(told("404 Not Found", "{}"), Update::None, "nothing is released yet");
+        let both = r#"[{"tag_name":"v999.1.0","prerelease":true},{"tag_name":"v999.0.1","prerelease":false}]"#;
+        assert_eq!(told("200 OK", both), Update::Out("999.0.1".into()));
+        let trials = r#"[{"tag_name":"v999.0.9","prerelease":true},{"tag_name":"v999.0.10","prerelease":true}]"#;
+        assert_eq!(told("200 OK", trials), Update::Out("999.0.10".into()), "there is nothing else yet");
         assert_eq!(told("403 Forbidden", "{}"), Update::Failed);
         assert_eq!(told("200 OK", "<html>"), Update::Failed);
     }
 
+    /// What is kept of a release whose files are these, when version 2.0.0 is asked for.
+    fn brought(dir: &Path, sums: &str, signature: Option<&[u8]>) -> Option<Vec<u8>> {
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let from = format!("http://{}", server.local_addr().unwrap());
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let (sums, signature) = (sums.to_owned(), signature.map(<[u8]>::to_vec));
+        std::thread::spawn(move || {
+            while let Ok((mut stream, _)) = server.accept() {
+                let mut asked = [0; 4096];
+                let n = stream.read(&mut asked).unwrap();
+                let asked = String::from_utf8_lossy(&asked[..n]);
+                let body = match asked.split(' ').nth(1).unwrap() {
+                    "/SHA256SUMS" => Some(sums.clone().into_bytes()),
+                    "/SHA256SUMS.sig" => signature.clone(),
+                    _ => Some(b"abc".to_vec()),
+                };
+                let status = if body.is_some() { "200 OK" } else { "404 Not Found" };
+                let body = body.unwrap_or_default();
+                let head = format!("HTTP/1.1 {status}\r\ncontent-length: {}\r\nconnection: close", body.len());
+                _ = stream.write_all(&[format!("{head}\r\n\r\n").as_bytes(), &body].concat());
+            }
+        });
+        let (into, signers) = (dir.join("got"), dir.join("signers"));
+        let client = feeds::fetch::client().unwrap();
+        let got = runtime.block_on(download_from(&client, &from, "2.0.0", &into, &signers));
+        let kept = std::fs::read(into.join(FLATPAK)).ok();
+        _ = std::fs::remove_dir_all(&into);
+        assert_eq!(got.is_ok(), kept.is_some(), "{got:?}");
+        kept
+    }
+
     #[test]
-    fn only_the_file_of_the_release_is_kept() {
-        let brought = |sum: &str| {
-            let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-            let from = format!("http://{}", server.local_addr().unwrap());
-            let sums = format!("00  bunker-amd64.deb\n{sum}  bunker.flatpak\n");
-            let served = std::thread::spawn(move || {
-                for body in [sums.as_str(), "abc"] {
-                    let (mut stream, _) = server.accept().unwrap();
-                    _ = stream.read(&mut [0; 4096]).unwrap();
-                    let head = format!("HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close", body.len());
-                    stream.write_all(format!("{head}\r\n\r\n{body}").as_bytes()).unwrap();
-                }
-            });
-            let dir = std::env::temp_dir().join(format!("bunker-update-{}", std::process::id()));
-            let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
-            let got = runtime.block_on(download_from(&feeds::fetch::client().unwrap(), &from, &dir));
-            served.join().unwrap();
-            let kept = std::fs::read(dir.join(FLATPAK)).ok();
-            std::fs::remove_dir_all(&dir).unwrap();
-            (got.is_ok(), kept)
+    fn only_what_bunker_signed_is_kept() {
+        let dir = std::env::temp_dir().join(format!("bunker-update-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let run = |args: &[&str]| {
+            let ran = Command::new("ssh-keygen").current_dir(&dir).args(args).stdin(Stdio::null()).output().unwrap();
+            assert!(ran.status.success(), "{}", String::from_utf8_lossy(&ran.stderr));
+        };
+        for key in ["ours", "theirs"] {
+            run(&["-q", "-t", "ed25519", "-N", "", "-f", key]);
+        }
+        let public = std::fs::read_to_string(dir.join("ours.pub")).unwrap();
+        std::fs::write(dir.join("signers"), format!("bunker namespaces=\"bunker-release\" {public}")).unwrap();
+        let sign = |key: &str, purpose: &str, text: &str| {
+            std::fs::write(dir.join("text"), text).unwrap();
+            _ = std::fs::remove_file(dir.join("text.sig"));
+            run(&["-q", "-Y", "sign", "-f", key, "-n", purpose, "text"]);
+            std::fs::read(dir.join("text.sig")).unwrap()
         };
         let abc = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
-        assert_eq!(brought(abc), (true, Some(b"abc".to_vec())));
-        assert_eq!(brought(&abc.replace('b', "c")), (false, None));
+        let sums =
+            |version: &str, sum: &str| format!("# Bunker {version}\n00  bunker-amd64.deb\n{sum}  bunker.flatpak\n");
+        let good = sums("2.0.0", abc);
+        let signature = sign("ours", "bunker-release", &good);
+        assert_eq!(brought(&dir, &good, Some(&signature)), Some(b"abc".to_vec()));
+        assert_eq!(brought(&dir, &good, None), None, "not signed");
+        assert_eq!(brought(&dir, &good, Some(b"")), None, "an empty signature");
+        assert_eq!(brought(&dir, &format!("{good}\n"), Some(&signature)), None, "changed since");
+        assert_eq!(brought(&dir, &good, Some(&sign("theirs", "bunker-release", &good))), None, "another key");
+        assert_eq!(brought(&dir, &good, Some(&sign("ours", "file", &good))), None, "signed for something else");
+        let old = sums("1.9.0", abc);
+        assert_eq!(brought(&dir, &old, Some(&sign("ours", "bunker-release", &old))), None, "an older release");
+        let other = sums("2.0.0", &abc.replace('b', "c"));
+        assert_eq!(brought(&dir, &other, Some(&sign("ours", "bunker-release", &other))), None, "another file");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

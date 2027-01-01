@@ -24,7 +24,7 @@ jobs:
       - name: System packages
         run: |
           pacman -Syu --noconfirm --needed clang cmake git mold rustup wayland-protocols \
-            fontconfig freetype2 libglvnd libva libxkbcommon mesa mpv vulkan-swrast vulkan-icd-loader wayland
+            fontconfig freetype2 libglvnd libva libxkbcommon mesa mpv openssh vulkan-swrast vulkan-icd-loader wayland
       - uses: actions/checkout@v7
       - name: Build the package
         run: |
@@ -172,7 +172,9 @@ jobs:
           mv built/bunker-debian/*.deb out/bunker-amd64.deb
           mv built/bunker-fedora/*.rpm out/bunker-x86_64.rpm
           mv built/bunker-flatpak/*.flatpak out/bunker.flatpak
-          (cd out && sha256sum * > SHA256SUMS)
-          # The tag is made when somebody publishes the draft.
-          gh release create "v$version" --draft --target "$GITHUB_SHA" --title "Bunker $version" \
+          # The version is in what gets signed: an older release cannot pass for this one.
+          (cd out && { echo "# Bunker $version"; sha256sum -- *.zst *.deb *.rpm *.flatpak; } > SHA256SUMS)
+          # The tag is made when somebody publishes the draft, once it is signed: see docs/releasing.md.
+          # A pre-release until Bunker was tried on more graphics cards and distros.
+          gh release create "v$version" --draft --prerelease --target "$GITHUB_SHA" --title "Bunker $version" \
             --notes-file packaging/release.md out/*
