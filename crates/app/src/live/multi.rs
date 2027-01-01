@@ -937,7 +937,8 @@ impl Live {
     fn free_tile(&self, k: usize, place: Place, cx: &mut Context<Self>) -> AnyElement {
         let aimed = self.multi.aim == Some(k);
         let (title, below) = match aimed {
-            true => ("Choose a channel on the left", "Or search for it above"),
+            true if self.multi.listing => ("Choose a channel on the left", "Or search for it above"),
+            true => ("Choose a group on the left", "Or search for a channel above"),
             false => ("Add a channel", "Or drag one here from the list"),
         };
         let tile = press(("seat-add", k), "Add a channel")
