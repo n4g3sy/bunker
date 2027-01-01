@@ -21,6 +21,15 @@ static MACHINE: OnceLock<Arc<Machine>> = OnceLock::new();
 impl Engine {
     /// Not on the UI thread.
     pub fn new() -> player::Result<Self> {
+        Self::make(None)
+    }
+
+    /// One of several that show side by side. Not on the UI thread.
+    pub fn beside(studio: &stage::Studio) -> player::Result<Self> {
+        Self::make(Some(studio))
+    }
+
+    fn make(studio: Option<&stage::Studio>) -> player::Result<Self> {
         let option = |name: &str, value: &str| (name.to_owned(), value.to_owned());
         let mut extra_options = vec![
             option("audio-client-name", crate::NAME),
@@ -32,6 +41,10 @@ impl Engine {
             option("dscale", "bilinear"),
             option("cscale", "bilinear"),
         ];
+        if studio.is_some() {
+            // Nobody waits for the time of a picture: it must not come before.
+            extra_options.push(option("video-timing-offset", "0"));
+        }
         match fonts() {
             Ok(dir) => extra_options.push(option("sub-fonts-dir", &dir.to_string_lossy())),
             Err(error) => log::warn!("the subtitles have the fonts of this PC only: {error}"),
@@ -43,7 +56,10 @@ impl Engine {
         }
         let config = PlayerConfig { extra_options, ..PlayerConfig::default() };
         let (player, events) = Player::new(config, Backend::Embedded)?;
-        let (film, frames) = stage::Film::new(&player)?;
+        let (film, frames) = match studio {
+            Some(studio) => stage::Film::beside(&player, studio)?,
+            None => stage::Film::new(&player)?,
+        };
         let machine = MACHINE.get_or_init(|| Arc::new(machine(player::decoders(&player, film.device())))).clone();
         Ok(Self { parts: Some((film, player)), frames, events, machine })
     }

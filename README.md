@@ -35,6 +35,8 @@ Add an M3U playlist or an Xtream login, and your own XMLTV guide. Channels keep 
 
 The guide runs from yesterday to six days ahead, and works with the mouse or the keyboard.
 
+Multiview shows up to four channels at once, with the sound of the one you choose. It's off until you turn it on, because each channel counts as one stream with your provider.
+
 <picture><source media="(prefers-color-scheme: dark)" srcset="brand/banners/sport-night.svg"><img src="brand/banners/sport-day.svg" width="100%" alt="Sport: find the channel with your match"></picture>
 
 Follow your teams and leagues to see their matches for the week, with live scores you can hide. Bunker looks through your channels, shows which ones have the match and how sure it is, and opens the one you pick.
@@ -71,8 +73,8 @@ Bunker is in active development, and the first release isn't out yet.
 | Trailers inside the app | Working, in testing |
 | Calendar, Collections and History | Working, in testing |
 | Guided first setup, and themes | Working, in testing |
+| Watching several channels at once | Working, in testing. Off unless you turn it on |
 | Backup and restore | Working, in testing |
-| Watching several channels at once | Planned, and off unless you turn it on |
 | Update checker | Planned |
 | Packages for all major distros | Planned |
 

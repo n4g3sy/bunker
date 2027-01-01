@@ -3,7 +3,7 @@
 
 use std::time::{Duration, Instant};
 
-use player::dmabuf::{Frame, FrameProducer};
+use player::dmabuf::{Frame, FrameProducer, MODIFIER_LINEAR, Studio};
 use player::{Backend, LoadRequest, Player, PlayerConfig};
 
 fn wait_frame(producer: &FrameProducer, mut accept: impl FnMut(&Frame) -> bool) -> Frame {
@@ -71,5 +71,44 @@ fn a_held_frame_is_never_written_again() {
         let next = wait_frame(&producer, |f| f.sequence() > last);
         assert_ne!(buffer(&next), buffer(&held), "frame {} took the buffer of a held one", next.sequence());
         last = next.sequence();
+    }
+}
+
+#[test]
+fn players_side_by_side_share_a_studio() {
+    let studio = match Studio::new(None, vec![MODIFIER_LINEAR]) {
+        Ok(studio) => studio,
+        Err(err) => {
+            eprintln!("skipped: {err}");
+            return;
+        }
+    };
+    let start = || {
+        let option = |name: &str, value: &str| (name.to_owned(), value.to_owned());
+        let cfg = PlayerConfig {
+            extra_options: vec![option("ao", "null"), option("video-timing-offset", "0")],
+            allow_generated_sources: true,
+            ..PlayerConfig::default()
+        };
+        let (player, _events) = Player::new(cfg, Backend::Embedded).unwrap();
+        let producer = FrameProducer::builder(&player).size(320, 180).studio(studio.clone()).build().unwrap();
+        player
+            .load(&LoadRequest { url: "av://lavfi:testsrc2=size=640x360:rate=50".into(), ..LoadRequest::default() })
+            .unwrap();
+        (producer, player)
+    };
+    let mut all: Vec<_> = (0..4).map(|_| start()).collect();
+    for (producer, _) in &all {
+        wait_frame(producer, |f| f.sequence() > 2);
+    }
+    // One leaves and another comes: the others go on.
+    drop(all.remove(1));
+    all.push(start());
+    let since = Instant::now();
+    let before: Vec<_> = all.iter().map(|(p, _)| p.latest().map_or(0, |f| f.sequence())).collect();
+    std::thread::sleep(Duration::from_secs(1));
+    for ((producer, _), before) in all.iter().zip(before) {
+        let drawn = wait_frame(producer, |f| f.sequence() > before).sequence() - before;
+        eprintln!("{drawn} frames in {:?}", since.elapsed());
     }
 }

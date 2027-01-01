@@ -1,4 +1,5 @@
-//! A channel that plays. One at a time: most providers count the streams of an account, and close the ones too many.
+//! A channel that plays. One at a time, but for [`super::multi`]: most providers count the streams of an account, and
+//! close the ones too many.
 
 use std::time::{Duration, Instant};
 
@@ -24,19 +25,19 @@ use crate::heap;
 use crate::settings::Sight;
 
 /// The controls leave this long after the pointer.
-const CALM: Duration = Duration::from_millis(2800);
+pub(super) const CALM: Duration = Duration::from_millis(2800);
 /// A channel that stops is asked for again after these pauses, then not any more. A provider that counts streams needs
 /// a moment to see that the last one is closed.
 const AGAIN: [u64; 7] = [500, 1000, 2000, 4000, 8000, 15000, 30000];
 /// It played this long: the next time it stops, the pauses start again from the first.
-const WELL: Duration = Duration::from_secs(20);
+pub(super) const WELL: Duration = Duration::from_secs(20);
 /// After a longer pause, the channel is opened again rather than going on in the past.
 const PAST: Duration = Duration::from_secs(10);
 /// One step of the volume, in percent.
 const STEP: i32 = 5;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Stage {
+pub(super) enum Stage {
     /// Asked for, and nothing came yet.
     Opening,
     Playing,
@@ -73,7 +74,7 @@ pub struct Watch {
 }
 
 /// How long to wait before the channel is asked for again.
-fn pause(tries: usize) -> Option<Duration> {
+pub(super) fn pause(tries: usize) -> Option<Duration> {
     AGAIN.get(tries).copied().map(Duration::from_millis)
 }
 
@@ -87,11 +88,20 @@ fn track(track: &Track) -> String {
     }
 }
 
+/// What the player is asked for.
+pub(super) fn request(channel: &list::Channel) -> LoadRequest {
+    let mut request = LoadRequest::new(channel.address.reveal());
+    request.headers = channel.headers.iter().map(|(name, value)| (name.clone(), value.reveal().into())).collect();
+    (request.without_subtitles, request.live) = (true, true);
+    request
+}
+
 impl Live {
     pub(super) fn watch(&mut self, channel: usize, window: &mut Window, cx: &mut Context<Self>) {
         if self.list.channels.get(channel).is_none() {
             return;
         }
+        self.leave_multi(cx);
         let full = self.watch.as_ref().is_some_and(|w| w.full);
         self.watch = Some(Watch {
             channel,
@@ -149,9 +159,7 @@ impl Live {
             return;
         };
         let Some(channel) = self.list.channels.get(watch.channel) else { return };
-        let mut request = LoadRequest::new(channel.address.reveal());
-        request.headers = channel.headers.iter().map(|(name, value)| (name.clone(), value.reveal().into())).collect();
-        (request.without_subtitles, request.live) = (true, true);
+        let request = request(channel);
         // While it is asked for again, its last picture stays.
         if watch.stage == Stage::Opening {
             watch.before = engine.film().and_then(|f| f.picture()).map_or(0, |p| p.sequence());
@@ -203,7 +211,7 @@ impl Live {
     }
 
     /// The home page shows the channels that were watched last.
-    fn remember(&self, channel: usize) {
+    pub(super) fn remember(&self, channel: usize) {
         let Some((source, channel)) = self.playlist.zip(self.list.channels.get(channel)) else { return };
         let (file, name) = (self.file.clone(), channel.name.clone());
         drop(self.run_blocking(move || {
@@ -307,12 +315,12 @@ impl Live {
         self.tell_sound(cx);
     }
 
-    fn turn_volume(&mut self, by: i32, cx: &mut Context<Self>) {
+    pub(super) fn turn_volume(&mut self, by: i32, cx: &mut Context<Self>) {
         let volume = (i32::from(self.settings.volume) + by).clamp(0, 100);
         self.set_volume(volume as u8, cx);
     }
 
-    fn turn_mute(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn turn_mute(&mut self, cx: &mut Context<Self>) {
         self.mute = !self.mute;
         self.tell_sound(cx);
     }
@@ -326,6 +334,7 @@ impl Live {
             engine.tell(|p| p.set_option("volume", &volume.to_string()).map(drop));
             engine.tell(|p| p.set_mute(mute));
         }
+        self.multi_sound();
         cx.emit(Told::Volume(self.settings.volume));
         cx.notify();
     }
@@ -359,12 +368,15 @@ impl Live {
     /// Twice a second while a channel plays: the controls leave, and the numbers follow.
     pub(super) fn follow_watch(&mut self, cx: &mut Context<Self>) {
         self.read_stats();
-        if self.watch.is_some() {
+        if self.watch.is_some() || self.multi.on {
             cx.notify();
         }
     }
 
-    fn tell_desktop(&self, cx: &mut Context<Self>) {
+    pub(super) fn tell_desktop(&self, cx: &mut Context<Self>) {
+        if self.multi.on {
+            return cx.emit(Told::Showing(self.multi_now()));
+        }
         let now = self.watch.as_ref().and_then(|w| {
             let playing = w.paused.is_none() && w.stage != Stage::Lost;
             let title = self.list.channels.get(w.channel)?.name.to_string();
@@ -595,6 +607,10 @@ impl Live {
                 around("watch-star", name, glyph, 48., (film::glass(), film::control()))
                     .on_click(cx.listener(move |this, _, _, cx| this.star(channel, cx)))
             }))
+            .children((self.settings.multiview > 0).then(|| {
+                square("watch-beside", "Watch another channel beside it", "multi", 48., glass)
+                    .on_click(cx.listener(|this, _, window, cx| this.watch_beside(window, cx)))
+            }))
             .child(panel_button(Panel::Facts, "watch-facts", "Stream details", "info", cx))
             .child(panel_button(Panel::Tracks, "watch-tracks", "Audio and subtitles", "cc", cx))
             .child(
@@ -751,7 +767,7 @@ fn facts_panel(stats: &PlayerStats) -> AnyElement {
 }
 
 /// What the player says can repeat the address, and the login in it.
-fn tv_safe(text: &str) -> &str {
+pub(super) fn tv_safe(text: &str) -> &str {
     if text.contains("://") { "it cannot be opened" } else { text }
 }
 

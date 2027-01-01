@@ -155,6 +155,7 @@ fn moment(programme: &Programme, now: Timestamp) -> Option<Timestamp> {
 
 impl Live {
     pub(super) fn show_guide(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.leave_multi(cx);
         self.guide.on = on;
         self.guide.back_to_now();
         if let Some(hot) = self.hot {
