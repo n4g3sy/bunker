@@ -1279,7 +1279,7 @@ impl Live {
     }
 
     fn channels(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let wide = f32::from(window.viewport_size().width) - MENU - GROUPS - 2. * EDGE;
+        let wide = f32::from(ui::frame::view(window).width) - MENU - GROUPS - 2. * EDGE;
         self.columns = (((wide + GAP) / (CARD + GAP)).floor() as usize).max(1);
         let columns = self.columns;
         let title: SharedString = match self.group {
@@ -1378,7 +1378,7 @@ impl Live {
         let dragged = order::Item::Channel(self.group, channel);
         let columns = self.columns.max(1);
         let (shows, across, down) = self.drawn(dragged, order::Place::Page, (k % columns, k / columns), window, cx);
-        let wide = f32::from(window.viewport_size().width) - MENU - GROUPS - 2. * EDGE + GAP;
+        let wide = f32::from(ui::frame::view(window).width) - MENU - GROUPS - 2. * EDGE + GAP;
         let card = press(("channel", k), item.name.clone())
             .group(group)
             .relative()

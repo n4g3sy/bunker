@@ -981,7 +981,7 @@ impl Live {
 
     /// The windows, in the page or over the whole screen.
     pub(super) fn multi_tiles(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let view = window.viewport_size();
+        let view = ui::frame::view(window);
         let (vw, vh) = (f32::from(view.width), f32::from(view.height));
         let full = self.multi.full;
         let (w, h, gap) = match full {

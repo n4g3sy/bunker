@@ -34,6 +34,7 @@ mod sources;
 mod tests;
 mod themes;
 mod title;
+mod titlebar;
 mod together;
 mod trailer;
 mod walk;
@@ -244,7 +245,7 @@ impl Screen {
         let row = home.row();
         let mut state = State { row, fill: settings.fill, section: settings::SOURCES, ..Default::default() };
         state.focus(0);
-        let size = window.viewport_size();
+        let size = ui::frame::view(window);
         let frame = Frame { w: size.width.into(), h: size.height.into() };
         let motion = Motion::new(&state, frame, ASPECT);
         let (asks, find) = (requests::Page::new(cx), find::Find::new(cx));
@@ -261,6 +262,7 @@ impl Screen {
                 window.focus(&focus.unwrap_or_else(|| this.focus.clone()), cx);
             }),
             cx.observe_window_bounds(window, |_, _, cx| cx.notify()),
+            window.observe_button_layout_changed(|window, _| window.refresh()),
             cx.observe_window_activation(window, |this: &mut Self, window, cx| {
                 this.preview.away = (!window.is_window_active()).then(Instant::now);
                 // Back from the browser, where something may have been turned on.
@@ -845,6 +847,7 @@ impl Screen {
     // ---- pointer -------------------------------------------------------------------------
 
     fn mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let at = ui::frame::inside(event.position, window);
         self.wake();
         if self.state.view == View::Find {
             return self.close_find(window, cx);
@@ -852,14 +855,14 @@ impl Screen {
         window.focus(&self.focus, cx);
         self.hover = None;
         self.fold_company(cx);
-        if self.press_line(event.position, cx) {
+        if self.press_line(at, cx) {
             return;
         }
         if self.titled() {
             return;
         }
         self.drag = Some(Drag {
-            from: (event.position.x.into(), event.position.y.into()),
+            from: (at.x.into(), at.y.into()),
             scroll: (
                 self.motion.tx.get(),
                 if self.state.view == View::Title { self.motion.ly.get() } else { self.motion.sy.get() },
@@ -871,16 +874,17 @@ impl Screen {
         });
     }
 
-    fn mouse_move(&mut self, event: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
-        if event.position == self.pointer {
+    fn mouse_move(&mut self, event: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let at = ui::frame::inside(event.position, window);
+        if at == self.pointer {
             return;
         }
-        self.pointer = event.position;
+        self.pointer = at;
         self.wake();
         if self.spots.leave() {
             cx.notify();
         }
-        if self.move_on_line(event.position, event.dragging(), cx) {
+        if self.move_on_line(at, event.dragging(), cx) {
             return;
         }
         if self.drag.is_some() && !event.dragging() {
@@ -888,9 +892,9 @@ impl Screen {
             self.release(cx);
         }
         if self.drag.is_some() {
-            self.drag_to(event.position, cx);
+            self.drag_to(at, cx);
         } else {
-            self.hover_at(event.position, cx);
+            self.hover_at(at, cx);
         }
     }
 
@@ -1306,7 +1310,9 @@ impl Screen {
             .on_mouse_down(MouseButton::Left, cx.listener(Self::mouse_down))
             .on_mouse_down(
                 MouseButton::Right,
-                cx.listener(|this, event: &MouseDownEvent, window, cx| this.right_click(event.position, window, cx)),
+                cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                    this.right_click(ui::frame::inside(event.position, window), window, cx);
+                }),
             )
             .on_mouse_move(cx.listener(Self::mouse_move))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::mouse_up))
@@ -1330,6 +1336,13 @@ impl Focusable for Screen {
 
 impl Render for Screen {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let page = self.page(window, cx);
+        titlebar::around(page, window, cx)
+    }
+}
+
+impl Screen {
+    fn page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> gpui::AnyElement {
         let started = Instant::now();
         ui::anim::start_frame(cx);
         if let Some(live) = self.live.clone().filter(|_| self.live_on) {
@@ -1343,7 +1356,7 @@ impl Render for Screen {
         self.spots.start_frame();
         self.step_held(window, cx);
         let reduced = cx.reduce_motion();
-        let size = window.viewport_size();
+        let size = ui::frame::view(window);
         let frame = Frame { w: size.width.into(), h: size.height.into() };
         self.scale = window.scale_factor();
         if self.motion.density != self.scale {

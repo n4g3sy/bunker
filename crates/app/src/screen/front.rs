@@ -449,7 +449,7 @@ impl Screen {
 
     fn hero_block(&self, title: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let film = &self.library.titles[title];
-        let view = window.viewport_size();
+        let view = ui::frame::view(window);
         // Decoded at the size of the title page: it is there when that one opens.
         let image = film.backdrop.as_ref();
         let image = image.and_then(|a| art::get(a, view.width.into(), view.height.into(), window, cx));
@@ -595,7 +595,8 @@ impl Screen {
         let screen = cx.entity().downgrade();
         move |event, window, cx| {
             cx.stop_propagation();
-            _ = screen.update(cx, |this, cx| this.open_quick(title, event.position, window, cx));
+            _ = screen
+                .update(cx, |this, cx| this.open_quick(title, ui::frame::inside(event.position, window), window, cx));
         }
     }
 
@@ -941,7 +942,7 @@ impl Shown {
         // The arrows need one more line on each side.
         const MORE: f32 = 420.;
         let top = -f32::from(scroll.offset().y);
-        Self(top - MORE..=top + f32::from(window.viewport_size().height) + MORE)
+        Self(top - MORE..=top + f32::from(ui::frame::view(window).height) + MORE)
     }
 
     pub fn near(&self, top: f32, height: f32) -> bool {

@@ -438,7 +438,7 @@ impl Live {
     }
 
     fn league_teams(&self, league: &League, teams: &Teams, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        let wide = f32::from(window.viewport_size().width) - MENU - SIDE - 2. * EDGE;
+        let wide = f32::from(ui::frame::view(window).width) - MENU - SIDE - 2. * EDGE;
         let columns = (((wide + GAP) / (TILE + GAP)).floor() as usize).max(1);
         let tiles = teams.teams.iter().enumerate().map(|(k, team)| {
             let on = teams.on.contains_key(&team.id);

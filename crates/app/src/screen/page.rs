@@ -100,7 +100,7 @@ impl Screen {
     pub(super) fn title_page(&mut self, room: f32, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let Some(film) = self.film().cloned() else { return div().flex_1().into_any_element() };
         let here = self.page.sheet.id == film.id;
-        let view = window.viewport_size();
+        let view = ui::frame::view(window);
         let image = film.backdrop.as_ref();
         let image = image.and_then(|a| art::get(a, view.width.into(), view.height.into(), window, cx));
         // The film itself runs there after a moment, without its sound.
@@ -525,7 +525,9 @@ impl Screen {
         let screen = cx.entity().downgrade();
         let menu = move |event: &MouseDownEvent, window: &mut Window, cx: &mut gpui::App| {
             cx.stop_propagation();
-            _ = screen.update(cx, |this, cx| this.open_episode_menu(k, event.position, window, cx));
+            _ = screen.update(cx, |this, cx| {
+                this.open_episode_menu(k, ui::frame::inside(event.position, window), window, cx)
+            });
         };
         let minutes = if e.minutes > 0. { format!("{:.0} min", e.minutes) } else { String::new() };
         let note = match (e.seen, minutes.is_empty()) {

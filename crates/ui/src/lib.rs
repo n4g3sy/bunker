@@ -4,6 +4,7 @@ pub mod anim;
 pub mod art;
 pub mod assets;
 pub mod controls;
+pub mod frame;
 pub mod input;
 pub mod line;
 pub mod night;

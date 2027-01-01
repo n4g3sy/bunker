@@ -45,7 +45,7 @@ impl Screen {
 
     pub(super) fn expect(&self, title: usize, window: &Window, cx: &gpui::App) {
         let Some(film) = self.library.titles.get(title) else { return };
-        let view = window.viewport_size();
+        let view = ui::frame::view(window);
         if let Some(art) = &film.logo {
             art::ahead(art, 420., 1., window, cx);
         }
