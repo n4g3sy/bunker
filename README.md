@@ -120,15 +120,24 @@ Bunker tells you 30, 10 and 5 minutes before a team you follow plays, and again 
 
 ## Install
 
-The first release is being prepared, with packages for Arch, Debian, Ubuntu and Fedora, and a Flatpak for everything else. From then on, Bunker tells you when there's a new version and installs it from **Settings > About**.
+Bunker needs a Wayland desktop and a graphics card with a Vulkan driver. Download the file for your distro, then run its command in the folder you saved it to.
 
-Until it's out, you can build Bunker from source. You need:
+| Distro | Download | Command |
+|:--|:--|:--|
+| Arch, CachyOS, EndeavourOS | [bunker-x86_64.pkg.tar.zst](https://github.com/n4g3sy/bunker/releases/latest/download/bunker-x86_64.pkg.tar.zst) | `sudo pacman -U bunker-x86_64.pkg.tar.zst` |
+| Debian 13, Ubuntu 26.04 or later | [bunker-amd64.deb](https://github.com/n4g3sy/bunker/releases/latest/download/bunker-amd64.deb) | `sudo apt install ./bunker-amd64.deb` |
+| Fedora | [bunker-x86_64.rpm](https://github.com/n4g3sy/bunker/releases/latest/download/bunker-x86_64.rpm) | `sudo dnf install ./bunker-x86_64.rpm` |
+| Any other, including Ubuntu 24.04 | [bunker.flatpak](https://github.com/n4g3sy/bunker/releases/latest/download/bunker.flatpak) | `flatpak install --user bunker.flatpak` |
 
-- a Wayland desktop
-- a graphics card with a Vulkan driver, such as `vulkan-radeon` for AMD
-- mpv 0.38 or later
+The first time it opens, Bunker helps you connect your Silo server, add a playlist and pick a theme. You can skip any step.
 
-On Arch Linux:
+<img src="brand/screens/setup.webp" width="100%" alt="The last step of the first setup, where you pick a colour scheme and see it in a preview">
+
+<details>
+<summary><b>Build from source</b></summary>
+<br>
+
+You need mpv 0.38 or later. On Arch Linux:
 
 ```bash
 sudo pacman -S --needed base-devel clang cmake git mold rustup wayland-protocols \
@@ -139,9 +148,15 @@ rustup toolchain install
 cargo run --release -p bunker
 ```
 
-The first time it opens, Bunker helps you connect your Silo server, add a playlist and pick a theme. You can skip any step.
+</details>
 
-<img src="brand/screens/setup.webp" width="100%" alt="The last step of the first setup, where you pick a colour scheme and see it in a preview">
+### Updates
+
+Bunker looks for a new version when it opens, then once a day, and puts a dot on **Settings** when there is one. To install it, open **Settings > About** and press **Update**. You can turn the check off there.
+
+- **Arch, Debian, Ubuntu and Fedora:** your package manager installs the update, after asking for your password.
+- **Flatpak:** the update opens in your desktop's software app, where you finish it.
+- **Built from source:** the button opens the release page.
 
 ## Setup
 
@@ -159,7 +174,7 @@ After that, anyone on the server can use it:
 
 ### Trailers inside the app
 
-Trailers come from YouTube. To watch them in Bunker, install [yt-dlp](https://github.com/yt-dlp/yt-dlp) and [Deno](https://deno.com). On Arch Linux:
+Trailers come from YouTube. To watch them in Bunker, install [yt-dlp](https://github.com/yt-dlp/yt-dlp) and [Deno](https://deno.com). The Flatpak already includes them. On Arch Linux:
 
 ```bash
 sudo pacman -S --needed yt-dlp deno
