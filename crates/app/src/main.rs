@@ -132,7 +132,13 @@ fn main() {
             }
         })
         .detach();
-        cx.on_window_closed(|cx, _| cx.quit()).detach();
+        cx.on_window_closed(|cx, _| {
+            // The small ones come and go.
+            if !cx.windows().iter().any(|window| window.downcast::<screen::Screen>().is_some()) {
+                cx.quit();
+            }
+        })
+        .detach();
     });
 }
 
