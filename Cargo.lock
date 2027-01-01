@@ -840,6 +840,7 @@ dependencies = [
  "player",
  "serde",
  "serde_json",
+ "sha2",
  "silo",
  "sport",
  "stage",

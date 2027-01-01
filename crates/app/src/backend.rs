@@ -297,6 +297,11 @@ impl Backend {
         self.runtime.as_ref().map(|runtime| runtime.handle().clone())
     }
 
+    /// Where an update waits until it is installed.
+    pub fn update_dir(&self) -> PathBuf {
+        self.paths.cache.join("update")
+    }
+
     pub fn channels_file(&self) -> PathBuf {
         self.paths.data.join("channels.db")
     }

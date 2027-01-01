@@ -1,0 +1,54 @@
+#!/bin/sh
+# Installs a release of Bunker, as root: `update 1.2.3`. Bunker runs it with pkexec, which asks for the password.
+# It takes a version and nothing else, and only brings the packages of the releases of Bunker: whoever calls it
+# cannot have it install anything else, nor go back to an older one.
+set -eu
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+umask 022
+
+version=${1-}
+case $version in
+  *[!0-9.]* | .* | *. | *..* | *.*.*.*) exit 2 ;;
+  *.*.*) ;;
+  *) exit 2 ;;
+esac
+
+# A system can have the tools of another one: what counts is who installed this Bunker.
+owns() { command -v "$1" > /dev/null && [ "$("$@" 2> /dev/null)" = "$bunker" ]; }
+bunker=bunker
+if owns pacman -Qqo /usr/bin/bunker; then
+  file=bunker-x86_64.pkg.tar.zst
+  here=$(pacman -Q bunker | sed 's/.* //; s/-.*//')
+  install_it() { pacman -U --noconfirm "$1"; }
+elif owns rpm -qf --qf '%{NAME}' /usr/bin/bunker; then
+  file=bunker-x86_64.rpm
+  here=$(rpm -q --qf '%{VERSION}' bunker)
+  install_it() { dnf install -y "$1"; }
+elif command -v dpkg-query > /dev/null && dpkg-query -S /usr/bin/bunker 2> /dev/null | grep -q '^bunker:'; then
+  file=bunker-amd64.deb
+  here=$(dpkg-query -W -f '${Version}' bunker)
+  install_it() { DEBIAN_FRONTEND=noninteractive apt-get install -y "$1"; }
+else
+  echo 'No package manager knows this Bunker.' >&2
+  exit 3
+fi
+
+newest=$(printf '%s\n' "$here" "$version" | sort -V | tail -n 1)
+if [ "$version" = "$here" ] || [ "$newest" != "$version" ]; then
+  echo "Bunker $here is here already." >&2
+  exit 4
+fi
+
+dir=$(mktemp -d)
+trap 'rm -rf "$dir"' EXIT
+# The download of apt has a user of its own.
+chmod 755 "$dir"
+cd "$dir"
+for name in "$file" SHA256SUMS; do
+  curl --fail --silent --show-error --location --proto =https --max-time 900 --output "$name" \
+    "https://github.com/n4g3sy/bunker/releases/download/v$version/$name"
+done
+grep " $file\$" SHA256SUMS > wanted
+sha256sum --check --strict wanted
+install_it "$dir/$file"
