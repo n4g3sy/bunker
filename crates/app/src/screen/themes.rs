@@ -41,8 +41,10 @@ fn side_in_small(scheme: Scheme, light: bool, w: f32, h: f32) -> gpui::Div {
         .left_0()
         .w(px(w))
         .h(px(h))
+        // What holds it cuts along straight lines only.
+        .rounded(px(8.))
         .bg(rgb(p.bg))
-        .child(block(p.side, 0., 0., 0.22, 1., 0.))
+        .child(block(p.side, 0., 0., 0.22, 1., 0.).rounded_l(px(8.)))
         .child(block(p.ink, 0.06, 0.14, 0.1, 0.07, 2.))
         .child(block(p.muted, 0.06, 0.3, 0.1, 0.05, 1.))
         .child(block(p.muted, 0.06, 0.42, 0.1, 0.05, 1.))
@@ -56,6 +58,8 @@ fn side_in_small(scheme: Scheme, light: bool, w: f32, h: f32) -> gpui::Div {
 impl Screen {
     /// The whole scheme in small: the side that shows, or both when it follows the desktop.
     fn in_small(&self, scheme: Scheme, w: f32, h: f32) -> impl IntoElement + use<> {
+        // Inside the border.
+        let (w, h) = (w - 2., h - 2.);
         let auto = self.settings.mode == Mode::Auto;
         let light = self.settings.is_light(self.daylight);
         let other = auto.then(|| {
@@ -71,8 +75,8 @@ impl Screen {
         div()
             .relative()
             .flex_none()
-            .w(px(w))
-            .h(px(h))
+            .w(px(w + 2.))
+            .h(px(h + 2.))
             .rounded(px(9.))
             .overflow_hidden()
             .border_1()
