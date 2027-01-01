@@ -14,7 +14,7 @@ use library::offline::{Kept, Trouble, Wanted};
 use library::text::{clock, fold};
 use library::{Kind, Title};
 use pc::{Source, Video, Work};
-use ui::theme::{Theme, Type};
+use ui::theme::{Type, theme};
 use ui::{Button, Look, Segments, TextField, art, icon, night};
 
 use super::Screen;
@@ -184,6 +184,7 @@ impl Screen {
             && let Some(backend) = self.backend.as_mut().filter(|b| b.account.is_none())
         {
             backend.pass_through();
+            self.setup.on = false;
             self.arrive(cx);
             self.hello.ended = Some(Step::Server);
         }
@@ -219,7 +220,7 @@ impl Screen {
         self.tell_folders();
     }
 
-    fn tell_folders(&self) {
+    pub(super) fn tell_folders(&self) {
         if let Some(backend) = &self.backend {
             backend.ask_pc(Ask::Folders(self.settings.folders.clone()));
         }
@@ -613,7 +614,7 @@ impl Screen {
         let image = image.and_then(|a| art::get(a, 160., 90., window, cx));
         let thumb = div().flex_none().w(px(78.)).h(px(44.)).rounded(px(8.));
         let thumb = match image {
-            Some(image) => thumb.child(art::cover(Some(image), 8., &Theme::dark())),
+            Some(image) => thumb.child(art::cover(Some(image), 8., &theme(cx))),
             None => thumb.bg(night::raised()).flex().items_center().justify_center().child(icon(
                 "film",
                 18.,
@@ -723,7 +724,7 @@ impl Screen {
     fn copy_line(&self, k: usize, shelf: &Shelf, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let key = shelf.copies[0].title.clone();
         let image = shelf.title.and_then(|t| t.poster.as_ref()).and_then(|a| art::get(a, 108., 162., window, cx));
-        let poster = div().flex_none().w(px(36.)).h(px(54.)).child(art::cover(image, 6., &Theme::dark()));
+        let poster = div().flex_none().w(px(36.)).h(px(54.)).child(art::cover(image, 6., &theme(cx)));
         let name = shelf.title.map_or_else(|| tr("Titre inconnu", "Unknown title").to_owned(), |t| t.title.clone());
         let what = match (shelf.season, shelf.title) {
             (Some(season), _) => {

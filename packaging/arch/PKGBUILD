@@ -11,6 +11,7 @@ depends=(fontconfig freetype2 glibc hicolor-icon-theme libgcc libglvnd libstdc++
 makedepends=(clang cmake git mold rustup wayland-protocols)
 optdepends=('org.freedesktop.secrets: stay signed in'
   'xdg-desktop-portal: keep the screen on while a film plays'
+  'polkit: install updates from the app'
   'yt-dlp: trailers inside the app'
   'deno: trailers inside the app, with yt-dlp'
   'python-secretstorage: trailers with the YouTube sign-in of a Chromium browser'
@@ -31,5 +32,5 @@ build() {
 }
 
 package() {
-  "$startdir/../install.sh" "${CARGO_TARGET_DIR:-$srcdir/target}/release/bunker" "$pkgdir/usr"
+  "$startdir/../install.sh" "${CARGO_TARGET_DIR:-$srcdir/target}/release/bunker" "$pkgdir/usr" update
 }

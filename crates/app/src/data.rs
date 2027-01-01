@@ -65,7 +65,10 @@ fn read_requests(library: &Library, asked: &Asked) -> (Vec<Request>, usize) {
     asked::requests(library, asked, jiff::Timestamp::now(), &jiff::tz::TimeZone::system())
 }
 
-/// Those of the server, then what can be told from the library: directors, short films, what the user wants to see.
+/// The key of the collection of what was saved.
+pub const LATER: &str = "wanted";
+
+/// Those of the server, then what can be told from the library: what the user saved for later, directors, short films.
 fn collections(library: &Library, shelves: &[sync::Collection]) -> Vec<Collection> {
     let mut all: Vec<Collection> = shelves
         .iter()
@@ -76,7 +79,6 @@ fn collections(library: &Library, shelves: &[sync::Collection]) -> Vec<Collectio
             server: true,
         })
         .collect();
-    all.extend(directors(library));
     let pick = |key: &str, name: &str, test: &dyn Fn(&Title) -> bool| Collection {
         key: key.to_owned(),
         name: name.to_owned(),
@@ -84,9 +86,11 @@ fn collections(library: &Library, shelves: &[sync::Collection]) -> Vec<Collectio
         server: false,
     };
     let short = |t: &Title| t.kind == Kind::Film && t.minutes > 40. && t.minutes <= SHORT;
+    all.push(pick(LATER, tr("À voir plus tard", "Watch later"), &|t| t.wanted));
+    all.extend(directors(library));
     all.push(pick("short", tr("Moins de 1 h 45", "Under 1h 45m"), &short));
-    all.push(pick("wanted", tr("À voir", "Watchlist"), &|t| t.wanted));
-    all.retain(|c| !c.titles.is_empty());
+    // What is saved has its place before anything is.
+    all.retain(|c| !c.titles.is_empty() || c.key == LATER);
     all
 }
 

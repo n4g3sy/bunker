@@ -15,31 +15,31 @@ use ui::{Button, Look, Segments, Theme, Toggle, night};
 
 use super::Screen;
 use super::front::EDGE;
-use super::hello::{Step, host};
+use super::hello::Step;
 use super::knobs::On;
 use crate::data::{capital, language};
 use crate::i18n::{count, tr};
 use crate::knob::{Knob, PICTURE, STYLE};
 use crate::live::look::press;
-use crate::menu::To;
 use crate::settings::{NEXT, Settings, Show};
-use crate::update::{self, Update};
+use crate::update::{self, Update, Way};
 
 const SECTIONS: [(&str, &str); 8] = [
     ("Lecture", "Playback"),
     ("Image", "Picture"),
     ("Son", "Sound"),
     ("Sous-titres", "Subtitles"),
-    ("Sources", "Sources"),
+    ("Serveur et listes", "Servers and playlists"),
     ("Apparence", "Appearance"),
     ("Raccourcis", "Shortcuts"),
     ("À propos", "About"),
 ];
 /// The order they are shown in.
-const ORDER: [usize; 8] = [SOURCES, 0, 1, 2, 3, 5, 6, ABOUT];
+const ORDER: [usize; 8] = [SOURCES, 0, 1, 2, 3, APPEARANCE, 6, ABOUT];
 pub(super) const SOUND: usize = 2;
 pub(crate) const SUBTITLES: usize = 3;
 pub(super) const SOURCES: usize = 4;
+const APPEARANCE: usize = 5;
 const ABOUT: usize = 7;
 /// Between the output of the sound and its language.
 const HEARING: [Knob; 4] = [Knob::Raw, Knob::Night, Knob::Voices, Knob::AudioDelay];
@@ -80,6 +80,7 @@ pub(super) struct Page {
     pub outputs: Vec<AudioDevice>,
     /// The browsers of this PC, as yt-dlp names them and by name.
     browsers: Vec<(&'static str, &'static str)>,
+    pub way: Way,
     /// Changes on their way to the server, and what is wanted in the end. What it says meanwhile is older.
     pub habits: HashMap<&'static str, Value>,
     /// When the last of them ended.
@@ -95,6 +96,7 @@ impl Default for Page {
             habits: HashMap::new(),
             sent: None,
             browsers: crate::browsers::here(),
+            way: update::way(),
             scroll: gpui::ScrollHandle::new(),
         }
     }
@@ -163,7 +165,9 @@ fn habit(settings: &Settings, key: &str) -> Value {
 impl Screen {
     /// Makes the window look as the settings say.
     pub(super) fn dress(&self, window: &mut Window, cx: &mut Context<Self>) {
-        cx.set_global(Theme::dark());
+        let (scheme, light) = (self.settings.scheme(), self.settings.is_light(self.daylight));
+        night::wear(scheme, light);
+        cx.set_global(Theme::of(scheme.palette(light)));
         cx.set_reduce_motion(self.settings.reduced || self.calm);
         window.set_zoom(self.settings.zoom(), cx);
     }
@@ -173,6 +177,14 @@ impl Screen {
         self.calm = calm;
         self.dress(window, cx);
         cx.notify();
+    }
+
+    /// The desktop is light, or dark.
+    pub fn desktop_is(&mut self, light: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.daylight = light;
+        self.dress(window, cx);
+        // The channels are drawn apart.
+        cx.refresh_windows();
     }
 
     /// Changes the settings: what they decide follows, and they are written.
@@ -218,64 +230,148 @@ impl Screen {
     }
 
     fn look_for_update(&self, cx: &mut Context<Self>) {
-        let Some(backend) = self.backend.as_ref().filter(|_| Update::get(cx) != Update::Asking) else { return };
         let before = Update::get(cx);
-        cx.set_global(Update::Asking);
-        cx.notify();
+        let Some(backend) = self.backend.as_ref().filter(|_| !before.is_busy()) else { return };
         let asked = backend.run(async {
             match feeds::fetch::client() {
                 Ok(client) => update::look(&client, update::LATEST).await,
                 Err(_) => Update::Failed,
             }
         });
-        cx.spawn(async move |_, cx| {
+        self.say_update(Update::Asking, cx);
+        cx.spawn(async move |this, cx| {
             let found = match (asked.await.unwrap_or(Update::Failed), before) {
                 // What was found stays true without a network.
-                (Update::Failed, Update::Out(version)) => Update::Out(version),
+                (Update::Failed, before) if before.version().is_some() => before,
                 (found, _) => found,
             };
-            cx.update(|cx| {
-                cx.set_global(found);
-                // The menu is also next to the channels, which are drawn apart.
-                cx.refresh_windows();
-            });
+            _ = this.update(cx, |this, cx| this.say_update(found, cx));
         })
         .detach();
     }
 
+    fn say_update(&self, update: Update, cx: &mut Context<Self>) {
+        cx.set_global(update);
+        // The menu is also next to the channels, which are drawn apart.
+        cx.refresh_windows();
+    }
+
+    fn install_update(&self, cx: &mut Context<Self>) {
+        let update = Update::get(cx);
+        let Some(version) = update.version().filter(|_| !update.is_busy()).map(str::to_owned) else { return };
+        let Some(backend) = &self.backend else { return };
+        self.say_update(Update::Coming(version.clone()), cx);
+        match self.settings_page.way {
+            Way::Package => {
+                let asked = version.clone();
+                let installed = cx.background_executor().spawn(async move { update::install(asked) });
+                cx.spawn(async move |this, cx| {
+                    let said = installed.await;
+                    _ = this.update(cx, |this, cx| this.say_update(said, cx));
+                })
+                .detach();
+            }
+            Way::Flatpak => {
+                let (asked, dir) = (version.clone(), backend.update_dir());
+                let brought = backend.run(async move {
+                    let client = feeds::fetch::client().map_err(|e| e.to_string())?;
+                    update::download(&client, &asked, &dir).await
+                });
+                cx.spawn(async move |this, cx| {
+                    let brought = brought.await;
+                    _ = this.update(cx, |this, cx| {
+                        let said = match brought {
+                            Some(Ok(file)) => {
+                                cx.open_with_system(&file);
+                                Update::Handed(version)
+                            }
+                            failed => {
+                                log::error!("the update was not downloaded: {failed:?}");
+                                Update::Stuck(version)
+                            }
+                        };
+                        this.say_update(said, cx);
+                    });
+                })
+                .detach();
+            }
+            Way::Page => {
+                cx.open_url(update::PAGE);
+                self.say_update(update, cx);
+            }
+        }
+    }
+
     fn about_lines(&self, cx: &mut Context<Self>) -> Vec<Line> {
         let update = Update::get(cx);
-        let note: SharedString = match &update {
-            Update::Unknown => tr("Pas encore vérifié", "Not checked yet").into(),
-            Update::Asking => tr("Vérification…", "Checking…").into(),
-            Update::None => tr("À jour", "Up to date").into(),
-            Update::Out(version) => match tr("fr", "en") {
-                "fr" => format!("La version {version} est sortie").into(),
-                _ => format!("Version {version} is out").into(),
-            },
-            Update::Failed => tr("GitHub ne répond pas", "GitHub is not answering").into(),
+        let version = update.version().unwrap_or_default();
+        let (fr, en) = match &update {
+            Update::Unknown => ("Pas encore vérifié".to_owned(), "Not checked yet".to_owned()),
+            Update::Asking => ("Vérification…".to_owned(), "Checking…".to_owned()),
+            Update::None => ("À jour".to_owned(), "Up to date".to_owned()),
+            Update::Failed => ("GitHub ne répond pas".to_owned(), "GitHub is not answering".to_owned()),
+            Update::Out(_) => (format!("La version {version} est sortie"), format!("Version {version} is out")),
+            Update::Coming(_) => {
+                (format!("Installation de la version {version}…"), format!("Installing version {version}…"))
+            }
+            Update::Ready(_) => {
+                (format!("La version {version} est installée"), format!("Version {version} is installed"))
+            }
+            Update::Handed(_) => (
+                "Termine dans ta logithèque, puis rouvre Bunker".to_owned(),
+                "Finish in your software app, then reopen Bunker".to_owned(),
+            ),
+            Update::Stuck(_) => (
+                format!("La version {version} n’a pas pu être installée"),
+                format!("Version {version} could not be installed"),
+            ),
         };
-        let button = match update {
-            Update::Out(_) => Button::new("get-update", Look::Tile)
+        let note = if tr("fr", "en") == "fr" { fr } else { en };
+        let page = || {
+            Button::new("get-update", Look::Tile)
                 .small()
                 .label(tr("Voir la version", "View release"))
-                .on_click(|_, _, cx| cx.open_url(update::PAGE)),
-            _ => Button::new("check-update", Look::Tile)
-                .small()
-                .label(tr("Vérifier", "Check now"))
-                .on_click(cx.listener(|this, _, _, cx| this.look_for_update(cx))),
+                .on_click(|_, _, cx| cx.open_url(update::PAGE))
         };
-        let note_of_check = tr("Une fois par jour, auprès de GitHub", "Once a day, from GitHub");
+        let buttons = div().flex().gap(px(8.));
+        let buttons = match &update {
+            Update::Out(_) | Update::Stuck(_) if self.settings_page.way != Way::Page => buttons.child(page()).child(
+                Button::new("install-update", Look::Tile)
+                    .small()
+                    .label(match update {
+                        Update::Stuck(_) => tr("Réessayer", "Try again"),
+                        _ => tr("Mettre à jour", "Update"),
+                    })
+                    .on_click(cx.listener(|this, _, _, cx| this.install_update(cx))),
+            ),
+            Update::Out(_) | Update::Stuck(_) | Update::Handed(_) => buttons.child(page()),
+            Update::Coming(_) => buttons,
+            Update::Ready(_) => buttons.child(
+                Button::new("restart", Look::Tile).small().label(tr("Redémarrer", "Restart")).on_click(|_, _, cx| {
+                    // The running program is the old one, which has no name any more.
+                    cx.set_restart_path(update::PROGRAM.into());
+                    cx.restart();
+                }),
+            ),
+            _ => buttons.child(
+                Button::new("check-update", Look::Tile)
+                    .small()
+                    .label(tr("Vérifier", "Check for updates"))
+                    .on_click(cx.listener(|this, _, _, cx| this.look_for_update(cx))),
+            ),
+        };
+        let when =
+            tr("À l’ouverture, puis une fois par jour, auprès de GitHub", "On launch, then once a day, from GitHub");
         vec![
             Line {
                 name: format!("{} {}", crate::NAME, update::HERE).into(),
-                note: Some(note),
-                control: Some(button.into_any_element()),
+                note: Some(note.into()),
+                control: Some(buttons.into_any_element()),
             },
             Line {
-                note: Some(note_of_check.into()),
+                note: Some(when.into()),
                 ..self.toggle(
-                    tr("Vérifier les mises à jour", "Check for updates"),
+                    tr("Vérifier les mises à jour", "Check automatically"),
                     self.settings.updates,
                     |s, on| s.updates = on > 0,
                     cx,
@@ -284,11 +380,14 @@ impl Screen {
         ]
     }
 
-    pub(super) fn open_section(&mut self, section: usize, cx: &mut Context<Self>) {
+    pub(super) fn open_section(&mut self, section: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.state.section = section.min(SECTIONS.len() - 1);
         self.settings_page.scroll.set_offset(gpui::point(px(0.), px(0.)));
         if self.state.section == SOUND {
             self.read_outputs(cx);
+        }
+        if self.state.section == SOURCES {
+            self.open_sources(window, cx);
         }
         self.changed(cx);
     }
@@ -380,10 +479,10 @@ impl Screen {
 
     // ---- drawing -------------------------------------------------------------------------
 
-    pub(super) fn next_section(&mut self, forward: bool, cx: &mut Context<Self>) {
+    pub(super) fn next_section(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
         let at = ORDER.iter().position(|s| *s == self.state.section).unwrap_or(0);
         let to = if forward { at + 1 } else { at.saturating_sub(1) };
-        self.open_section(ORDER[to.min(ORDER.len() - 1)], cx);
+        self.open_section(ORDER[to.min(ORDER.len() - 1)], window, cx);
     }
 
     pub(super) fn scroll_settings(&self, down: bool) {
@@ -409,12 +508,16 @@ impl Screen {
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(if on { night::ink() } else { night::muted() })
                 .child(tr(fr, en))
-                .on_click(cx.listener(move |this, _, _, cx| this.open_section(i, cx)))
+                .on_click(cx.listener(move |this, _, window, cx| this.open_section(i, window, cx)))
         });
         let width = room.min(WIDTH);
         let mut page = div().w(px(width)).flex().flex_col().gap(px(10.));
         if here == SOURCES {
             page = page.child(title(tr("Serveur", "Media server"))).child(card(self.lines(cx)));
+            if self.client().is_some() {
+                let name = tr("Plus avec Silo", "More from your Silo server");
+                page = page.child(title(name).pt(px(16.))).child(card(self.extra_lines(cx)));
+            }
             let folders = self.folder_lines(cx);
             if !folders.is_empty() {
                 let note = tr(
@@ -426,15 +529,6 @@ impl Screen {
                     .child(card(folders))
                     .child(div().px(px(4.)).body(13.5).text_color(night::muted()).child(note));
             }
-            let open = Button::new("open-live", Look::Tile)
-                .small()
-                .label(tr("Ouvrir", "Open"))
-                .on_click(cx.listener(|this, _, window, cx| this.go_to(To::Live, window, cx)));
-            let lists = Line {
-                name: tr("Listes de chaînes et guides", "Playlists and TV guides").into(),
-                note: Some(tr("Se règlent dans la page Direct", "Managed on the Live TV page").into()),
-                control: Some(open.into_any_element()),
-            };
             let thanks = tr(
                 "Bunker utilise l’API de TMDB, mais n’est ni approuvé ni certifié par TMDB.",
                 "This product uses the TMDB API but is not endorsed or certified by TMDB.",
@@ -449,10 +543,21 @@ impl Screen {
                 .text_color(night::muted())
                 .child(ui::icon("tmdb", 30., gpui::rgb(0x01b4e4)).w(px(42.)))
                 .child(thanks);
-            page = page.child(title(tr("Direct", "Live TV")).pt(px(16.))).child(card(vec![lists])).child(thanks);
+            page = page
+                .child(title(tr("Listes de chaînes et guides", "Playlists and TV guides")).pt(px(16.)))
+                .child(card(self.channel_lines(cx)))
+                .child(title(tr("Installation", "Setup")).pt(px(16.)))
+                .child(card(self.over_lines(cx)))
+                .child(thanks);
         } else {
             if here == SUBTITLES {
                 page = page.child(self.subtitles_shown(width, window, cx));
+            }
+            if here == APPEARANCE {
+                page = page
+                    .child(title(tr("Thème", "Theme")))
+                    .child(self.theme_choice(width, window, cx))
+                    .child(title(tr("Interface", "Interface")).pt(px(16.)));
             }
             page = page.child(card(self.lines(cx)));
             if here == PLAYBACK {
@@ -562,7 +667,7 @@ impl Screen {
             .h(px(HEIGHT))
             .rounded(px(16.))
             .overflow_hidden()
-            .child(ui::art::cover(image, 16., &Theme::dark()))
+            .child(ui::art::cover(image, 16., &theme(cx)))
             .child(div().absolute().top_0().left(px((width - whole) / 2.)).w(px(whole)).h(px(HEIGHT)).child(letters))
     }
 
@@ -629,7 +734,7 @@ impl Screen {
             }
             SOURCES => self.account_lines(cx),
             ABOUT => self.about_lines(cx),
-            5 => {
+            APPEARANCE => {
                 let motion = [tr("Complètes", "Full"), tr("Réduites", "Reduced")];
                 let sizes = ["90 %", "100 %", "115 %"];
                 let asked = tr("Ton bureau demande des animations réduites", "Your desktop asks for reduced motion");
@@ -718,35 +823,16 @@ impl Screen {
     }
 
     fn account_lines(&self, cx: &mut Context<Self>) -> Vec<Line> {
-        let account = self.backend.as_ref().and_then(|b| b.account.as_ref());
-        let server = account.and_then(|a| silo::Url::parse(a.server.as_ref()?).ok());
-        let Some(server) = server else {
-            let connect = Button::new("connect", Look::Tile)
-                .small()
-                .label(tr("Se connecter", "Sign in"))
-                .on_click(cx.listener(|this, _, window, cx| this.greet(Step::Server, window, cx)));
-            let note = tr("Aucun serveur", "No server").into();
-            let silo = Line { name: "Silo".into(), note: Some(note), control: Some(connect.into_any_element()) };
-            return vec![silo, self.key_line(cx)];
-        };
-        let state = if self.offline { tr("Ne répond pas", "Not answering") } else { tr("Connecté", "Connected") };
-        let leave = Button::new("sign-out", Look::Tile)
+        if let Some(lines) = self.server_lines(cx) {
+            return lines;
+        }
+        let connect = Button::new("connect", Look::Tile)
             .small()
-            .label(tr("Se déconnecter", "Sign out"))
-            .on_click(cx.listener(|this, _, window, cx| this.sign_out(window, cx)));
-        let change = Button::new("change-profile", Look::Tile)
-            .small()
-            .label(tr("Changer", "Change"))
-            .on_click(cx.listener(|this, _, window, cx| this.change_profile(window, cx)));
-        let who = account.and_then(|a| a.profile.as_ref()).map(|p| p.name.clone()).unwrap_or_default();
-        vec![
-            Line { name: host(&server).into(), note: Some(state.into()), control: Some(leave.into_any_element()) },
-            Line {
-                name: tr("Profil", "Profile").into(),
-                note: Some(who.into()),
-                control: Some(change.into_any_element()),
-            },
-        ]
+            .label(tr("Se connecter", "Sign in"))
+            .on_click(cx.listener(|this, _, window, cx| this.greet(Step::Server, window, cx)));
+        let note = tr("Aucun serveur", "No server").into();
+        let silo = Line { name: "Silo".into(), note: Some(note), control: Some(connect.into_any_element()) };
+        vec![silo, self.key_line(cx)]
     }
 
     fn knob_line(&self, knob: Knob, cx: &mut Context<Self>) -> Line {

@@ -5,6 +5,8 @@ use gpui::{
     rgba,
 };
 
+use crate::palette::Palette;
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Theme {
     pub dark: bool,
@@ -23,7 +25,7 @@ pub struct Theme {
 impl Global for Theme {}
 
 impl Theme {
-    /// The colours of [`crate::night`].
+    /// Over a film, whatever the scheme.
     pub fn dark() -> Self {
         Self {
             dark: true,
@@ -39,18 +41,20 @@ impl Theme {
         }
     }
 
-    pub fn light() -> Self {
+    /// The colours of a scheme.
+    pub fn of(p: &Palette) -> Self {
+        let (bg, ink) = (rgb(p.bg), rgb(p.ink));
         Self {
-            dark: false,
-            bg: rgb(0xf3f3f3),
-            panel: rgb(0xfafafa),
-            raised: rgb(0xffffff),
-            tile: rgb(0xececec),
-            line: rgb(0xe2e2e2),
-            fg: rgb(0x191919),
-            muted: rgb(0x6b6b6b),
-            primary: rgb(0x1c1c1c),
-            on_primary: rgb(0xfafafa),
+            dark: !p.light,
+            bg,
+            panel: rgb(p.card),
+            raised: rgb(p.raised),
+            tile: rgb(p.control),
+            line: mix(bg, ink, 0.11),
+            fg: ink,
+            muted: rgb(p.muted),
+            primary: ink,
+            on_primary: bg,
         }
     }
 }

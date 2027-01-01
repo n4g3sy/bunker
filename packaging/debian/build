@@ -8,7 +8,7 @@ version=$("$here/../version")
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 root=$work/root
-"$here/../install.sh" "$bin" "$root/usr"
+"$here/../install.sh" "$bin" "$root/usr" update
 strip "$root/usr/bin/bunker"
 # Debian keeps the licences there.
 install -d "$root/usr/share/doc/bunker"
@@ -27,7 +27,7 @@ Architecture: amd64
 Maintainer: n4g3sy <349240751+n4g3sy@users.noreply.github.com>
 Installed-Size: $(du -sk "$root/usr" | cut -f1)
 Depends: $libraries, libmpv2 (>= 0.38), libvulkan1, libwayland-client0, mesa-vulkan-drivers | vulkan-icd, hicolor-icon-theme
-Recommends: gnome-keyring | org.freedesktop.secrets, xdg-desktop-portal, yt-dlp, mesa-va-drivers | va-driver
+Recommends: gnome-keyring | org.freedesktop.secrets, xdg-desktop-portal, pkexec, curl, yt-dlp, mesa-va-drivers | va-driver
 Suggests: python3-secretstorage
 Section: video
 Priority: optional

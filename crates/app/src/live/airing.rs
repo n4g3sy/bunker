@@ -272,6 +272,24 @@ impl Airing {
         Some(row.into_any_element())
     }
 
+    /// What the first channels show, for a picture of the home page: the title, what is under it, the logo and how far
+    /// it is.
+    pub fn glimpse(&self) -> Vec<(SharedString, SharedString, Option<Art>, f32)> {
+        let now = Timestamp::now();
+        let line = |l: &Line| match &l.programme {
+            Some(p) => {
+                (p.title.clone().into(), format!("{}, {}", left(p, now), l.name).into(), l.logo.clone(), share(p, now))
+            }
+            None => (l.name.clone(), tr("Pas de programme", "No guide for this channel").into(), l.logo.clone(), 0.),
+        };
+        self.lines.iter().map(line).collect()
+    }
+
+    /// Other channels came.
+    pub fn read_again(&mut self, cx: &mut Context<Self>) {
+        self.read(true, cx);
+    }
+
     /// Without a playlist, or when nothing is known to be on.
     fn nothing(&self, cx: &mut Context<Self>) -> AnyElement {
         let (text, label) = match self.known {

@@ -14,7 +14,7 @@ use library::sheet::{Episode, Person, SeasonState};
 use library::{Art, Sheet, Title, sync};
 use silo::types::MediaRequestCreate;
 use ui::anim::Entrance;
-use ui::theme::{Theme, Type, theme};
+use ui::theme::{Type, theme};
 use ui::{Button, Caption, Look, Paragraph, Segments, Tile, art, night};
 
 use super::front::{EDGE, LARGE, LARGE_GAP, LARGE_LINE, Shown};
@@ -1002,7 +1002,7 @@ impl Screen {
             .flex()
             .gap(px(24.))
             .child(back.on_click(cx.listener(|this, _, _, cx| this.back_up(cx))))
-            .child(div().flex_none().w(px(180.)).h(px(270.)).child(art::cover(photo, 16., &Theme::dark())))
+            .child(div().flex_none().w(px(180.)).h(px(270.)).child(art::cover(photo, 16., &theme(cx))))
             .child(div().flex_1().min_w_0().h(px(270.)).flex().items_center().child(who));
         let columns = (((room + LARGE_GAP) / (LARGE.0 + LARGE_GAP)) as usize).max(1);
         let gap = if columns > 1 { (room - columns as f32 * LARGE.0) / (columns - 1) as f32 } else { 0. };

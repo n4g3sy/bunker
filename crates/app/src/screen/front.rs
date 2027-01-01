@@ -17,8 +17,8 @@ use library::db::Mark;
 use library::model::{Only, Sort};
 use ui::anim::{use_opening, use_spring_from};
 use ui::spring::Tune;
-use ui::theme::{Theme, Type};
-use ui::{art, icon, night};
+use ui::theme::{Type, theme};
+use ui::{art, icon, night, night::film};
 
 use super::Screen;
 use super::posters::DECODED;
@@ -167,7 +167,7 @@ impl Screen {
     }
 
     /// The title of the large picture: the last one that came in, or what is under way.
-    fn hero(&self) -> Option<usize> {
+    pub(super) fn hero(&self) -> Option<usize> {
         let film = |k: &&usize| self.library.titles.get(**k).filter(|t| t.backdrop.is_some());
         let new = |k: &&usize| film(k).is_some_and(|t| !t.seen && !t.overview.is_empty());
         let home = &self.home;
@@ -188,7 +188,7 @@ impl Screen {
             "escape" => self.close(window, cx),
             "/" => self.open_find("", window, cx),
             "menu" => self.quick_from_keys(window, cx),
-            "right" | "left" if self.state.page == Page::Settings => self.next_section(key == "right", cx),
+            "right" | "left" if self.state.page == Page::Settings => self.next_section(key == "right", window, cx),
             "down" | "up" if self.state.page == Page::Settings => self.scroll_settings(key == "down"),
             "pageup" | "pagedown" if self.state.page == Page::Calendar => {
                 self.turn_weeks(if key == "pagedown" { 1 } else { -1 }, cx);
@@ -274,6 +274,8 @@ impl Screen {
             cx,
         );
         let room = self.motion.frame.w - if words { menu::WIDE } else { menu::NARROW } - 2. * EDGE;
+        // The page of a title is made of its picture, and its logo is often white: it stays on the dark side.
+        let dark = self.titled().then(|| night::on_side(false));
         let main = match self.state.page {
             _ if self.titled() => self.title_page(room, window, cx),
             _ if self.walled() => self.wall_page(room, window, cx),
@@ -289,16 +291,18 @@ impl Screen {
             }
             _ => self.home_front(room, window, cx),
         };
-        div()
-            .absolute()
-            .inset_0()
+        let column = div()
+            .flex_1()
+            .min_w_0()
+            .h_full()
             .flex()
+            .flex_col()
             .bg(night::bg())
             .text_color(night::ink())
-            .child(menu)
-            .child(div().flex_1().min_w_0().h_full().flex().flex_col().child(self.front_head(cx)).child(main))
-            .child(Last)
-            .into_any_element()
+            .child(self.front_head(cx))
+            .child(main);
+        drop(dark);
+        div().absolute().inset_0().flex().child(menu).child(column).child(Last).into_any_element()
     }
 
     fn front_head(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -471,7 +475,7 @@ impl Screen {
                 linear_color_stop(dark(0.62), 0.),
                 linear_color_stop(dark(0.), 1.),
             )));
-        let glass = gpui::Rgba { a: 0.92, ..night::control() };
+        let glass = gpui::Rgba { a: 0.92, ..film::control() };
         let button = |id: &'static str, name: &'static str| {
             press(id, name)
                 .h(px(42.))
@@ -498,8 +502,8 @@ impl Screen {
         };
         let details = tr("Fiche", "Details");
         let wanted = match film.wanted {
-            true => tr("Retirer de la liste à voir", "Remove from watchlist"),
-            false => tr("Ajouter à la liste à voir", "Add to watchlist"),
+            true => tr("Retirer de la liste à voir", "Remove from Watch later"),
+            false => tr("Ajouter à la liste à voir", "Watch later"),
         };
         let actions = div()
             .flex()
@@ -510,10 +514,10 @@ impl Screen {
                     button("hero-play", play)
                         .relative()
                         .px(px(18.))
-                        .bg(night::ink())
-                        .text_color(night::bg())
+                        .bg(film::ink())
+                        .text_color(film::bg())
                         .hover(|s| s.bg(gpui::white()))
-                        .child(icon("play", 18., night::bg()))
+                        .child(icon("play", 18., film::bg()))
                         .child(play)
                         .child(self.spot(("hero", 0), 12., None, cx, watch))
                         .on_click(cx.listener(move |this, _, window, cx| watch(this, window, cx))),
@@ -524,9 +528,9 @@ impl Screen {
                     .relative()
                     .px(px(18.))
                     .bg(glass)
-                    .text_color(night::ink())
-                    .hover(|s| s.bg(night::control()))
-                    .child(icon("info", 18., night::ink()))
+                    .text_color(film::ink())
+                    .hover(|s| s.bg(film::control()))
+                    .child(icon("info", 18., film::ink()))
                     .child(details)
                     .child(self.spot(("hero", 1), 12., None, cx, page))
                     .on_click(cx.listener(move |this, _, window, cx| page(this, window, cx))),
@@ -536,8 +540,8 @@ impl Screen {
                     .relative()
                     .w(px(42.))
                     .bg(glass)
-                    .hover(|s| s.bg(night::control()))
-                    .child(icon(if film.wanted { "check" } else { "plus" }, 19., night::ink()))
+                    .hover(|s| s.bg(film::control()))
+                    .child(icon(if film.wanted { "check" } else { "plus" }, 19., film::ink()))
                     .child(self.spot(("hero", 2), 12., None, cx, mark))
                     .on_click(cx.listener(move |this, _, window, cx| mark(this, window, cx))),
             );
@@ -549,7 +553,7 @@ impl Screen {
             .rounded(px(22.))
             .overflow_hidden()
             .on_mouse_down(MouseButton::Right, self.asks_menu(title, cx))
-            .child(art::cover(image, 22., &Theme::dark()))
+            .child(art::cover(image, 22., &ui::Theme::dark()))
             .child(shade)
             .child(
                 div()
@@ -565,7 +569,7 @@ impl Screen {
                             .heading(46., "Geist T40")
                             .line_height(px(50.))
                             .line_clamp(2)
-                            .text_color(night::ink())
+                            .text_color(film::ink())
                             .child(film.title.clone()),
                     )
                     .child(
@@ -574,7 +578,7 @@ impl Screen {
                             .max_w(px(470.))
                             .line_clamp(2)
                             .text_ellipsis()
-                            .text_color(gpui::rgb(0xd6d7db))
+                            .text_color(film::soft())
                             .child(format!("{year}{}", film.overview)),
                     )
                     .child(actions),
@@ -632,7 +636,7 @@ impl Screen {
                     .w(px(w - 2. * sunk))
                     .h(px(h - 2. * sunk))
                     .when(self.hops_to((group, title)), |d| d.opacity(0.))
-                    .child(art::cover(image, 14., &Theme::dark()))
+                    .child(art::cover(image, 14., &theme(cx)))
                     .children(name)
                     .child(
                         div()
@@ -644,7 +648,7 @@ impl Screen {
                             .group_hover("tile", |s| s.visible()),
                     )
                     .when(film.progress > 0., |d| {
-                        let share = line(film.progress, 4., night::track(), night::ink());
+                        let share = line(film.progress, 4., film::track(), film::ink());
                         d.child(div().absolute().left(px(10.)).right(px(10.)).bottom(px(10.)).child(share))
                     })
                     .child(self.spot((group, title), 14., None, cx, open)),

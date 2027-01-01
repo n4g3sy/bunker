@@ -24,6 +24,12 @@ impl Client {
         self.get(&format!("/requests/detail/{kind}/{tmdb}"), &[]).await
     }
 
+    /// Whether the server takes requests. An administrator turns them on.
+    pub async fn takes_requests(&self) -> Result<bool> {
+        let status: serde_json::Value = self.get("/requests/status", &[]).await?;
+        Ok(status["requests_enabled"] == true)
+    }
+
     /// What people watch elsewhere, by theme.
     pub async fn suggestions(&self) -> Result<Vec<DiscoverSection>> {
         let sections: DiscoverSectionCollection = self.get("/requests/discover", &[]).await?;

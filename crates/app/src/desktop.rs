@@ -10,7 +10,7 @@ use std::time::Duration;
 use ashpd::desktop::Request;
 use ashpd::desktop::inhibit::{InhibitFlags, InhibitOptions, InhibitProxy};
 use ashpd::desktop::network_monitor::NetworkMonitor;
-use ashpd::desktop::settings::{ReducedMotion, Settings};
+use ashpd::desktop::settings::{ColorScheme, ReducedMotion, Settings};
 use mpris_server::zbus::wire::Variant;
 use mpris_server::zbus::{self, Connection, Proxy};
 use mpris_server::{Metadata, PlaybackStatus, Player, Time, TrackId};
@@ -42,6 +42,24 @@ pub async fn follow_motion(tell: flume::Sender<bool>) {
     };
     if let Err(error) = work.await {
         log::info!("the desktop does not say how much motion it wants: {error}");
+    }
+}
+
+/// Tells whether the desktop is light, now and each time that changes. GNOME has no word for it: there it is light when
+/// it does not ask for dark.
+pub async fn follow_light(tell: flume::Sender<bool>) {
+    let work = async {
+        let settings = Settings::new().await?;
+        let mut changes = std::pin::pin!(settings.receive_color_scheme_changed().await?);
+        let mut now = settings.color_scheme().await?;
+        while tell.send(now != ColorScheme::PreferDark).is_ok() {
+            let Some(next) = changes.next().await else { break };
+            now = next;
+        }
+        Ok::<_, ashpd::Error>(())
+    };
+    if let Err(error) = work.await {
+        log::info!("the desktop does not say whether it is light: {error}");
     }
 }
 
