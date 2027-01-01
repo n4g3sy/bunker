@@ -17,6 +17,7 @@ mod knobs;
 mod local;
 mod page;
 mod parts;
+mod pip;
 mod player_menu;
 mod posters;
 mod preview;
@@ -65,6 +66,7 @@ use crate::picture::{self, Picture};
 use crate::settings::Settings;
 use crate::state::{Page, State, View};
 use hello::{Hello, Step};
+pub use pip::Seen;
 use player_menu::Panel;
 pub(crate) use settings::SUBTITLES;
 
@@ -140,6 +142,8 @@ pub struct Screen {
     /// The channels, once they were asked for, and whether the window shows them.
     live: Option<Entity<Live>>,
     live_on: bool,
+    /// What plays, in a window of its own.
+    small: Option<pip::Small>,
     /// The film that runs behind the picture.
     preview: preview::Preview,
     /// Pixels of the screen for one of the layout.
@@ -252,6 +256,7 @@ impl Screen {
                 }
                 this.aim_preview(cx);
             }),
+            cx.observe_window_visibility(window, Self::window_seen),
             cx.on_app_quit(|this, cx| {
                 this.end_film(cx);
                 async {}
@@ -319,6 +324,7 @@ impl Screen {
             desktop: None,
             live: None,
             live_on: false,
+            small: None,
             preview: preview::Preview::default(),
             scale: 1.,
             aspect: None,
@@ -624,6 +630,8 @@ impl Screen {
                         let volume = *volume;
                         this.set(|s| s.volume = volume, window, cx);
                     }
+                    live::Told::Small(true) => this.open_small(false, window, cx),
+                    live::Told::Small(false) => this.drop_small(window, cx),
                     live::Told::Showing(now) => {
                         this.listen_to_desktop(window, cx);
                         if let Some(desktop) = &this.desktop {
@@ -1037,6 +1045,7 @@ impl Screen {
             "space" => self.toggle_play(window, cx),
             "f" => self.toggle_full(window, cx),
             "r" => self.shrink_film(window, cx),
+            "v" => self.open_small(false, window, cx),
             // The rest is about the film alone.
             _ if scenes => return false,
             "right" => self.jump_said(film::JUMP, cx),

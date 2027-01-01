@@ -21,6 +21,7 @@ use super::{Live, Told};
 use crate::desktop::Now;
 use crate::engine::Engine;
 use crate::heap;
+use crate::screen::Seen;
 use crate::settings::Sight;
 
 /// The controls leave this long after the pointer.
@@ -92,6 +93,9 @@ impl Live {
         if self.list.channels.get(channel).is_none() {
             return;
         }
+        if std::mem::take(&mut self.small) {
+            cx.emit(Told::Small(false));
+        }
         let full = self.watch.as_ref().is_some_and(|w| w.full);
         self.watch = Some(Watch {
             channel,
@@ -128,7 +132,7 @@ impl Live {
                         this.starting = false;
                         match made {
                             // The page was left while it was made: a film may be waiting for its turn.
-                            Ok(_) if !this.open => {}
+                            Ok(_) if !this.open && !this.small => {}
                             Ok(engine) => {
                                 this.listen(&engine, cx);
                                 this.engine = Some(engine);
@@ -245,7 +249,7 @@ impl Live {
     }
 
     /// Closes the stream at once: the account may have only one.
-    pub(super) fn stop_watching(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn stop_watching(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(watch) = self.watch.take() else { return };
         if watch.full && window.is_fullscreen() {
             window.toggle_fullscreen();
@@ -260,7 +264,7 @@ impl Live {
         cx.notify();
     }
 
-    pub(super) fn pause_or_go_on(&mut self, cx: &mut Context<Self>) {
+    pub fn pause_or_go_on(&mut self, cx: &mut Context<Self>) {
         let Some(watch) = &mut self.watch else { return };
         watch.moved = Instant::now();
         match (watch.stage, watch.paused) {
@@ -288,7 +292,7 @@ impl Live {
     }
 
     /// The next channel of the list on screen, or the one before.
-    pub(super) fn zap(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn zap(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
         // From the sport page, between the channels of the match.
         let shown = if self.sport_on { self.sport.channels() } else { self.shown.clone() };
         let count = shown.len();
@@ -297,11 +301,14 @@ impl Live {
         };
         let to = if forward { (at + 1) % count } else { (at + count - 1) % count };
         if to != at {
+            // It stays in the window it is in.
+            let small = std::mem::take(&mut self.small);
             self.watch(shown[to], window, cx);
+            self.small = small;
         }
     }
 
-    pub(super) fn set_volume(&mut self, volume: u8, cx: &mut Context<Self>) {
+    pub fn set_volume(&mut self, volume: u8, cx: &mut Context<Self>) {
         self.settings.volume = volume.min(100);
         self.mute = false;
         self.tell_sound(cx);
@@ -312,7 +319,7 @@ impl Live {
         self.set_volume(volume as u8, cx);
     }
 
-    fn turn_mute(&mut self, cx: &mut Context<Self>) {
+    pub fn turn_mute(&mut self, cx: &mut Context<Self>) {
         self.mute = !self.mute;
         self.tell_sound(cx);
     }
@@ -364,6 +371,57 @@ impl Live {
         }
     }
 
+    /// What the small window shows. None when no channel plays.
+    pub fn seen(&self) -> Option<Seen> {
+        let watch = self.watch.as_ref()?;
+        let picture = self.engine.as_ref().and_then(|e| e.film()?.picture()).filter(|p| p.sequence() > watch.before);
+        let name = self.list.channels.get(watch.channel).map(|c| c.name.to_string()).unwrap_or_default();
+        let says = match watch.stage {
+            Stage::Opening => Some("Opening the channel…"),
+            Stage::Again => Some("Trying again…"),
+            Stage::Lost => Some("This channel is not answering."),
+            Stage::Playing => None,
+        };
+        Some(Seen {
+            picture: picture.map(|p| (p, 1.)),
+            aspect: watch.aspect,
+            title: self.list.on(watch.channel, &self.on).map_or(name, |p| p.title.clone()),
+            on: watch.paused.is_none() && watch.stage != Stage::Lost,
+            level: if self.mute { 0 } else { self.settings.volume },
+            share: None,
+            says: says.map(Into::into),
+        })
+    }
+
+    /// The channel goes to its own window, or this page has it again.
+    pub fn set_small(&mut self, small: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.small = small;
+        if let Some(watch) = &mut self.watch {
+            watch.panel = None;
+            // The next size is given to mpv at once.
+            watch.size = (0, 0);
+            if small && std::mem::take(&mut watch.full) && window.is_fullscreen() {
+                window.toggle_fullscreen();
+            }
+        }
+        cx.notify();
+    }
+
+    /// The size of the picture in its own window, in pixels of the screen, and its height in those of the layout.
+    pub fn size_small(&mut self, size: (u32, u32), height: f32) {
+        let Some((watch, engine)) = self.watch.as_mut().zip(self.engine.as_ref()).filter(|_| self.small) else {
+            return;
+        };
+        if let Some(film) = engine.film().filter(|_| watch.size != size) {
+            watch.size = size;
+            film.set_size(size.0, size.1);
+            if let Some(player) = engine.player() {
+                let sight = Sight { window: height, picture: height, covered: 0. };
+                self.settings.apply(player, sight, &mut watch.dressed);
+            }
+        }
+    }
+
     fn tell_desktop(&self, cx: &mut Context<Self>) {
         let now = self.watch.as_ref().and_then(|w| {
             let playing = w.paused.is_none() && w.stage != Stage::Lost;
@@ -386,6 +444,7 @@ impl Live {
             "escape" | "backspace" => self.stop_watching(window, cx),
             "space" => self.pause_or_go_on(cx),
             "f" => self.toggle_full(window, cx),
+            "v" => cx.emit(Told::Small(true)),
             "m" => self.turn_mute(cx),
             "+" | "=" | "add" => self.turn_volume(STEP, cx),
             "-" | "subtract" => self.turn_volume(-STEP, cx),
@@ -399,6 +458,9 @@ impl Live {
     }
 
     pub(super) fn watch_page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.small {
+            return None;
+        }
         let view = window.viewport_size();
         let (vw, vh) = (f32::from(view.width), f32::from(view.height));
         let watch = self.watch.as_mut()?;
@@ -597,6 +659,10 @@ impl Live {
             }))
             .child(panel_button(Panel::Facts, "watch-facts", "Stream details", "info", cx))
             .child(panel_button(Panel::Tracks, "watch-tracks", "Audio and subtitles", "cc", cx))
+            .child(
+                square("watch-small", "Picture in Picture", "pip", 48., glass)
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(Told::Small(true)))),
+            )
             .child(
                 square("watch-full", "Full screen", if watch.full { "min" } else { "max" }, 48., glass)
                     .on_click(cx.listener(|this, _, window, cx| this.toggle_full(window, cx))),

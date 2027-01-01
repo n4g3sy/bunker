@@ -360,3 +360,65 @@ fn a_double_click_only_changes_the_window(cx: &mut TestAppContext) {
     f.w.click("time");
     assert!(f.w.get(|s| s.settings.time_left));
 }
+
+/// The windows of the app, the one of the film in the corner included.
+fn windows(f: &mut Film) -> usize {
+    f.w.pass();
+    f.w.cx.update(|_, cx| cx.windows().len())
+}
+
+#[gpui::test]
+fn a_film_goes_on_in_a_small_window(cx: &mut TestAppContext) {
+    let mut f = Film::start(cx);
+    f.act(|s, _, cx| s.seek(300., cx));
+    f.w.keys("v");
+    assert_eq!(windows(&mut f), 2);
+    // Its page is there, without the film in the corner.
+    f.w.at(View::Title, false, Page::Home);
+    f.w.keys("escape");
+    f.w.click("go-movies");
+    f.w.at(View::Home, true, Page::Films);
+    assert!(f.w.cx.debug_bounds("corner").is_none());
+    assert!(f.see(|p| p.on && p.position() == 300.));
+    f.act(|s, window, cx| s.small_back(window, cx));
+    assert_eq!(windows(&mut f), 1);
+    f.w.at(View::Play, false, Page::Films);
+    assert!(f.see(|p| p.on && p.position() == 300.));
+}
+
+#[gpui::test]
+fn closing_the_small_window_pauses_the_film(cx: &mut TestAppContext) {
+    let mut f = Film::start(cx);
+    f.w.keys("v");
+    assert_eq!(windows(&mut f), 2);
+    f.act(|s, window, cx| s.small_close(window, cx));
+    assert_eq!(windows(&mut f), 1);
+    assert!(f.see(|p| !p.on));
+    f.w.click("corner-film");
+    f.w.at(View::Play, false, Page::Home);
+    // Stopped for good, it takes the small window with it.
+    f.w.keys("v");
+    assert_eq!(windows(&mut f), 2);
+    f.act(|s, window, cx| s.quit_film(window, cx));
+    assert_eq!(windows(&mut f), 1);
+    assert!(f.w.get(|s| s.small.is_none() && s.playing.is_none()));
+}
+
+#[gpui::test]
+fn a_minimised_film_opens_its_small_window_by_itself(cx: &mut TestAppContext) {
+    use gpui::WindowVisibility::{Hidden, Visible};
+    let mut f = Film::start(cx);
+    f.act(|s, window, cx| s.window_seen(Hidden, window, cx));
+    assert_eq!(windows(&mut f), 2);
+    f.act(|s, window, cx| s.window_seen(Visible, window, cx));
+    assert_eq!(windows(&mut f), 1);
+    f.w.at(View::Play, false, Page::Home);
+    // Not for a film that waits, nor for who does not want it.
+    f.act(|s, window, cx| s.set_playing(false, window, cx));
+    f.act(|s, window, cx| s.window_seen(Hidden, window, cx));
+    assert_eq!(windows(&mut f), 1);
+    f.act(|s, window, cx| s.set_playing(true, window, cx));
+    f.act(|s, _, _| s.settings.small = false);
+    f.act(|s, window, cx| s.window_seen(Hidden, window, cx));
+    assert_eq!(windows(&mut f), 1);
+}

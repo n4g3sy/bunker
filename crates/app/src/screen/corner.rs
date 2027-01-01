@@ -65,7 +65,11 @@ impl Screen {
 
     /// And comes back.
     pub(super) fn grow_film(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(p) = self.playing.as_mut().filter(|_| self.state.mini) else { return };
+        if self.playing.is_none() || !self.state.mini {
+            return;
+        }
+        self.drop_small(window, cx);
+        let Some(p) = &mut self.playing else { return };
         // At once at the size it will have: it is looked at from the first image.
         p.forget_size();
         let title = self.library.find(&p.key);
@@ -90,7 +94,7 @@ impl Screen {
     }
 
     pub(super) fn corner(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let p = self.playing.as_ref().filter(|_| self.state.mini)?;
+        let p = self.playing.as_ref().filter(|_| self.state.mini && self.small.is_none())?;
         let (b, shown) = self.motion.corner();
         let t = theme(cx);
         let pad = CORNER_PAD * shown;
@@ -142,6 +146,13 @@ impl Screen {
                     .small()
                     .tip(Tip::new(name).key(tr("Ctrl Espace", "Ctrl Space")))
                     .on_click(cx.listener(|this, _, window, cx| this.toggle_play(window, cx))),
+            )
+            .child(
+                Button::new("corner-small", Look::Bare)
+                    .icon("pip")
+                    .small()
+                    .tip(Tip::new(tr("Petite fenêtre", "Picture in Picture")))
+                    .on_click(cx.listener(|this, _, window, cx| this.open_small(false, window, cx))),
             )
             .child(
                 Button::new("corner-close", Look::Bare)

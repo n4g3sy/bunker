@@ -36,7 +36,7 @@ use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1;
 use crate::linux::wayland::{display::WaylandDisplay, serial::SerialKind};
 use crate::linux::{Globals, Output, PendingActivation, WaylandClientStatePtr, get_window};
 use gpui::{
-    AnyWindowHandle, Bounds, Capslock, Corners, Decorations, DevicePixels, ExternalDragPayload,
+    AnyWindowHandle, Bounds, Capslock, Corners, Decorations, DevicePixels, Edges, ExternalDragPayload,
     FrameRequestSource, GpuSpecs, Modifiers, Pixels, PlatformAtlas, PlatformDisplay,
     PlatformFrameSignal, PlatformInput, PlatformInputHandler, PlatformWindow, Point, PromptButton,
     PromptLevel, RequestFrameOptions, ResizeEdge, Scene, Size, Tiling, WindowAppearance,
@@ -2184,6 +2184,26 @@ impl PlatformWindow for WaylandWindow {
         if state.surface_state.set_exclusive_edge(edge) {
             // Commit to apply it immediately, otherwise it only takes effect
             // on the next frame.
+            state.surface.commit();
+        }
+    }
+
+    fn pointer_travel(&self) -> Option<Point<Pixels>> {
+        let client = self.borrow().client.get_client();
+        let client = client.borrow();
+        client.globals.relative_pointer_manager.as_ref()?;
+        Some(client.pointer_travel)
+    }
+
+    fn set_layer_place(&self, size: Size<Pixels>, margin: Edges<Pixels>) {
+        let state = self.borrow();
+        if let Some(layer_surface) = state.surface_state.layer_surface() {
+            let size = layer_shell_protocol_size(size);
+            layer_surface.set_size(size.width, size.height);
+            let [top, right, bottom, left] =
+                [margin.top, margin.right, margin.bottom, margin.left].map(|m| f32::from(m) as i32);
+            layer_surface.set_margin(top, right, bottom, left);
+            // The drawable size follows the configure that answers.
             state.surface.commit();
         }
     }

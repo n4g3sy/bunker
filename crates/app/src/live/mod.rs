@@ -74,6 +74,8 @@ pub enum Told {
     Volume(u8),
     /// For the media keys, and for the screen that stays on.
     Showing(Option<Now>),
+    /// The channel goes to a small window of its own, or comes back from it.
+    Small(bool),
 }
 
 struct Playlist {
@@ -134,6 +136,8 @@ pub struct Live {
     doing: Option<SharedString>,
     trouble: Option<SharedString>,
     watch: Option<watch::Watch>,
+    /// The channel plays in a window of its own.
+    small: bool,
     engine: Option<Engine>,
     starting: bool,
     listening: Vec<Task<()>>,
@@ -292,6 +296,7 @@ impl Live {
             doing: None,
             trouble: None,
             watch: None,
+            small: false,
             engine: None,
             starting: false,
             listening: Vec::new(),
@@ -319,6 +324,10 @@ impl Live {
     pub fn leave(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.open = false;
         self.drag_nothing(cx);
+        // A channel in its own window does not need the page.
+        if self.small {
+            return;
+        }
         self.stop_watching(window, cx);
         self.close_player();
     }
@@ -343,13 +352,15 @@ impl Live {
         if self.watch.is_none() && self.engine.is_some() && self.idle.elapsed() >= REST {
             self.close_player();
         }
-        if !self.open {
+        if !self.open && !self.small {
             return;
         }
         if self.looked.elapsed() >= LOOK {
             self.look(cx);
         }
-        self.sport_beat(cx);
+        if self.open {
+            self.sport_beat(cx);
+        }
         self.follow_watch(cx);
     }
 
@@ -717,7 +728,7 @@ impl Live {
         if !ours && !self.typing(window, cx) && matches!(key, "enter" | "space") {
             return;
         }
-        if self.watch.is_some() {
+        if self.watch.is_some() && !self.small {
             let key = stroke.key_char.as_deref().filter(|c| *c == "+").unwrap_or(key);
             if self.watch_key(key, window, cx) {
                 cx.stop_propagation();

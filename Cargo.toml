@@ -65,6 +65,7 @@ unwrap_used = "deny"
 # GPUI with dma-buf surfaces: see docs/video.md.
 [patch.crates-io]
 gpui = { path = "vendor/gpui" }
+gpui_platform_linux = { path = "vendor/gpui_platform_linux" }
 gpui_renderer_wgpu = { path = "vendor/gpui_renderer_wgpu" }
 
 # Debug builds are what we run every day here: optimise what we do not write.

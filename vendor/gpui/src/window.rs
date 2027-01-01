@@ -3184,6 +3184,20 @@ impl Window {
         self.platform_window.set_exclusive_edge(edge);
     }
 
+    /// Moves and resizes a layer-shell surface: its size, and its distance from the edges it is anchored to. Both are
+    /// applied together. (Wayland layer-shell windows only)
+    #[cfg(all(target_os = "linux", feature = "wayland"))]
+    pub fn set_layer_place(&self, size: Size<Pixels>, margin: Edges<Pixels>) {
+        self.platform_window.set_layer_place(size, margin);
+    }
+
+    /// How far the pointer has gone over the windows of the app, in all: unlike its position, it is not measured from a
+    /// window, so it can be followed while the window moves. None where the compositor does not tell. (Wayland only)
+    #[cfg(all(target_os = "linux", feature = "wayland"))]
+    pub fn pointer_travel(&self) -> Option<Point<Pixels>> {
+        self.platform_window.pointer_travel()
+    }
+
     /// Start an interactive window resize operation if this window is resizable.
     pub fn start_window_resize(&self, edge: ResizeEdge) {
         if self.is_resizable {

@@ -615,6 +615,7 @@ fn every_setting_does_something(cx: &mut TestAppContext) {
     w.toggles("Reprendre là où je me suis arrêté", |s| s.resume);
     w.toggles("Passer les génériques de début", |s| s.skip_intros);
     w.toggles("Prévenir des arrivées et des nouveaux épisodes", |s| s.notify);
+    w.toggles("Continuer quand Bunker est réduit", |s| s.small);
     w.choices("next", 3, |s| s.next);
     w.choices("quality", 4, |s| s.quality.clone());
     w.toggles("Animer l’image des titres", |s| s.animate);
