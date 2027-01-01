@@ -165,7 +165,7 @@ AMD is what Bunker is tested on. NVIDIA hasn't been tried yet. HDR films play in
 On your computer. Your Silo login goes in your desktop's keyring. Playlists are kept in a file only your user account can read.
 
 **How do I report a bug?**<br>
-[Open an issue](https://github.com/n4g3sy/bunker/issues) with your distro, desktop and graphics card. Leave out playlist links, because they often contain your password.
+[Fill in the bug report](https://github.com/n4g3sy/bunker/issues/new/choose). It asks for your distro, desktop and graphics card. Leave out playlist links, because they often contain your password.
 
 ## Credits
 
