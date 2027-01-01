@@ -64,7 +64,7 @@ pub fn find(
             Some(key) => Some(match places.get(key) {
                 Some(place) => *place,
                 None => {
-                    stations.push(store.programmes(key.0, &key.1, day)?);
+                    stations.push(key.programmes(store, day)?);
                     places.insert(key, stations.len() - 1);
                     stations.len() - 1
                 }

@@ -35,7 +35,7 @@ pub struct Form {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Changes {
     pub playlist: i64,
-    pub guide: Option<(i64, Origin)>,
+    pub guide: Option<Origin>,
 }
 
 /// What a filled form adds.
@@ -101,8 +101,8 @@ impl Form {
         }
         // The guide of an account is found again from its login.
         match &changes.guide {
-            Some((_, Origin::Guide(Place::Web(link)))) if !form.login => put(&form.guide, link.reveal(), cx),
-            Some((_, Origin::Guide(Place::File(file)))) => form.guide_file = Some(file.clone()),
+            Some(Origin::Guide(Place::Web(link))) if !form.login => put(&form.guide, link.reveal(), cx),
+            Some(Origin::Guide(Place::File(file))) => form.guide_file = Some(file.clone()),
             _ => {}
         }
         form.changes = Some(changes);

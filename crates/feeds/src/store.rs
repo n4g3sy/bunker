@@ -21,8 +21,15 @@ use crate::{Error, Origin, Place, Result};
 const STEPS: [&str; 2] = [include_str!("schema.sql"), include_str!("watched.sql")];
 /// Tables that came later and change none of the others. They leave the version alone, so that an older build still opens
 /// the file.
-const BESIDE: [&str; 4] =
-    [include_str!("favourite.sql"), include_str!("hidden.sql"), include_str!("rules.sql"), include_str!("order.sql")];
+const BESIDE: [&str; 5] = [
+    include_str!("favourite.sql"),
+    include_str!("hidden.sql"),
+    include_str!("rules.sql"),
+    include_str!("order.sql"),
+    GUIDE_OF,
+];
+/// It also finds the guides of the playlists that say nothing of theirs.
+const GUIDE_OF: &str = include_str!("guide_of.sql");
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Source {
@@ -145,6 +152,18 @@ pub struct Chosen {
     pub favourites: HashSet<Key>,
     pub hidden: Hidden,
     pub order: Order,
+    pub guide: Used,
+}
+
+/// The guide of a playlist, among sources that are written together.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Used {
+    #[default]
+    Unknown,
+    None,
+    /// Its place among them.
+    At(usize),
 }
 
 /// What a guide left in the database.
@@ -184,8 +203,9 @@ impl Store {
         // Nothing to prepare: a refresh that writes for a while does not hold up who only reads.
         let version: u32 = sql.query_row("PRAGMA user_version", [], |row| row.get(0))?;
         let beside = "SELECT count(*) FROM sqlite_master WHERE type = 'table'
-                      AND name IN ('favourite', 'hidden_group', 'hidden_channel', 'hidden_rule', 'seen_group', 'placed')";
-        if version as usize == STEPS.len() && sql.query_row(beside, [], |row| row.get::<_, u32>(0))? == 6 {
+                      AND name IN ('favourite', 'hidden_group', 'hidden_channel', 'hidden_rule', 'seen_group', 'placed',
+                                   'guide_of')";
+        if version as usize == STEPS.len() && sql.query_row(beside, [], |row| row.get::<_, u32>(0))? == 7 {
             return Ok(Self(sql));
         }
         let tx = sql.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
@@ -250,10 +270,52 @@ impl Store {
         Ok(())
     }
 
-    /// Forgets a source with its channels or its programmes.
-    pub fn remove(&self, id: i64) -> Result<()> {
-        self.0.execute("DELETE FROM source WHERE id = ?1", [id])?;
+    /// Forgets a source with its channels or its programmes, and the guide that nobody else uses.
+    pub fn remove(&mut self, id: i64) -> Result<()> {
+        let tx = self.0.transaction()?;
+        let guide = guide_of(&tx, id)?.flatten();
+        tx.execute("DELETE FROM source WHERE id = ?1", [id])?;
+        drop_unused(&tx, guide)?;
+        tx.commit()?;
         Ok(())
+    }
+
+    /// The guide that came with a playlist. None when it has none, and a second None when that is not known.
+    pub fn guide_of(&self, playlist: i64) -> Result<Option<Option<i64>>> {
+        guide_of(&self.0, playlist)
+    }
+
+    /// Gives a playlist the guide at `origin`, or none. The guide it had changes its place, unless another playlist
+    /// uses it too, and one that nobody uses any more is removed. Answers with the guide when it has to be read.
+    pub fn use_guide(&mut self, playlist: i64, name: &str, origin: Option<&Origin>) -> Result<Option<i64>> {
+        let known = self.sources()?.into_iter().find(|s| Some(&s.origin) == origin).map(|s| s.id);
+        let tx = self.0.transaction()?;
+        let before = guide_of(&tx, playlist)?.flatten();
+        let own = match before {
+            Some(guide) if !is_used(&tx, guide, Some(playlist))? => Some(guide),
+            _ => None,
+        };
+        let (guide, new) = match (origin, known, own) {
+            (None, ..) => (None, false),
+            (Some(_), Some(known), own) => {
+                if own == Some(known) {
+                    tx.execute("UPDATE source SET name = ?2 WHERE id = ?1", params![known, name])?;
+                }
+                (Some(known), false)
+            }
+            (Some(origin), None, Some(own)) => {
+                put_source(&tx, own, name, origin)?;
+                (Some(own), true)
+            }
+            (Some(origin), None, None) => {
+                tx.execute(ADD, written(name, origin)?)?;
+                (Some(tx.last_insert_rowid()), true)
+            }
+        };
+        tx.execute("INSERT OR REPLACE INTO guide_of VALUES (?1, ?2)", params![playlist, guide])?;
+        drop_unused(&tx, before)?;
+        tx.commit()?;
+        Ok(guide.filter(|_| new))
     }
 
     /// Puts other sources, with all that was chosen for them, in the place of those that are there: all of it, or nothing.
@@ -262,6 +324,7 @@ impl Store {
     pub fn replace(&mut self, all: &[Chosen]) -> Result<()> {
         let mut before = self.sources()?;
         let tx = self.0.transaction()?;
+        let mut ids = Vec::with_capacity(all.len());
         for one in all {
             let same = before.iter().position(|old| old.origin == one.origin).or_else(|| {
                 let kind = std::mem::discriminant(&one.origin);
@@ -270,12 +333,14 @@ impl Store {
             });
             // It is only its link, and comes back with the one of its playlist.
             if same.is_none() && one.origin.is_blank() && matches!(one.origin, Origin::Guide(_)) {
+                ids.push(None);
                 continue;
             }
             let old = same.map(|k| before.remove(k));
             let origin = old.as_ref().map_or(&one.origin, |old| &old.origin);
             tx.execute(ADD, written(&one.name, origin)?)?;
             let new = tx.last_insert_rowid();
+            ids.push(Some(new));
             if let Some(old) = old {
                 for table in ["channel", "station", "watched"] {
                     tx.execute(&format!("UPDATE {table} SET source = ?1 WHERE source = ?2"), [new, old.id])?;
@@ -300,6 +365,16 @@ impl Store {
         for old in before {
             tx.execute("DELETE FROM source WHERE id = ?1", [old.id])?;
         }
+        for (one, id) in all.iter().zip(&ids) {
+            let guide = match one.guide {
+                Used::Unknown => continue,
+                Used::None => None,
+                Used::At(place) => ids.get(place).copied().flatten(),
+            };
+            tx.execute("INSERT OR REPLACE INTO guide_of VALUES (?1, ?2)", params![id, guide])?;
+        }
+        // A backup of an older build does not say it.
+        tx.execute_batch(GUIDE_OF)?;
         tx.commit()?;
         Ok(())
     }
@@ -733,6 +808,29 @@ fn put_list(
         }
     }
     Ok(list.channels.len())
+}
+
+fn guide_of(sql: &Connection, playlist: i64) -> Result<Option<Option<i64>>> {
+    let mut find = sql.prepare_cached("SELECT guide FROM guide_of WHERE source = ?1")?;
+    Ok(find.query_row([playlist], |row| row.get(0)).optional()?)
+}
+
+/// Whether a guide serves a playlist, `but` for one. Those of which nobody knows may use any.
+fn is_used(sql: &Connection, guide: i64, but: Option<i64>) -> Result<bool> {
+    let mut find = sql.prepare_cached(
+        "SELECT EXISTS (SELECT 1 FROM source LEFT JOIN guide_of ON guide_of.source = source.id
+         WHERE kind <> 2 AND source.id IS NOT ?2 AND (guide_of.source IS NULL OR guide = ?1))",
+    )?;
+    Ok(find.query_row(params![guide, but], |row| row.get(0))?)
+}
+
+fn drop_unused(tx: &Transaction, guide: Option<i64>) -> Result<()> {
+    if let Some(guide) = guide
+        && !is_used(tx, guide, None)?
+    {
+        tx.execute("DELETE FROM source WHERE id = ?1", [guide])?;
+    }
+    Ok(())
 }
 
 /// The name and the place of a source. What the server said was of the other place, and is forgotten.

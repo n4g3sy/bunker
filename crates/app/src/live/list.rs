@@ -5,15 +5,46 @@ use std::collections::{HashMap, HashSet};
 use feeds::store::Key;
 use feeds::{Origin, Result, Store};
 use gpui::SharedString;
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 use library::Art;
-use tv::guide::Programme;
+use tv::guide::{Programme, Window};
 use tv::pair::Finder;
 use tv::playlist::{Address, Role};
 use tv::words::{Quality, channel_key, is_backup, without_quality};
 
-/// A station of a guide: the source, and its name there.
-pub type Station = (i64, String);
+/// A station of a guide, as a channel shows it.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Station {
+    /// The guide, and its name there.
+    pub source: i64,
+    pub name: String,
+    /// The channel shows everything this many minutes later than the guide says.
+    pub shift: i32,
+}
+
+impl Station {
+    /// The station of a channel, in the first of `guides` that knows it. `own` is the one that came with its playlist,
+    /// and is asked before the others.
+    pub fn of(channel: &tv::playlist::Channel, guides: &[(i64, Finder)], own: Option<i64>) -> Option<Self> {
+        let (first, others): (Vec<_>, Vec<_>) = guides.iter().partition(|(id, _)| Some(*id) == own);
+        first.into_iter().chain(others).find_map(|(source, finder)| {
+            let name = finder.find(channel, None).station()?.to_owned();
+            Some(Self { source: *source, name, shift: channel.shift_minutes })
+        })
+    }
+
+    /// What it shows during `window`, in order.
+    pub fn programmes(&self, store: &Store, window: Window) -> Result<Vec<Programme>> {
+        let late = SignedDuration::from_mins(self.shift.into());
+        let window = Window { from: window.from - late, to: window.to - late };
+        let all = store.programmes(self.source, &self.name, window)?;
+        Ok(all.into_iter().map(|p| later(p, late)).collect())
+    }
+}
+
+fn later(programme: Programme, by: SignedDuration) -> Programme {
+    Programme { start: programme.start + by, stop: programme.stop + by, ..programme }
+}
 
 /// What is on, by station.
 pub type On = HashMap<Station, Programme>;
@@ -117,6 +148,7 @@ impl List {
             guides.push((source.id, store.stations(source.id)?));
         }
         let finders: Vec<_> = guides.iter().map(|(id, guide)| (*id, Finder::new(guide))).collect();
+        let own = store.guide_of(playlist)?.flatten();
         let mut list = Self::default();
         let mut known: HashMap<String, usize> = HashMap::new();
         let mut same: HashMap<(String, String), u32> = HashMap::new();
@@ -125,8 +157,7 @@ impl List {
             if channel.role() != Role::Station {
                 continue;
             }
-            let station =
-                finders.iter().find_map(|(id, finder)| Some((*id, finder.find(&channel, None).station()?.to_owned())));
+            let station = Station::of(&channel, &finders, own);
             let copy = copies.number(&channel, list.channels.len());
             let quality = Quality::of(&channel.name);
             let rank = (quality, !is_backup(&channel.name));
@@ -209,13 +240,23 @@ pub fn picture(address: Option<String>) -> Option<Art> {
     address.filter(|l| l.starts_with("http://") || l.starts_with("https://")).map(Art::Web)
 }
 
-/// What every station of every guide shows at `at`.
-pub fn on_at(store: &Store, at: Timestamp) -> Result<On> {
+/// What the channels of `list` show at `at`.
+pub fn on_at(store: &Store, list: &List, at: Timestamp) -> Result<On> {
+    // Most playlists have one shift or two, and a guide is read whole quicker than station by station.
+    let mut wanted: HashMap<(i64, i32), HashSet<&str>> = HashMap::new();
+    for station in list.channels.iter().filter_map(|c| c.station.as_ref()) {
+        wanted.entry((station.source, station.shift)).or_default().insert(&station.name);
+    }
     let mut on = On::new();
-    for source in store.sources()?.iter().filter(|s| matches!(s.origin, Origin::Guide(_))) {
-        // Only the title and the times are shown, and a guide has thousands of stations.
-        let brief = |p| Programme { about: None, subtitle: None, categories: Vec::new(), icon: None, ..p };
-        on.extend(store.on_at(source.id, at)?.into_iter().map(|(station, p)| ((source.id, station), brief(p))));
+    for ((source, shift), names) in wanted {
+        let late = SignedDuration::from_mins(shift.into());
+        for (name, programme) in store.on_at(source, at - late)? {
+            if names.contains(name.as_str()) {
+                // Only the title and the times are shown, and a guide has thousands of stations.
+                let brief = Programme { about: None, subtitle: None, categories: Vec::new(), icon: None, ..programme };
+                on.insert(Station { source, name, shift }, later(brief, late));
+            }
+        }
     }
     Ok(on)
 }
@@ -257,7 +298,6 @@ mod tests {
     use super::*;
     use feeds::Place;
     use feeds::fetch::Version;
-    use tv::guide::Window;
 
     const LIST: &str = r#"#EXTM3U
 #EXTINF:-1 tvg-id="" group-title="News",##### NEWS #####
@@ -303,7 +343,7 @@ http://h/3
     #[test]
     fn a_channel_is_found_by_its_name_and_by_what_it_shows() {
         let (store, list) = sample();
-        let on = on_at(&store, at("2026-12-21T11:00:00Z")).unwrap();
+        let on = on_at(&store, &list, at("2026-12-21T11:00:00Z")).unwrap();
         assert_eq!(list.on(0, &on).unwrap().title, "The Day");
         assert_eq!(list.on(1, &on), None);
         assert_eq!(list.pick(&[0, 1], " the DAY", &on), [0]);
@@ -312,9 +352,41 @@ http://h/3
         assert_eq!(list.pick(&[1, 0], "", &on), [1, 0]);
         assert!(list.pick(&[1], "dw", &on).is_empty());
         // It ends when the next one starts, and not before.
-        let next = on_at(&store, at("2026-12-21T11:30:00Z")).unwrap();
+        let next = on_at(&store, &list, at("2026-12-21T11:30:00Z")).unwrap();
         assert_eq!(list.on(0, &next).unwrap().title, "Later");
-        assert!(on_at(&store, at("2026-12-21T12:00:00Z")).unwrap().is_empty());
+        assert!(on_at(&store, &list, at("2026-12-21T12:00:00Z")).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_shifted_channel_shows_everything_later() {
+        let (mut store, _) = sample();
+        let shifted = "#EXTM3U\n#EXTINF:-1 tvg-id=\"dw.de\",DW\nhttp://h/1\n\
+                       #EXTINF:-1 tvg-id=\"dw.de\" tvg-shift=\"1\",DW +1\nhttp://h/2\n\
+                       #EXTINF:-1 tvg-id=\"dw.de\" tvg-shift=\"-13.5\",DW early\nhttp://h/3\n";
+        let id = store.add("s", &Origin::Playlist(Place::File("s".into()))).unwrap();
+        store.put_channels(id, &tv::playlist::parse(shifted), &Version::default()).unwrap();
+        let list = List::read(&store, id).unwrap();
+        let on = on_at(&store, &list, at("2026-12-21T11:45:00Z")).unwrap();
+        let shown = |k| list.on(k, &on).map(|p| (p.title.as_str(), p.start));
+        assert_eq!(shown(0), Some(("Later", at("2026-12-21T11:30:00Z"))));
+        assert_eq!(shown(1), Some(("The Day", at("2026-12-21T11:00:00Z"))));
+        assert_eq!(shown(2), None);
+        // Past midnight, where the day begins.
+        let day = Window { from: at("2026-12-20T20:00:00Z"), to: at("2026-12-20T22:00:00Z") };
+        let early = list.channels[2].station.as_ref().unwrap().programmes(&store, day).unwrap();
+        let times: Vec<_> = early.iter().map(|p| (p.title.as_str(), p.start)).collect();
+        assert_eq!(times, [("The Day", at("2026-12-20T20:30:00Z"))]);
+    }
+
+    #[test]
+    fn the_guide_of_the_playlist_counts_first() {
+        let (mut store, _) = sample();
+        let id = store.add("s", &Origin::Playlist(Place::File("s".into()))).unwrap();
+        store.put_channels(id, &tv::playlist::parse(LIST), &Version::default()).unwrap();
+        let own = store.use_guide(id, "s", Some(&Origin::Guide(Place::File("own".into())))).unwrap().unwrap();
+        let day = Window { from: at("2026-12-21T00:00:00Z"), to: at("2026-12-22T00:00:00Z") };
+        store.put_guide(own, GUIDE.as_bytes(), day, &Version::default()).unwrap();
+        assert_eq!(List::read(&store, id).unwrap().channels[0].station.as_ref().unwrap().source, own);
     }
 
     #[test]
@@ -333,7 +405,7 @@ http://h/3
     fn what_is_left_of_a_programme() {
         let (store, list) = sample();
         let now = at("2026-12-21T10:09:00Z");
-        let on = on_at(&store, now).unwrap();
+        let on = on_at(&store, &list, now).unwrap();
         let programme = list.on(0, &on).unwrap();
         assert_eq!(left(programme, now), "1 h 21 min left");
         assert!((share(programme, now) - 0.1).abs() < 0.001);

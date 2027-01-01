@@ -236,7 +236,7 @@ impl Live {
         let work = self.run_blocking(move || {
             let store = Store::open(&file)?;
             let read = |station: Station| {
-                let mut programmes = store.programmes(station.0, &station.1, week())?;
+                let mut programmes = station.programmes(&store, week())?;
                 programmes.iter_mut().for_each(|p| (p.categories, p.icon) = (Vec::new(), None));
                 Ok((station, programmes))
             };

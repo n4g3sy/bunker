@@ -229,7 +229,7 @@ async fn a_late_refresh_does_not_undo_a_change() {
 
 #[tokio::test]
 async fn a_late_refresh_does_not_reach_the_source_that_took_its_number() {
-    let (dir, old, new, store, id) = two_places("number");
+    let (dir, old, new, mut store, id) = two_places("number");
     let client = feeds::fetch::client().unwrap();
     old.held.store(true, Ordering::Relaxed);
     let late = tokio::spawn({
@@ -383,7 +383,7 @@ async fn the_channels_watched_last_come_first() {
 async fn a_star_stays_with_its_channel_and_older_builds_still_open_the_file() {
     let (dir, server) = (Dir::new("stars"), Server::start());
     server.page("/list", 200, "", LIST);
-    let store = Store::open(&dir.db()).unwrap();
+    let mut store = Store::open(&dir.db()).unwrap();
     let id = store.add("Mine", &Origin::Playlist(server.link("/list"))).unwrap();
     let client = feeds::fetch::client().unwrap();
     let key = |nth| Key { name: "Cricket".into(), guide: "cricket".into(), nth };
@@ -480,6 +480,92 @@ fn a_file_from_before_the_later_tables_gets_them() {
     let store = Store::open(&dir.db()).unwrap();
     assert_eq!(store.hidden(1).unwrap(), Hidden::default());
     assert!(store.order(1).unwrap().is_empty());
+}
+
+fn guide(link: &str) -> Origin {
+    Origin::Guide(Place::Web(Address::new(format!("http://h/{link}"))))
+}
+
+/// The links of the guides there are.
+fn guides(store: &Store) -> Vec<String> {
+    let link = |s: feeds::store::Source| match s.origin {
+        Origin::Guide(Place::Web(link)) => Some(link.reveal().replace("http://h/", "")),
+        _ => None,
+    };
+    store.sources().unwrap().into_iter().filter_map(link).collect()
+}
+
+fn two_lists(store: &Store) -> [i64; 2] {
+    ["A", "B"].map(|name| store.add(name, &Origin::Playlist(Place::File(name.into()))).unwrap())
+}
+
+#[test]
+fn a_shared_guide_stays_with_who_still_uses_it() {
+    let mut store = Store::in_memory().unwrap();
+    let [a, b] = two_lists(&store);
+    let first = store.use_guide(a, "A", Some(&guide("1"))).unwrap();
+    assert!(first.is_some(), "it has to be read");
+    assert_eq!(store.use_guide(b, "B", Some(&guide("1"))).unwrap(), None, "it is there already");
+    assert_eq!(store.guide_of(b).unwrap(), Some(first));
+
+    // Another link for A, then none.
+    assert!(store.use_guide(a, "A", Some(&guide("2"))).unwrap().is_some());
+    assert_eq!((guides(&store), store.guide_of(b).unwrap()), (vec!["1".into(), "2".into()], Some(first)));
+    // Alone with its guide, it only changes its link.
+    let own = store.guide_of(a).unwrap();
+    assert!(store.use_guide(a, "A", Some(&guide("3"))).unwrap().is_some());
+    assert_eq!((guides(&store), store.guide_of(a).unwrap()), (vec!["1".into(), "3".into()], own));
+    store.use_guide(a, "A", None).unwrap();
+    assert_eq!((guides(&store), store.guide_of(a).unwrap()), (vec!["1".into()], Some(None)));
+
+    store.use_guide(a, "A", Some(&guide("1"))).unwrap();
+    store.remove(a).unwrap();
+    assert_eq!(guides(&store), ["1"]);
+    store.remove(b).unwrap();
+    assert!(guides(&store).is_empty());
+}
+
+#[test]
+fn the_guides_of_before_are_found_by_their_names() {
+    let dir = Dir::new("guides");
+    let mut store = Store::open(&dir.db()).unwrap();
+    let list = |name: &str, file: &str| (name.to_owned(), Origin::Playlist(Place::File(file.into())));
+    let all = [list("TV", "1"), ("TV".into(), guide("1")), list("TV", "2"), ("TV".into(), guide("2")), list("C", "3")];
+    let ids = all.map(|(name, origin)| store.add(&name, &origin).unwrap());
+    let sql = rusqlite::Connection::open(dir.db()).unwrap();
+    sql.execute_batch("DROP TABLE guide_of").unwrap();
+    store = Store::open(&dir.db()).unwrap();
+    assert_eq!(store.guide_of(ids[0]).unwrap(), Some(Some(ids[1])));
+    assert_eq!(store.guide_of(ids[2]).unwrap(), Some(Some(ids[3])));
+    assert_eq!(store.guide_of(ids[4]).unwrap(), None);
+    // C may use any of them.
+    store.use_guide(ids[0], "TV", Some(&guide("new"))).unwrap();
+    assert_eq!(guides(&store), ["1", "2", "new"]);
+}
+
+#[test]
+fn a_backup_keeps_who_uses_which_guide() {
+    let mut old = Store::in_memory().unwrap();
+    // The numbers are others after it is restored.
+    let gone = old.add("Gone", &guide("0")).unwrap();
+    let [a, b] = two_lists(&old);
+    old.use_guide(a, "A", Some(&guide("1"))).unwrap();
+    old.use_guide(b, "B", Some(&guide("1"))).unwrap();
+    old.remove(gone).unwrap();
+    let c = old.add("C", &Origin::Playlist(Place::File("C".into()))).unwrap();
+    old.use_guide(c, "C", None).unwrap();
+    let all = written(backup::save(&old).unwrap());
+    let mut new = Store::in_memory().unwrap();
+    backup::restore(&mut new, &all).unwrap();
+    let uses = |store: &Store| -> Vec<_> {
+        let all = store.sources().unwrap();
+        let link = |id: i64| all.iter().find(|s| s.id == id).unwrap().origin.clone();
+        let lists = all.iter().filter(|s| !matches!(s.origin, Origin::Guide(_)));
+        lists.map(|s| (s.name.clone(), store.guide_of(s.id).unwrap().map(|g| g.map(link)))).collect()
+    };
+    assert_eq!(uses(&new), uses(&old));
+    backup::restore(&mut old, &all).unwrap();
+    assert_eq!(uses(&new), uses(&old));
 }
 
 #[test]
