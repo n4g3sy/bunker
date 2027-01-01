@@ -1055,6 +1055,65 @@ fn another_server_waits_for_a_sign_in(cx: &mut TestAppContext) {
     assert!(w.wait.block_on(w.client.profiles()).is_ok(), "the session of before is over");
 }
 
+#[gpui::test]
+fn several_channels_share_the_page_once_they_are_allowed(cx: &mut TestAppContext) {
+    let mut w = Walk::start(cx);
+    let list = w.playlist("list.m3u");
+    w.click("go-live");
+    w.click("first-playlist");
+    w.types(&list);
+    w.keys("enter");
+    w.lists_become(&[tr("Ma liste", "My playlist")]);
+    let channels = |w: &mut Walk| {
+        let kept = w.get(|s| s.settings.multi.channels.clone());
+        kept.into_iter().map(|c| c.map(|c| c.name).unwrap_or_default()).collect::<Vec<_>>()
+    };
+    w.click("view-multi");
+    assert_eq!(w.get(|s| s.settings.multiview), 0, "nothing plays side by side before the user says so");
+    w.click("allow-2");
+    assert_eq!(w.get(|s| (s.settings.multiview, s.settings.multi.layout.clone())), (2, "beside".into()));
+    // All the channels, then one in each window.
+    w.click("seat-add-1");
+    w.click("group-1");
+    w.click("choice-0");
+    assert_eq!(channels(&mut w), ["", "One", "", ""]);
+    w.click("choice-1");
+    assert_eq!(channels(&mut w), ["Two", "One", "", ""]);
+    w.click("stacked");
+    assert_eq!(w.get(|s| s.settings.multi.layout.clone()), "stacked");
+    assert_eq!(channels(&mut w), ["Two", "One", "", ""]);
+    w.click("multi-clear");
+    assert_eq!(channels(&mut w), ["", "", "", ""]);
+    // Back to the groups, then to the cards.
+    w.keys("escape escape");
+    w.click("view-multi");
+}
+
+#[gpui::test]
+fn a_channel_goes_on_in_a_small_window_until_there_are_several(cx: &mut TestAppContext) {
+    let mut w = Walk::start(cx);
+    let list = w.playlist("list.m3u");
+    w.click("go-live");
+    w.click("first-playlist");
+    w.types(&list);
+    w.keys("enter");
+    w.lists_become(&[tr("Ma liste", "My playlist")]);
+    w.screen.update_in(w.cx, |s, window, cx| {
+        let live = s.live.clone().unwrap();
+        live.update(cx, |live, cx| live.watch(0, window, cx));
+    });
+    w.keys("v");
+    w.pass();
+    assert_eq!(w.cx.update(|_, cx| cx.windows().len()), 2);
+    w.click("go-movies");
+    w.pass();
+    assert_eq!(w.cx.update(|_, cx| cx.windows().len()), 2, "it does not need the page");
+    w.click("go-live");
+    w.click("view-multi");
+    w.pass();
+    assert_eq!(w.cx.update(|_, cx| cx.windows().len()), 1, "one player or several, never both");
+}
+
 impl Walk<'_> {
     /// Saves a backup from the settings, as the window that chooses a file would.
     fn backs_up(&mut self, logins: bool, file: &std::path::Path) {

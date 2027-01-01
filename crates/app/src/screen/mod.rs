@@ -640,6 +640,10 @@ impl Screen {
                     }
                     live::Told::Small(true) => this.open_small(false, window, cx),
                     live::Told::Small(false) => this.drop_small(window, cx),
+                    live::Told::Multi(most, kept) => {
+                        let (most, kept) = (*most, kept.clone());
+                        this.set(|s| (s.multiview, s.multi) = (most, kept), window, cx);
+                    }
                     live::Told::Showing(now) => {
                         this.listen_to_desktop(window, cx);
                         if let Some(desktop) = &this.desktop {

@@ -37,7 +37,8 @@ An imported image starts in the `UNDEFINED` layout, without an acquire barrier f
 
 ## One decoder at a time
 
-- One mpv core draws the picture. When the focus moves to another title, the last buffer of the old film stays as a still image, the backdrop of the new one fades in, then the new film loads.
+- Only one thread draws in a process: two of them crash inside Mesa's Intel driver. The multiview has one mpv core per channel, and they all draw on the thread of one `Studio`, in turn, in the same GL context. That thread waits for the time of no picture, so these cores have `video-timing-offset=0`. Each has its own opening of the render node for its decoder.
+- Everywhere else, one mpv core draws the picture. When the focus moves to another title, the last buffer of the old film stays as a still image, the backdrop of the new one fades in, then the new film loads.
 - The film that runs behind a page is a preview. Pressing play starts the film where it was left, not where the preview is.
 - Scene images for local files come from a second, short-lived decoder with a low priority.
 

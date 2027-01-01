@@ -21,7 +21,7 @@ use crate::data::{capital, language};
 use crate::i18n::{count, tr};
 use crate::knob::{Knob, PICTURE, STYLE};
 use crate::live::look::press;
-use crate::settings::{AHEAD, NEXT, Settings, Show};
+use crate::settings::{AHEAD, MULTIVIEW, NEXT, Settings, Show};
 use crate::update::{self, Update, Way};
 
 const SECTIONS: [(&str, &str); 9] = [
@@ -737,6 +737,8 @@ impl Screen {
             PLAYBACK => {
                 let next = [tr("Attendre", "Wait"), "5 s", "10 s"];
                 let at = NEXT.iter().position(|n| *n == s.next).unwrap_or(2);
+                let multi = [tr("Une", "One"), tr("Deux", "Two"), tr("Trois", "Three"), tr("Quatre", "Four")];
+                let many = MULTIVIEW.iter().position(|n| *n == s.multiview).unwrap_or(0);
                 let animate = tr("Animer l’image des titres", "Play the film behind its page");
                 vec![
                     self.toggle(
@@ -772,6 +774,19 @@ impl Screen {
                         self.choice("next", next, at, |s, k| s.next = NEXT[k.min(2)], cx),
                     ),
                     self.knob_line(Knob::Quality, cx),
+                    Line {
+                        note: Some(
+                            tr(
+                                "Chaque chaîne compte comme un flux chez ton fournisseur",
+                                "Each channel counts as one stream with your provider",
+                            )
+                            .into(),
+                        ),
+                        ..line(
+                            tr("Plusieurs chaînes à la fois", "Live TV channels at once"),
+                            self.choice("multiview", multi, many, |s, k| s.multiview = MULTIVIEW[k.min(3)], cx),
+                        )
+                    },
                     Line {
                         note: Some(tr("Sans le son, derrière la fiche", "Silent, on the page of a title").into()),
                         ..self.toggle(animate, s.animate, |s, on| s.animate = on > 0, cx)

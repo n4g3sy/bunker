@@ -99,10 +99,11 @@ impl MpvRender {
         flags & u64::from(sys::mpv_render_update_flag_MPV_RENDER_UPDATE_FRAME) != 0
     }
 
-    /// Draw the current frame into framebuffer `fbo` of `width` x `height` pixels, unflipped.
-    pub(super) fn render(&self, fbo: i32, width: i32, height: i32) -> Result<()> {
+    /// Draw the current frame into framebuffer `fbo` of `width` x `height` pixels, unflipped. With `waits`, mpv holds
+    /// the thread until the time of the frame.
+    pub(super) fn render(&self, fbo: i32, width: i32, height: i32, waits: bool) -> Result<()> {
         let mut target = sys::mpv_opengl_fbo { fbo, w: width, h: height, internal_format: 0 };
-        let mut flip: c_int = 0;
+        let (mut flip, mut waits): (c_int, c_int) = (0, waits.into());
         let mut params = [
             sys::mpv_render_param {
                 type_: sys::mpv_render_param_type_MPV_RENDER_PARAM_OPENGL_FBO,
@@ -111,6 +112,10 @@ impl MpvRender {
             sys::mpv_render_param {
                 type_: sys::mpv_render_param_type_MPV_RENDER_PARAM_FLIP_Y,
                 data: (&raw mut flip).cast(),
+            },
+            sys::mpv_render_param {
+                type_: sys::mpv_render_param_type_MPV_RENDER_PARAM_BLOCK_FOR_TARGET_TIME,
+                data: (&raw mut waits).cast(),
             },
             sys::mpv_render_param { type_: sys::mpv_render_param_type_MPV_RENDER_PARAM_INVALID, data: ptr::null_mut() },
         ];

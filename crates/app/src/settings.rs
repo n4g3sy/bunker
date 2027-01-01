@@ -116,6 +116,9 @@ pub struct Settings {
     pub scheme: String,
     /// The collections made on the server are shown next to those Bunker makes.
     pub server_collections: bool,
+    /// How many channels may play side by side. None at first: each is one more stream of the provider.
+    pub multiview: u8,
+    pub multi: Kept,
     /// The setup of the first launch was started and not finished.
     pub setting_up: bool,
 }
@@ -159,11 +162,35 @@ impl Default for Settings {
             mode: Mode::Dark,
             scheme: ui::Scheme::default().id().to_owned(),
             server_collections: true,
+            multiview: 0,
+            multi: Kept::default(),
             setting_up: false,
         }
     }
 }
 
+/// The multiview as it was left.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Kept {
+    /// By its name. A newer version may know more of them.
+    pub layout: String,
+    pub channels: Vec<Option<KeptChannel>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeptChannel {
+    pub playlist: i64,
+    /// The name of its playlist: a backup that is restored gives playlists other numbers.
+    #[serde(default)]
+    pub list: String,
+    pub name: String,
+    pub guide: String,
+    pub nth: u32,
+}
+
+/// What the user can choose for `Settings::multiview`.
+pub const MULTIVIEW: [u8; 4] = [0, 2, 3, 4];
 pub const AHEAD: [u32; 4] = [30, 10, 5, 0];
 pub const NEXT: [Option<u32>; 3] = [None, Some(5), Some(10)];
 pub const ZOOMS: [f32; 3] = [0.9, 1., 1.15];

@@ -189,11 +189,17 @@ pub struct Dragging {
 struct Held;
 
 /// What goes with the pointer.
-struct Ghost {
+pub(super) struct Ghost {
     name: SharedString,
     logo: Option<Art>,
     start: Point<Pixels>,
     offset: Point<Pixels>,
+}
+
+impl Ghost {
+    pub(super) fn new(name: SharedString, logo: Option<Art>, start: Point<Pixels>, offset: Point<Pixels>) -> Self {
+        Self { name, logo, start, offset }
+    }
 }
 
 impl Render for Ghost {
