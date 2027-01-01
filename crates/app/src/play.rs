@@ -27,6 +27,8 @@ const PATIENCE: Duration = Duration::from_secs(120);
 const BRIEF: Duration = Duration::from_secs(15);
 /// A move of more than this between two positions is a seek.
 const JUMP: f64 = 5.;
+/// A film that is less than this from where it was did not move.
+const STILL: f64 = 0.5;
 
 /// How long a session that is given up may take to close.
 const LEAVE: Duration = Duration::from_secs(5);
@@ -213,7 +215,7 @@ pub async fn run(
     tokio::select! {
         () = playing => {}
         // The film ends after its last order, not with it.
-        () = async { keeper.write(orders, pass, old).await; std::future::pending().await } => {}
+        () = async { keeper.write(orders, pass, old, from).await; std::future::pending().await } => {}
     }
     keeper.watching(false).await;
     // What the server does not know yet: the film was a file, or the last report did not arrive.
@@ -305,14 +307,17 @@ impl Keeper {
         mut orders: mpsc::UnboundedReceiver<Order>,
         pass: mpsc::UnboundedSender<(Order, Option<String>)>,
         old: Option<f64>,
+        from: f64,
     ) {
+        // The place that is known, and its date. Until the film moved, that is where it opened: nobody watched it now.
+        let mut last = (old.unwrap_or(from), None);
         while let Some(mut order) = orders.recv().await {
             let date = match &mut order {
                 Order::At(place) | Order::Stop(place) => {
                     if let Some(old) = old.filter(|_| !begun(place.position, place.duration)) {
                         place.worth = Worth::Only(old);
                     }
-                    self.keep(*place).await
+                    self.keep(*place, &mut last).await
                 }
                 _ => None,
             };
@@ -322,18 +327,25 @@ impl Keeper {
         }
     }
 
-    /// Returns the date it is kept under.
-    async fn keep(&self, place: Place) -> Option<String> {
+    /// Returns the date it is kept under. A film that did not move since `last` was not watched since: it keeps that
+    /// date, or the server would take it for newer than what was watched on another device.
+    async fn keep(&self, place: Place, last: &mut (f64, Option<String>)) -> Option<String> {
         // Nothing was seen yet, or the length is not known: that would erase what is.
         let position = place.kept();
         if place.duration <= 0. || position <= 0. {
             return None;
         }
+        if (position - last.0).abs() < STILL {
+            return last.1.clone();
+        }
         let (db, id, now) = (self.db.clone()?, self.id.clone(), jiff::Timestamp::now().to_string());
         let at = now.clone();
         let write = move || db.leave_at(&id, position, place.duration, &at);
         match tokio::task::spawn_blocking(write).await {
-            Ok(Ok(())) => Some(now),
+            Ok(Ok(())) => {
+                *last = (position, Some(now.clone()));
+                Some(now)
+            }
             Ok(Err(error)) => {
                 log::error!("the place in the film is not kept: {error}");
                 None
@@ -1003,13 +1015,55 @@ mod tests {
             orders.send(Order::At(at(position))).unwrap();
         }
         drop(orders);
-        keeper.write(receive, pass, Some(2400.)).await;
+        keeper.write(receive, pass, Some(2400.), 0.).await;
         let mut told = || match passed.try_recv() {
             Ok((Order::At(place), _)) => place.kept(),
             _ => panic!("nothing was passed on"),
         };
         assert_eq!((told(), told()), (2400., 300.), "what the server is told");
         assert_eq!(db.place("f").unwrap(), 300., "well under way, it is a new run");
+    }
+
+    /// A film left paused must not pass for newer than what another device watched meanwhile.
+    #[tokio::test]
+    async fn a_film_that_does_not_move_keeps_its_date() {
+        let db = Db::in_memory().unwrap();
+        db.leave_at("f", 1200., 6000., "a").unwrap();
+        let keeper = Keeper { db: Some(db.clone()), id: "f".into() };
+        let (orders, receive) = mpsc::unbounded_channel();
+        let (pass, mut passed) = mpsc::unbounded_channel();
+        let at = |position| Place { position, duration: 6000., ..Place::default() };
+        let all = [
+            Order::At(at(1200.)),
+            Order::At(at(1201.)),
+            Order::At(at(1201.)),
+            Order::Stop(at(1201.)),
+            Order::At(at(1202.)),
+        ];
+        all.into_iter().for_each(|order| orders.send(order).unwrap());
+        drop(orders);
+        keeper.write(receive, pass, None, 1200.).await;
+        let dates: Vec<_> = std::iter::from_fn(|| passed.try_recv().ok()).map(|(_, date)| date).collect();
+        assert_eq!(dates[0], None, "it only opened");
+        assert!(dates[1].is_some());
+        assert_eq!((&dates[2], &dates[3]), (&dates[1], &dates[1]), "paused, then left");
+        assert!(dates[4] > dates[1], "it went on");
+    }
+
+    #[tokio::test]
+    async fn a_film_that_was_only_opened_leaves_its_row_alone() {
+        let db = Db::in_memory().unwrap();
+        db.leave_at("f", 2400., 6000., "a").unwrap();
+        let keeper = Keeper { db: Some(db.clone()), id: "f".into() };
+        for (old, from) in [(None, 2400.), (Some(2400.), 0.)] {
+            let (orders, receive) = mpsc::unbounded_channel();
+            let (pass, mut passed) = mpsc::unbounded_channel();
+            orders.send(Order::Stop(Place { position: from + 0.1, duration: 6000., ..Place::default() })).unwrap();
+            drop(orders);
+            keeper.write(receive, pass, old, from).await;
+            assert_eq!(passed.try_recv().unwrap().1, None);
+            assert_eq!(db.place("f").unwrap(), 2400.);
+        }
     }
 
     #[tokio::test]
