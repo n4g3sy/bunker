@@ -16,6 +16,7 @@ use ui::spring::Tune;
 use ui::theme::Type;
 use ui::{Slider, icon, night, night::film};
 
+use super::fixtures::MATCHES;
 use super::list::{List, Of};
 use super::look::{action, logo, press, square};
 use super::order::Ghost;
@@ -315,6 +316,9 @@ impl Live {
         }
         self.close_player();
         (self.multi.on, self.multi.listing, self.menu) = (true, false, false);
+        if self.sport_on {
+            self.matches_to_pick(cx);
+        }
         self.restore();
         if self.most() > 0 && self.multi.layout.windows() > self.most() {
             self.multi.layout = Layout::of(self.most());
@@ -340,12 +344,22 @@ impl Live {
     pub(super) fn watch_beside(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(channel) = self.watch.as_ref().map(|w| w.channel) else { return };
         self.stop_watching(window, cx);
-        self.sport_on = false;
+        self.put_beside(channel, cx);
+    }
+
+    /// Opens the page with this channel in it.
+    pub(super) fn put_beside(&mut self, channel: usize, cx: &mut Context<Self>) {
         self.restore();
         // Before the others start: no more streams than windows.
-        let shown = self.multi.shown();
-        let free = self.multi.window_of(channel).or_else(|| shown.iter().position(Option::is_none));
-        let at = free.unwrap_or(self.multi.sound);
+        let windows = self.multi.layout.windows();
+        let at = match self.multi.window_of(channel).or_else(|| self.multi.shown().iter().position(Option::is_none)) {
+            Some(at) => at,
+            None if windows < self.most() => {
+                self.multi.layout = Layout::of(windows + 1);
+                windows
+            }
+            None => self.multi.sound,
+        };
         if self.multi.window_of(channel).is_none() {
             self.multi.seats[at] = self.seat(channel);
         }
@@ -398,8 +412,14 @@ impl Live {
         cx.notify();
     }
 
+    /// A layout with more windows than were allowed allows them: who asks for it does not have to go to the settings.
     fn lay_out(&mut self, layout: Layout, cx: &mut Context<Self>) {
         (self.multi.layout, self.multi.note) = (layout, None);
+        let windows = layout.windows();
+        if windows > self.most() {
+            self.settings.multiview = windows as u8;
+            self.multi.note = Some(format!("Up to {windows} channels now, if your provider allows them").into());
+        }
         self.multi.settle();
         self.start_seats(cx);
         self.keep_multi(cx);
@@ -435,8 +455,18 @@ impl Live {
         })
     }
 
+    pub(super) fn say_in_multi(&mut self, note: &'static str, cx: &mut Context<Self>) {
+        self.multi.note = Some(note.into());
+        cx.notify();
+    }
+
+    /// Whether a window shows this channel.
+    pub(super) fn is_seated(&self, channel: usize) -> bool {
+        self.multi.window_of(channel).is_some()
+    }
+
     /// Gives a channel the window that was asked for, a free one, or one more.
-    fn seat_channel(&mut self, channel: usize, cx: &mut Context<Self>) {
+    pub(super) fn seat_channel(&mut self, channel: usize, cx: &mut Context<Self>) {
         self.multi.note = None;
         if self.most() == 0 {
             return;
@@ -454,7 +484,7 @@ impl Live {
                 windows
             }
             None => {
-                self.multi.note = Some("Every window is taken. Press Change channel on one first.".into());
+                self.multi.note = Some("Every window is taken. Drag it onto the one it should replace.".into());
                 return cx.notify();
             }
         };
@@ -519,7 +549,7 @@ impl Live {
     fn aim_at(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.full_multi(false, window, cx);
         (self.multi.aim, self.multi.note) = (Some(at), None);
-        if !self.multi.listing && !self.stars.is_empty() {
+        if !self.sport_on && !self.multi.listing && !self.stars.is_empty() {
             self.choose_group(Of::Favourites, window, cx);
         }
         cx.notify();
@@ -759,6 +789,7 @@ impl Live {
             "escape" if self.menu => return false,
             "escape" if self.multi.full => self.full_multi(false, window, cx),
             "escape" if self.multi.aim.take().is_some() => cx.notify(),
+            "escape" if self.sport_on => self.leave_multi(cx),
             "escape" if self.multi.listing => self.show_groups(window, cx),
             "escape" => self.show_guide(false, cx),
             "f" if self.most() > 0 => self.full_multi(!self.multi.full, window, cx),
@@ -783,7 +814,11 @@ impl Live {
     // ---- drawing -------------------------------------------------------------------------
 
     pub(super) fn multi_page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let page = div().flex_1().min_w_0().h_full().flex().flex_col().child(self.bar(window, cx));
+        let bar = match self.sport_on {
+            true => self.sport_bar(window, cx).into_any_element(),
+            false => self.bar(window, cx).into_any_element(),
+        };
+        let page = div().flex_1().min_w_0().h_full().flex().flex_col().child(bar);
         if self.most() == 0 {
             return page.child(self.multi_off(cx));
         }
@@ -824,15 +859,17 @@ impl Live {
             )
             .child(div().max_w(px(520.)).body(15.).text_center().text_color(night::muted()).child(
                 "Each channel counts as one stream, and many providers allow only one or two. Choose how many yours \
-                 allows. You can change it in Settings, under Playback.",
+                 allows. You can change it later.",
             ))
             .child(div().pt(px(6.)).flex().gap(px(10.)).children(choices))
     }
 
     fn multi_head(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let most = self.most();
-        let layouts = Layout::ALL.into_iter().filter(|layout| layout.windows() <= most).map(|layout| {
+        let layouts = Layout::ALL.into_iter().enumerate().map(|(k, layout)| {
             let on = layout == self.multi.layout;
+            // Those of two, of three and of four windows are apart.
+            let apart = k > 0 && Layout::ALL[k - 1].windows() != layout.windows();
             let ink = if on { night::bg() } else { night::muted() };
             let windows = layout.places(26., 16., 2.).into_iter().map(|place| {
                 let window = div().absolute().left(px(place.x)).top(px(place.y)).w(px(place.w)).h(px(place.h));
@@ -845,6 +882,7 @@ impl Live {
                 .items_center()
                 .justify_center()
                 .rounded(px(10.))
+                .when(apart, |d| d.ml(px(10.)))
                 .when(on, |d| d.bg(night::ink()))
                 .when(!on, |d| d.hover(|s| s.bg(night::raised())))
                 .child(div().relative().w(px(26.)).h(px(16.)).children(windows))
@@ -888,6 +926,11 @@ impl Live {
             }))
     }
 
+    /// What is left of the windows: the groups and their channels, or the matches.
+    fn side_width(&self) -> f32 {
+        if self.sport_on { MATCHES } else { GROUPS }
+    }
+
     /// The windows, in the page or over the whole screen.
     pub(super) fn multi_tiles(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let view = window.viewport_size();
@@ -895,7 +938,7 @@ impl Live {
         let full = self.multi.full;
         let (w, h, gap) = match full {
             true => (vw, vh, SEAM),
-            false => (vw - MENU - GROUPS - 2. * EDGE, vh - ABOVE - EDGE, GAP),
+            false => (vw - MENU - self.side_width() - 2. * EDGE, vh - ABOVE - EDGE, GAP),
         };
         let places = self.multi.layout.places(w, h, gap);
         let up = self.multi.moved.is_some_and(|at| at.elapsed() < CALM);
@@ -937,6 +980,8 @@ impl Live {
     fn free_tile(&self, k: usize, place: Place, cx: &mut Context<Self>) -> AnyElement {
         let aimed = self.multi.aim == Some(k);
         let (title, below) = match aimed {
+            true if self.sport_on => ("Choose a match on the left", "Or drag one here"),
+            false if self.sport_on => ("Add a match", "Or drag one here from the list"),
             true if self.multi.listing => ("Choose a channel on the left", "Or search for it above"),
             true => ("Choose a group on the left", "Or search for a channel above"),
             false => ("Add a channel", "Or drag one here from the list"),
@@ -1308,7 +1353,7 @@ fn is_of<'a>(kept: &KeptChannel, here: i64, lists: impl Iterator<Item = (i64, &'
 struct Moved(usize);
 
 /// A channel that is dragged to a window.
-struct Chosen(usize);
+pub(super) struct Chosen(pub usize);
 
 #[cfg(test)]
 mod tests {

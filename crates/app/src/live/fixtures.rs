@@ -24,6 +24,8 @@ use ui::{icon, night};
 
 use super::games::{self, Filter, Phase, Row, Shows, Side, Where, both_scores, new_scores};
 use super::look::{action, logo, press, square};
+use super::multi::Chosen;
+use super::order::Ghost;
 use super::{EDGE, GAP, Live, MENU, Trouble, teams};
 
 /// The source is asked again this often. It decides by itself what can have changed.
@@ -36,6 +38,18 @@ const NEXT: usize = 5;
 const CARD_H: f32 = 152.;
 const LINE_H: f32 = 62.;
 const CHIP_H: f32 = 36.;
+/// The matches beside the windows of the multiview.
+pub(super) const MATCHES: f32 = 292.;
+/// Channels of one match offered there.
+const OFFERED: usize = 30;
+
+/// A line of the matches beside the multiview. The numbers are places in `games`, and among the channels of the match.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Line {
+    Title(&'static str),
+    Game(usize),
+    Channel(usize, usize),
+}
 
 fn on_now() -> Rgba {
     night::live_ink()
@@ -61,6 +75,10 @@ pub struct Fixtures {
     found: HashMap<(Date, String), Shows>,
     /// Channels that show the same are open under this one.
     open: Option<usize>,
+    /// The match whose channels are listed beside the multiview.
+    spread: Option<String>,
+    lines: Vec<Line>,
+    side: ListState,
     hides: bool,
     /// Scores that have just changed: what was there, and since when.
     changed: HashMap<(String, Side), (String, Instant)>,
@@ -169,6 +187,7 @@ fn bold(size: f32) -> Div {
 /// One of several choices.
 fn chip(id: impl Into<gpui::ElementId>, label: SharedString, picture: Option<AnyElement>, on: bool) -> Stateful<Div> {
     press(id, label.clone())
+        .flex_none()
         .h(px(CHIP_H))
         .px(px(14.))
         .flex()
@@ -199,6 +218,9 @@ impl Fixtures {
             picked: None,
             found: HashMap::new(),
             open: None,
+            spread: None,
+            lines: Vec::new(),
+            side: ListState::new(0, ListAlignment::Top, px(400.)),
             hides: false,
             changed: HashMap::new(),
             ready: false,
@@ -259,6 +281,51 @@ impl Fixtures {
 
     fn shows(&self, game: &Match) -> Option<&Shows> {
         self.found.get(&(self.ahead(game).unwrap_or(self.day), game.fixture.id.clone()))
+    }
+
+    /// Every channel of a match, the best one first.
+    fn places(&self, game: &Match) -> impl Iterator<Item = &Where> {
+        let shows = self.shows(game).map(Vec::as_slice).unwrap_or_default();
+        // The best one of each station, then their copies.
+        let (first, rest) = (shows.iter().filter_map(|s| s.first()), shows.iter().flat_map(|s| s.iter().skip(1)));
+        first.chain(rest).take(OFFERED)
+    }
+
+    /// Whether `channel` shows this match now, or shows it next: it can have several in a day.
+    fn is_next_on(&self, game: &Match, channel: usize, now: Timestamp) -> bool {
+        let turn = |m: &Match| match games::phase(m, now) {
+            Phase::Live => Some(None),
+            Phase::Next => Some(Some(m.fixture.start)),
+            Phase::Over => None,
+        };
+        let Some(own) = turn(game) else { return false };
+        let of_day = self.games.iter().take(self.of_day);
+        let mut others = of_day.filter(|m| turn(m).is_some_and(|turn| turn < own));
+        !others.any(|m| self.places(m).any(|place| place.channel == channel))
+    }
+
+    /// What can be watched today, for the list beside the multiview.
+    fn to_pick(&self) -> Vec<Line> {
+        let mut lines = Vec::new();
+        for row in &self.rows {
+            let games = match row {
+                Row::Title("Coming up" | "Finished") => break,
+                Row::Title(title) => {
+                    lines.push(Line::Title(title));
+                    continue;
+                }
+                Row::Live(a, b) => [Some(*a), *b],
+                Row::Game(k) => [Some(*k), None],
+            };
+            for k in games.into_iter().flatten() {
+                lines.push(Line::Game(k));
+                let game = &self.games[k];
+                if self.spread.as_ref() == Some(&game.fixture.id) {
+                    lines.extend((0..self.places(game).count()).map(|at| Line::Channel(k, at)));
+                }
+            }
+        }
+        lines
     }
 
     /// The channels of the match on screen, to go from one to the next.
@@ -418,7 +485,7 @@ impl Live {
         // The match on screen first when it is of another day, then all those of the day.
         let current = sport.current().filter(|m| sport.shows(m).is_none());
         let later = current.and_then(|m| Some((sport.ahead(m)?, m.clone())));
-        let (day, hours, games) = match later {
+        let (day, hours, games) = match later.filter(|_| !self.multi.on) {
             Some((day, game)) => {
                 let (from, long) = (game.fixture.start, game.fixture.length.min(SignedDuration::from_hours(24)));
                 (day, Hours { from, to: from + long }, vec![game])
@@ -489,6 +556,7 @@ impl Live {
         (self.sport.filter, self.sport.picked, self.sport.open) = (filter, None, None);
         self.sport.arrange();
         self.sport.scroll.scroll_to(gpui::ListOffset::default());
+        self.sport.side.scroll_to(gpui::ListOffset::default());
         self.find_channels(cx);
         cx.notify();
     }
@@ -553,7 +621,7 @@ impl Live {
             .flex()
             .flex_col()
             .gap(px(12.))
-            .child(self.sport_head(cx))
+            .child(self.sport_head(window, cx))
             .child(self.sport_chips(window, cx))
             .children(empty)
             .child(rows.flex_1().min_h_0());
@@ -577,7 +645,7 @@ impl Live {
             .into_any_element()
     }
 
-    fn sport_head(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn sport_head(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let first = today();
         let days = (0..DAYS).filter_map(|k| first.checked_add(k.days()).ok()).enumerate().map(|(k, day)| {
             let label = if k == 0 { "Today".to_owned() } else { day.strftime("%a %-d").to_string() };
@@ -626,9 +694,11 @@ impl Live {
                         cx.notify();
                     })),
             )
+            .children(self.list_ready().then(|| self.views(window, cx)))
     }
 
-    fn sport_chips(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    /// What the matches are filtered with.
+    fn chips(&self, window: &Window, cx: &mut Context<Self>) -> Vec<Stateful<Div>> {
         let sport = &self.sport;
         let art = |dark: &Option<String>, light: &Option<String>| dark.clone().or_else(|| light.clone()).map(Art::Web);
         let of_league = |l: &League| {
@@ -659,7 +729,11 @@ impl Live {
             chip(("filter", k), label, logo(art.as_ref(), 18., 18., window, cx), on)
                 .on_click(cx.listener(move |this, _, _, cx| this.choose_filter(filter.clone(), cx)))
         });
-        let chips: Vec<_> = chips.collect();
+        chips.collect()
+    }
+
+    fn sport_chips(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let chips = self.chips(window, cx);
         div()
             .flex_none()
             .px(px(EDGE))
@@ -1094,11 +1168,257 @@ impl Live {
                         .child(div().medium(12.5).font_weight(FontWeight::BOLD).text_color(color).child(word)),
                 )
                 .children(more)
+                .child(
+                    press(gpui::ElementId::Name(format!("beside-{k}-{at}").into()), "Add to Multiview")
+                        .size(px(36.))
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(10.))
+                        .hover(|s| s.bg(night::control()))
+                        .child(icon("multi", 18., night::muted()))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            cx.stop_propagation();
+                            window.focus(&this.focus, cx);
+                            this.put_beside(to, cx);
+                        })),
+                )
                 .child(icon("play", 18., night::ink()))
                 .on_click(cx.listener(move |this, _, window, cx| this.watch(to, window, cx)));
             Some(row.into_any_element())
         });
         rows.collect()
+    }
+
+    // ---- beside the multiview --------------------------------------------------------------
+
+    /// The multiview is for what is on: the list beside it has the matches of today.
+    pub(super) fn matches_to_pick(&mut self, cx: &mut Context<Self>) {
+        self.sport.spread = None;
+        self.sport.side.scroll_to(gpui::ListOffset::default());
+        self.choose_day(today(), cx);
+    }
+
+    /// Gives a match a window, with its best channel. One that has a window already is heard.
+    fn seat_match(&mut self, at: usize, cx: &mut Context<Self>) {
+        let Some(game) = self.sport.games.get(at) else { return };
+        let mut places = self.sport.places(game).map(|place| place.channel);
+        let best = places.next();
+        let channel = best.into_iter().chain(places).find(|channel| self.is_seated(*channel)).or(best);
+        match channel {
+            Some(channel) => self.seat_channel(channel, cx),
+            None if self.sport.shows(game).is_none() => {
+                self.say_in_multi("Still looking through your channels for this match", cx);
+            }
+            None => self.say_in_multi("No channel of yours lists this match", cx),
+        }
+    }
+
+    /// Over the multiview, where the page of the channels has its search.
+    pub(super) fn sport_bar(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let chips = self.chips(window, cx);
+        div()
+            .flex_none()
+            .h(px(72.))
+            .px(px(EDGE))
+            .flex()
+            .items_center()
+            .gap(px(16.))
+            .child(div().id("filters").flex_1().min_w_0().flex().gap(px(8.)).overflow_x_scroll().children(chips))
+            .child(self.views(window, cx))
+    }
+
+    pub(super) fn matches_column(&mut self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let lines = self.sport.to_pick();
+        if lines != self.sport.lines {
+            let top = self.sport.side.logical_scroll_top();
+            self.sport.side.reset(lines.len());
+            self.sport.side.scroll_to(top);
+            self.sport.lines = lines;
+        }
+        let empty = self.sport.lines.is_empty().then(|| {
+            let text = match self.sport.filter {
+                _ if !self.sport.ready || self.sport.asking => "Looking for matches…",
+                Filter::All => "No more matches today.",
+                _ => "Nothing more today for what you follow. Press All to see every match.",
+            };
+            div().px(px(8.)).body(14.).text_color(night::muted()).child(text)
+        });
+        let rows = list(
+            self.sport.side.clone(),
+            cx.processor(|this: &mut Self, k: usize, window, cx| match this.sport.lines.get(k).copied() {
+                Some(Line::Title(title)) => bold(15.)
+                    .px(px(6.))
+                    .pt(px(if k == 0 { 0. } else { 10. }))
+                    .pb(px(8.))
+                    .child(title)
+                    .into_any_element(),
+                Some(Line::Game(at)) => this.match_to_pick(at, window, cx),
+                Some(Line::Channel(game, at)) => this.channel_to_pick(game, at, window, cx),
+                None => div().into_any_element(),
+            }),
+        );
+        div()
+            .w(px(MATCHES))
+            .h_full()
+            .flex_none()
+            .pt(px(20.))
+            .px(px(10.))
+            .flex()
+            .flex_col()
+            .border_r_1()
+            .border_color(night::line())
+            .child(bold(28.).flex_none().px(px(6.)).pb(px(14.)).child("Sport"))
+            .children(empty)
+            .child(rows.flex_1().min_h_0())
+    }
+
+    fn match_to_pick(&self, at: usize, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let Some(game) = self.sport.games.get(at) else { return div().into_any_element() };
+        let (now, hides) = (Timestamp::now(), self.sport.hides);
+        let live = games::phase(game, now) == Phase::Live;
+        let places: Vec<_> = self.sport.places(game).collect();
+        let here = |channel| self.is_seated(channel) && self.sport.is_next_on(game, channel, now);
+        let seated = places.iter().find(|place| here(place.channel));
+        let side = |team: &Team, score: &Option<String>| {
+            let score = score.clone().filter(|s| live && !hides && !s.is_empty() && game.state != State::Planned);
+            let name = div().flex_1().min_w_0().truncate().medium(14.).font_weight(FontWeight::SEMIBOLD);
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .child(badge(team, 20., window, cx))
+                .child(name.child(team.name.clone()))
+                // Cricket writes sentences.
+                .children(score.map(|s| bold(if s.len() > 6 { 12. } else { 14. }).max_w(px(110.)).truncate().child(s)))
+        };
+        let best = seated.or(places.first()).and_then(|place| self.list.channels.get(place.channel));
+        let words: SharedString = match best {
+            Some(channel) => channel.name.clone(),
+            None if self.sport.shows(game).is_none() => "Looking for its channels…".into(),
+            None => "No channel of yours".into(),
+        };
+        let open = self.sport.spread.as_ref() == Some(&game.fixture.id);
+        let id = game.fixture.id.clone();
+        let more = (places.len() > 1).then(|| {
+            let label = if open { "Fewer".to_owned() } else { format!("+{}", places.len() - 1) };
+            press(("pick-more", at), "Other channels with this match")
+                .flex_none()
+                .h(px(26.))
+                .px(px(8.))
+                .flex()
+                .items_center()
+                .rounded(px(8.))
+                .bg(night::control())
+                .hover(|s| s.bg(night::line()))
+                .medium(12.5)
+                .text_color(night::ink())
+                .child(label)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    let same = this.sport.spread.as_ref() == Some(&id);
+                    this.sport.spread = (!same).then(|| id.clone());
+                    cx.notify();
+                }))
+        });
+        let name = SharedString::from(format!("{} v {}", game.home.name, game.away.name));
+        let card = press(("pick", at), name.clone())
+            .w_full()
+            .p(px(10.))
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .rounded(px(14.))
+            .bg(night::card())
+            .border_2()
+            .border_color(if seated.is_some() { night::accent() } else { night::card() })
+            .when(self.sport.shows(game).is_some_and(Vec::is_empty), |d| d.opacity(0.55))
+            .hover(|s| s.bg(night::raised()))
+            .child(
+                div()
+                    .flex()
+                    .justify_between()
+                    .gap(px(8.))
+                    .body(12.5)
+                    .text_color(night::faint())
+                    .child(div().min_w_0().truncate().child(games::short(&game.league).to_owned()))
+                    .child(
+                        div()
+                            .flex_none()
+                            .max_w(px(130.))
+                            .truncate()
+                            .font_weight(FontWeight::BOLD)
+                            .when(live, |d| d.text_color(on_now()))
+                            .child(when(game, now, hides)),
+                    ),
+            )
+            .child(side(&game.home, &game.home_score))
+            .child(side(&game.away, &game.away_score))
+            .child(
+                div()
+                    .h(px(26.))
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .body(12.5)
+                    .text_color(night::muted())
+                    .children(seated.map(|_| icon("check", 15., night::ink())))
+                    .child(div().flex_1().min_w_0().truncate().child(words))
+                    .children(more),
+            )
+            .on_click(cx.listener(move |this, _, window, cx| {
+                window.focus(&this.focus, cx);
+                this.seat_match(at, cx);
+            }));
+        let card = match seated.or(places.first()) {
+            Some(place) => {
+                let art = self.list.channels.get(place.channel).and_then(|c| c.logo.clone());
+                card.on_drag(Chosen(place.channel), move |_, offset, window, cx| {
+                    let start = window.mouse_position();
+                    cx.new(|_| Ghost::new(name.clone(), art.clone(), start, offset))
+                })
+            }
+            None => card,
+        };
+        div().w_full().pb(px(8.)).child(card).into_any_element()
+    }
+
+    /// One of the channels of a match, for who wants another than the best.
+    fn channel_to_pick(&self, game: usize, at: usize, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let place = self.sport.games.get(game).and_then(|game| self.sport.places(game).nth(at));
+        let Some((place, item)) = place.and_then(|p| Some((p, self.list.channels.get(p.channel)?))) else {
+            return div().into_any_element();
+        };
+        let channel = place.channel;
+        let picture = logo(item.logo.as_ref(), 26., 22., window, cx);
+        let glyph = picture.is_none().then(|| icon("live", 16., night::faint()));
+        let (color, word) = if place.sure { (night::good(), "Sure") } else { (night::warning(), "Likely") };
+        let (name, art) = (item.name.clone(), item.logo.clone());
+        let row = press(gpui::ElementId::Name(format!("pick-{game}-{at}").into()), item.name.clone())
+            .ml(px(10.))
+            .h(px(40.))
+            .px(px(8.))
+            .flex()
+            .items_center()
+            .gap(px(9.))
+            .rounded(px(10.))
+            .hover(|s| s.bg(night::raised()))
+            .child(div().w(px(28.)).flex_none().flex().justify_center().children(picture).children(glyph))
+            .child(div().flex_1().min_w_0().truncate().medium(13.5).text_color(night::ink()).child(item.name.clone()))
+            .child(match self.is_seated(channel) {
+                true => icon("check", 15., night::ink()).into_any_element(),
+                false => div().flex_none().body(12.).text_color(color).child(word).into_any_element(),
+            })
+            .on_click(cx.listener(move |this, _, window, cx| {
+                window.focus(&this.focus, cx);
+                this.seat_channel(channel, cx);
+            }))
+            .on_drag(Chosen(channel), move |_, offset, window, cx| {
+                let start = window.mouse_position();
+                cx.new(|_| Ghost::new(name.clone(), art.clone(), start, offset))
+            });
+        div().w_full().pb(px(4.)).child(row).into_any_element()
     }
 
     /// Back from the teams, or away from the page. Returns whether there was something to leave.
@@ -1118,5 +1438,55 @@ impl Live {
             .on_click(cx.listener(|this, _, window, cx| {
                 this.sport_back(window, cx);
             }))
+    }
+}
+
+#[cfg(test)]
+impl Live {
+    /// Whether the list beside the multiview marks a match as in a window.
+    pub fn marks(&self, at: usize) -> bool {
+        let game = &self.sport.games[at];
+        let mut channels = self.sport.places(game).map(|place| place.channel);
+        channels.any(|c| self.is_seated(c) && self.sport.is_next_on(game, c, Timestamp::now()))
+    }
+
+    /// The page with matches, each with the channels that show it. The first two are on now, the others come after one
+    /// another. Nothing is asked from the source.
+    pub fn open_sport_with(&mut self, games: &[(&str, &str, &[usize])], cx: &mut Context<Self>) {
+        let now = Timestamp::now();
+        let games = games.iter().enumerate().map(|(k, (home, away, channels))| {
+            let later = k.saturating_sub(1) as i64;
+            let team = |name: &str| Team { id: name.into(), name: name.into(), ..Team::default() };
+            let game = Match {
+                fixture: sport::Fixture {
+                    id: format!("{home} v {away}"),
+                    espn: None,
+                    league: Vec::new(),
+                    home: sport::Team { name: (*home).into(), aliases: Vec::new(), nicknames: Vec::new(), code: None },
+                    away: sport::Team { name: (*away).into(), aliases: Vec::new(), nicknames: Vec::new(), code: None },
+                    start: now + SignedDuration::from_hours(later),
+                    length: SignedDuration::from_hours(2),
+                },
+                league: League::default(),
+                home: team(home),
+                away: team(away),
+                timed: true,
+                stage: None,
+                state: if later == 0 { State::Live } else { State::Planned },
+                detail: None,
+                home_score: None,
+                away_score: None,
+            };
+            let of = |channel: &usize| vec![Where { channel: *channel, sure: true, why: "".into() }];
+            self.sport.found.insert((today(), game.fixture.id.clone()), channels.iter().map(of).collect());
+            game
+        });
+        let games: Vec<_> = games.collect();
+        let sport = &mut self.sport;
+        (sport.day, sport.of_day, sport.games, sport.filter) = (today(), games.len(), Arc::new(games), Filter::All);
+        (sport.ready, sport.asked) = (true, Some(Instant::now()));
+        sport.arrange();
+        self.sport_on = true;
+        cx.notify();
     }
 }

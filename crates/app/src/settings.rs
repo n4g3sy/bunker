@@ -75,6 +75,8 @@ pub struct Settings {
     pub small: bool,
     /// Where that window was left.
     pub small_place: Small,
+    /// The screen it was left on. Empty: that of Bunker.
+    pub small_screen: String,
     /// The browser whose YouTube sign-in yt-dlp may use for trailers, as yt-dlp names it. None keeps it out.
     pub trailers: Option<String>,
     /// The film covers the window rather than showing black bars.
@@ -136,6 +138,7 @@ impl Default for Settings {
             animate: true,
             small: true,
             small_place: Small::default(),
+            small_screen: String::new(),
             trailers: None,
             fill: false,
             output: None,
