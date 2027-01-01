@@ -3,16 +3,20 @@
 //! The window only paints the picture of the player there is: nothing is opened a second time. Where the desktop lets an
 //! app put something over everything (layer shell: KDE, COSMIC, Hyprland, Sway and others), that is what it is, and it
 //! is moved and sized here. GNOME does not: it is a window like others there, and the user keeps it on top from its menu.
+//!
+//! A layer-shell window cannot leave its screen. When the hand takes it to another one, a second window opens there and
+//! the first, which the desktop tells of the pointer until the button is up, turns invisible. Then only the second stays.
 
 use std::time::{Duration, Instant};
 
 use gpui::layer_shell::{Anchor, KeyboardInteractivity, Layer, LayerShellOptions};
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, AnyWindowHandle, App, Bounds, Context, CursorStyle, DispatchPhase, Edges, FocusHandle, KeyDownEvent,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ResizeEdge, Size, Subscription, Task,
-    TitlebarOptions, WeakEntity, Window, WindowBackgroundAppearance, WindowBounds, WindowDecorations, WindowKind,
-    WindowOptions, WindowVisibility, canvas, div, linear_color_stop, linear_gradient, px, size,
+    AnyElement, AnyWindowHandle, App, Bounds, Context, CursorStyle, DispatchPhase, DisplayId, Edges, FocusHandle,
+    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ResizeEdge, Size,
+    Subscription, Task, TitlebarOptions, WeakEntity, Window, WindowBackgroundAppearance, WindowBounds,
+    WindowDecorations, WindowHandle, WindowKind, WindowOptions, WindowVisibility, canvas, div, linear_color_stop,
+    linear_gradient, point, px, size,
 };
 use ui::anim::use_spring;
 use ui::night::film;
@@ -74,7 +78,39 @@ pub(super) struct Small {
     live: bool,
     /// Of the picture, in pixels of the screen, and its height in pixels of the layout.
     size: Option<((u32, u32), f32)>,
+    opened: Instant,
     _open: Task<()>,
+}
+
+/// A screen, where it is among the others.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Room {
+    id: DisplayId,
+    at: Bounds<Pixels>,
+}
+
+fn rooms(cx: &App) -> Vec<Room> {
+    let rooms = cx.displays().into_iter().map(|d| Room { id: d.id(), at: d.bounds() });
+    rooms.filter(|room| room.at.size.width > px(0.) && room.at.size.height > px(0.)).collect()
+}
+
+/// What a screen is called from one day to the next.
+fn name_of(id: DisplayId, cx: &App) -> Option<String> {
+    Some(cx.displays().into_iter().find(|d| d.id() == id)?.uuid().ok()?.to_string())
+}
+
+/// Where a pointer gets to: like that of the desktop, it stays on the screens.
+fn walk(to: Point<Pixels>, rooms: &[Room]) -> Option<(Point<Pixels>, Room)> {
+    let near = |room: &Room| {
+        let end = room.at.bottom_right() - point(px(1.), px(1.));
+        point(to.x.clamp(room.at.left(), end.x), to.y.clamp(room.at.top(), end.y))
+    };
+    let far = |p: Point<Pixels>| (f32::from(p.x - to.x)).hypot(f32::from(p.y - to.y));
+    let inside = rooms.iter().find(|room| room.at.contains(&to)).map(|room| (to, *room));
+    inside.or_else(|| {
+        let all = rooms.iter().map(|room| (near(room), *room));
+        all.min_by(|a, b| far(a.0).total_cmp(&far(b.0)))
+    })
 }
 
 impl Screen {
@@ -127,21 +163,44 @@ impl Screen {
             return;
         }
         let Some(seen) = self.to_show(live, cx) else { return };
-        let main = window.window_handle();
-        let display = window.display(cx);
-        let room = display.as_ref().map(|d| d.bounds().size);
-        let place = settle(self.settings.small_place, seen.aspect, room);
-        let display = display.map(|d| d.id());
-        let (screen, aspect) = (cx.weak_entity(), seen.aspect);
+        let open = self.open_window(seen.aspect, Duration::ZERO, window, cx);
+        self.small = Some(Small { window: None, auto, live, size: None, opened: Instant::now(), _open: open });
+        if live && let Some(live) = self.live.clone() {
+            live.update(cx, |live, cx| live.set_small(true, window, cx));
+        } else if !auto {
+            self.shrink_film(window, cx);
+        }
+        cx.notify();
+    }
+
+    /// Opens the window on the screen where it was left, or else on that of Bunker, or else on any.
+    fn open_window(&self, aspect: f32, wait: Duration, window: &Window, cx: &mut Context<Self>) -> Task<()> {
+        let (screen, main) = (cx.weak_entity(), window.window_handle());
         // One that is over everything is moved by Bunker, which must know how far the pointer goes.
         let movable = window.pointer_travel().is_some();
-        let open = cx.spawn_in(window, async move |this, cx| {
+        cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(wait).await;
+            // A desktop may have no screen for a while, when they sleep.
+            while movable && cx.update(|_, cx| cx.displays().is_empty()).unwrap_or(false) {
+                cx.background_executor().timer(Duration::from_secs(1)).await;
+            }
+            let found = this.update_in(cx, |this, window, cx| {
+                let rooms = rooms(cx);
+                let left = &this.settings.small_screen;
+                let here = window.display(cx).map(|d| d.id());
+                let room = (rooms.iter().find(|r| !left.is_empty() && name_of(r.id, cx).as_ref() == Some(left)))
+                    .or_else(|| rooms.iter().find(|r| Some(r.id) == here))
+                    .or(rooms.first())
+                    .copied();
+                (settle(this.settings.small_place, aspect, room.map(|r| r.at.size)), room)
+            });
+            let Ok((place, room)) = found else { return };
             let mut opened = None;
             for layer in [true, false].into_iter().filter(|layer| !layer || movable) {
-                let (screen, options) = (screen.clone(), options(layer, place, aspect, display));
+                let screen = screen.clone();
                 let made = cx.update(|_, cx| {
-                    cx.open_window(options, move |window, cx| {
-                        cx.new(|cx| Pip::new(screen, main, layer, place, aspect, window, cx))
+                    cx.open_window(options(layer, place, aspect, room.map(|r| r.id)), move |window, cx| {
+                        cx.new(|cx| Pip::new(screen, main, layer, (place, room), aspect, window, cx))
                     })
                 });
                 let Ok(made) = made else { return };
@@ -154,7 +213,7 @@ impl Screen {
                 }
             }
             _ = this.update_in(cx, |this, window, cx| match (opened, &mut this.small) {
-                (Some(opened), Some(small)) => small.window = Some(opened.into()),
+                (Some(opened), Some(small)) => (small.window, small.opened) = (Some(opened.into()), Instant::now()),
                 (Some(opened), None) => close(opened.into(), cx),
                 (None, _) => {
                     this.small_back(window, cx);
@@ -162,14 +221,27 @@ impl Screen {
                     this.complain(text, cx);
                 }
             });
-        });
-        self.small = Some(Small { window: None, auto, live, size: None, _open: open });
-        if live && let Some(live) = self.live.clone() {
-            live.update(cx, |live, cx| live.set_small(true, window, cx));
-        } else if !auto {
-            self.shrink_film(window, cx);
+        })
+    }
+
+    /// The desktop closed the window `gone`. One that is over everything has no button for that: its screen went away,
+    /// and it opens on another.
+    fn small_gone(&mut self, gone: AnyWindowHandle, layer: bool, window: &mut Window, cx: &mut Context<Self>) {
+        // It was replaced, or it is Bunker that closed it.
+        if !self.small.as_ref().is_some_and(|small| small.window.is_none_or(|w| w == gone)) {
+            return;
         }
-        cx.notify();
+        let aspect = self.to_show(self.small_channel(), cx).map(|seen| seen.aspect);
+        match (aspect, &self.small) {
+            (Some(aspect), Some(small)) if layer && small.opened.elapsed() > Duration::from_secs(1) => {
+                // The other screens may be moving too.
+                let open = self.open_window(aspect, Duration::from_millis(400), window, cx);
+                if let Some(small) = &mut self.small {
+                    (small.window, small._open) = (None, open);
+                }
+            }
+            _ => self.small_close(window, cx),
+        }
     }
 
     /// The small window goes, and Bunker has the picture again. Nothing stops.
@@ -273,8 +345,11 @@ impl Screen {
         }
     }
 
-    fn small_placed(&mut self, place: settings::Small, cx: &mut Context<Self>) {
+    fn small_placed(&mut self, (place, room): (settings::Small, Option<Room>), cx: &mut Context<Self>) {
         self.settings.small_place = place;
+        if let Some(name) = room.and_then(|room| name_of(room.id, cx)) {
+            self.settings.small_screen = name;
+        }
         self.save_settings(cx);
     }
 }
@@ -284,7 +359,7 @@ fn close(window: AnyWindowHandle, cx: &mut App) {
     cx.defer(move |cx| _ = window.update(cx, |_, window, _| window.remove_window()));
 }
 
-fn options(layer: bool, place: settings::Small, aspect: f32, display: Option<gpui::DisplayId>) -> WindowOptions {
+fn options(layer: bool, place: settings::Small, aspect: f32, display: Option<DisplayId>) -> WindowOptions {
     let bounds = Bounds::new(Point::default(), extent(place, aspect));
     WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -329,6 +404,19 @@ fn settle(place: settings::Small, aspect: f32, room: Option<Size<Pixels>>) -> se
         right: sane(place.right, 0., (w - width).min(1e5)).round(),
         bottom: sane(place.bottom, 0., (h - tall).min(1e5)).round(),
     }
+}
+
+/// The place on a screen of a window that the hand has by this point of it.
+fn carried(start: settings::Small, aspect: f32, grab: (f32, f32), at: Point<Pixels>, room: Room) -> settings::Small {
+    // As wide as when it was taken, where there is room.
+    let size = extent(settle(start, aspect, Some(room.at.size)), aspect);
+    let end = room.at.bottom_right() - at;
+    let place = settings::Small {
+        width: size.width.into(),
+        right: f32::from(end.x) - f32::from(size.width) * (1. - grab.0),
+        bottom: f32::from(end.y) - f32::from(size.height) * (1. - grab.1),
+    };
+    settle(place, aspect, Some(room.at.size))
 }
 
 /// The edges of the window that the hand has. None of them moves it.
@@ -397,6 +485,20 @@ struct Hold {
     from: Point<Pixels>,
     start: settings::Small,
     moving: bool,
+    /// Where the pointer is among the screens, and what `hand` said then.
+    at: Point<Pixels>,
+    last: Point<Pixels>,
+    /// The point of the window that the pointer has, as a share of its size.
+    grab: (f32, f32),
+}
+
+/// The window on another screen, while the hand has this one.
+struct Guest {
+    room: Room,
+    place: settings::Small,
+    /// None while it opens.
+    window: Option<WindowHandle<Pip>>,
+    _open: Task<()>,
 }
 
 pub struct Pip {
@@ -405,8 +507,13 @@ pub struct Pip {
     /// It is over everything, and Bunker moves it. Otherwise the desktop does.
     layer: bool,
     place: settings::Small,
+    /// Its screen. Unknown where the desktop places it.
+    room: Option<Room>,
     aspect: f32,
     hold: Option<Hold>,
+    guest: Option<Guest>,
+    /// The window that the hand has, when it has this one through it.
+    carrier: Option<WindowHandle<Pip>>,
     /// When the window was last put somewhere.
     put: Instant,
     /// When the pointer last moved over it.
@@ -423,21 +530,23 @@ impl Pip {
         screen: WeakEntity<Screen>,
         main: AnyWindowHandle,
         layer: bool,
-        place: settings::Small,
+        (place, room): (settings::Small, Option<Room>),
         aspect: f32,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let focus = cx.focus_handle();
+        let (focus, me) = (cx.focus_handle(), window.window_handle());
         window.focus(&focus, cx);
         let mut subscriptions = vec![
             // Closed by the desktop, or with the screen it was on.
-            cx.on_release(|this: &mut Self, cx| {
-                this.ask(cx, |screen, window, cx| {
-                    if screen.small.is_some() {
-                        screen.small_close(window, cx);
-                    }
-                });
+            cx.on_release(move |this: &mut Self, cx| {
+                if let Some(guest) = this.guest.take().and_then(|guest| guest.window) {
+                    close(guest.into(), cx);
+                }
+                match this.carrier {
+                    Some(carrier) => cx.defer(move |cx| _ = carrier.update(cx, |this, _, cx| this.guest_gone(me, cx))),
+                    None => this.ask(cx, move |screen, window, cx| screen.small_gone(me, layer, window, cx)),
+                }
             }),
         ];
         if let Some(screen) = screen.upgrade() {
@@ -455,8 +564,11 @@ impl Pip {
             main,
             layer,
             place,
+            room,
             aspect,
             hold: None,
+            guest: None,
+            carrier: None,
             put: Instant::now(),
             moved: Instant::now(),
             told: None,
@@ -498,7 +610,20 @@ impl Pip {
         {
             return window.start_window_resize(edge);
         }
-        self.hold = Some(Hold { grip, from: self.hand(event.position, window), start: self.place, moving: false });
+        let (from, view) = (self.hand(event.position, window), window.viewport_size());
+        let corner = self.room.map_or(Point::default(), |room| {
+            let size = extent(self.place, self.aspect);
+            room.at.bottom_right() - point(px(self.place.right) + size.width, px(self.place.bottom) + size.height)
+        });
+        self.hold = Some(Hold {
+            grip,
+            from,
+            start: self.place,
+            moving: false,
+            at: corner + event.position,
+            last: from,
+            grab: (event.position.x / view.width, event.position.y / view.height),
+        });
         cx.notify();
     }
 
@@ -529,16 +654,130 @@ impl Pip {
     }
 
     /// The window goes where the hand is.
-    fn go_along(&mut self, window: &Window, cx: &App) {
-        let Some(hold) = &self.hold else { return };
-        let by = self.hand(hold.from, window) - hold.from;
-        let mut place = hold.grip.follow(hold.start, self.aspect, (by.x.into(), by.y.into()));
-        if hold.grip == Grip::default() {
-            place = settle(place, self.aspect, window.display(cx).map(|d| d.bounds().size));
+    fn go_along(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let now = self.hand(Point::default(), window);
+        let Some(hold) = &mut self.hold else { return };
+        if hold.grip != Grip::default() {
+            let by = now - hold.from;
+            let place = hold.grip.follow(hold.start, self.aspect, (by.x.into(), by.y.into()));
+            if place != self.place {
+                self.put(place, window);
+            }
+            return;
         }
+        let Some((at, room)) = walk(hold.at + now - hold.last, &rooms(cx)) else { return };
+        (hold.at, hold.last) = (at, now);
+        let place = carried(hold.start, self.aspect, hold.grab, at, room);
+        if self.room.is_none_or(|here| here.id == room.id) {
+            if self.guest.take().and_then(|guest| guest.window).is_some_and(|guest| {
+                close(guest.into(), cx);
+                true
+            }) {
+                // It shows again: the film takes the size it has here.
+                self.told = None;
+                cx.notify();
+            }
+            if place != self.place {
+                self.put(place, window);
+            }
+        } else {
+            self.visit(room, place, window, cx);
+        }
+    }
+
+    /// The hand is over another screen, and the window shows there.
+    fn visit(&mut self, room: Room, place: settings::Small, window: &Window, cx: &mut Context<Self>) {
+        self.put = Instant::now();
+        if let Some(guest) = self.guest.as_mut().filter(|guest| guest.room.id == room.id) {
+            guest.place = place;
+            if let Some(guest) = guest.window {
+                _ = guest.update(cx, |guest, window, cx| guest.carry(place, window, cx));
+            }
+            return;
+        }
+        let (screen, main, aspect) = (self.screen.clone(), self.main, self.aspect);
+        let me = window.window_handle().downcast::<Self>();
+        let open = cx.spawn(async move |this, cx| {
+            let made = cx.update(|cx| {
+                cx.open_window(options(true, place, aspect, Some(room.id)), move |window, cx| {
+                    cx.new(|cx| {
+                        let mut guest = Self::new(screen, main, true, (place, Some(room)), aspect, window, cx);
+                        guest.carrier = me;
+                        guest
+                    })
+                })
+            });
+            let made = match made.await {
+                Ok(made) => made,
+                Err(error) => return log::warn!("no small window on that screen: {error}"),
+            };
+            let kept = this.update(cx, |this, cx| {
+                let Some(guest) = this.guest.as_mut().filter(|guest| guest.room.id == room.id) else { return false };
+                guest.window = Some(made);
+                let place = guest.place;
+                _ = made.update(cx, |guest, window, cx| guest.carry(place, window, cx));
+                if this.hold.is_none() {
+                    this.hand_over(cx);
+                }
+                cx.notify();
+                true
+            });
+            if !kept.unwrap_or(false) {
+                cx.update(|cx| close(made.into(), cx));
+            }
+        });
+        // The one of a third screen goes.
+        if let Some(old) = self.guest.replace(Guest { room, place, window: None, _open: open })
+            && let Some(old) = old.window
+        {
+            close(old.into(), cx);
+        }
+        cx.notify();
+    }
+
+    fn carry(&mut self, place: settings::Small, window: &Window, cx: &mut Context<Self>) {
+        self.moved = Instant::now();
         if place != self.place {
             self.put(place, window);
         }
+        cx.notify();
+    }
+
+    /// The screen the hand was over went away: this window shows again, where it was.
+    fn guest_gone(&mut self, gone: AnyWindowHandle, cx: &mut Context<Self>) {
+        if self
+            .guest
+            .as_ref()
+            .and_then(|guest| guest.window)
+            .is_some_and(|window| AnyWindowHandle::from(window) == gone)
+        {
+            (self.guest, self.hold, self.told) = (None, None, None);
+            cx.notify();
+        }
+    }
+
+    /// The button is up over another screen: the window there is the one that stays.
+    fn hand_over(&mut self, cx: &mut Context<Self>) {
+        let Some((room, place, next)) = self.guest.as_ref().and_then(|g| Some((g.room, g.place, g.window?))) else {
+            // Once it is open.
+            return;
+        };
+        self.guest = None;
+        _ = next.update(cx, |next, _, cx| {
+            next.carrier = None;
+            cx.notify();
+        });
+        self.ask(cx, move |screen, _, cx| {
+            let old = screen.small.as_mut().and_then(|small| {
+                small.opened = Instant::now();
+                small.window.replace(next.into())
+            });
+            // All was closed meanwhile.
+            if let Some(old) = old.or(screen.small.is_none().then(|| next.into())) {
+                close(old, cx);
+            }
+            screen.small_placed((place, Some(room)), cx);
+        });
     }
 
     fn put(&mut self, place: settings::Small, window: &Window) {
@@ -549,12 +788,17 @@ impl Pip {
     }
 
     fn let_go(&mut self, window: &Window, cx: &mut Context<Self>) {
-        if self.hold.as_ref().is_some_and(|hold| hold.moving) {
+        let moved = self.hold.as_ref().is_some_and(|hold| hold.moving);
+        if moved {
             self.go_along(window, cx);
-            let place = self.place;
-            self.ask(cx, move |screen, _, cx| screen.small_placed(place, cx));
         }
         self.hold = None;
+        if self.guest.is_some() {
+            self.hand_over(cx);
+        } else if moved {
+            let to = (self.place, self.room);
+            self.ask(cx, move |screen, _, cx| screen.small_placed(to, cx));
+        }
         cx.notify();
     }
 
@@ -759,7 +1003,10 @@ impl Pip {
     }
 
     /// While the hand has the window, it is followed wherever it goes.
-    fn held(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+    fn held(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if let Some(carrier) = self.carrier {
+            return Some(handed(carrier).absolute().inset_0().into_any_element());
+        }
         self.hold.as_ref()?;
         let pip = cx.entity();
         let follow = canvas(
@@ -778,8 +1025,29 @@ impl Pip {
                 });
             },
         );
-        Some(follow.absolute().inset_0())
+        Some(follow.absolute().inset_0().into_any_element())
     }
+}
+
+/// Some desktops tell the window under the pointer, not the one where the button went down.
+fn handed(carrier: WindowHandle<Pip>) -> gpui::Canvas<()> {
+    // Not at once: the carrier will want to move the window that is being told.
+    canvas(
+        |_, _, _| (),
+        move |_, (), window, _| {
+            window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+                if phase == DispatchPhase::Capture {
+                    let event = event.clone();
+                    cx.defer(move |cx| _ = carrier.update(cx, |this, window, cx| this.drag(&event, window, cx)));
+                }
+            });
+            window.on_mouse_event(move |_: &MouseUpEvent, phase, _, cx| {
+                if phase == DispatchPhase::Capture {
+                    cx.defer(move |cx| _ = carrier.update(cx, |this, window, cx| this.let_go(window, cx)));
+                }
+            });
+        },
+    )
 }
 
 impl Render for Pip {
@@ -790,13 +1058,22 @@ impl Render for Pip {
             let live = screen.small_channel();
             Some((screen.to_show(live, cx)?, live))
         });
+        if self.guest.as_ref().is_some_and(|guest| guest.window.is_some()) {
+            return div().id("small").size_full().children(self.held(cx));
+        }
         let root = div().id("small").size_full().relative().rounded(px(RADIUS)).overflow_hidden().bg(gpui::black());
-        let Some((seen, live)) = seen else { return root };
+        let Some((seen, live)) = seen else {
+            // It opened too late.
+            if screen.is_some_and(|screen| screen.read(cx).small.is_none()) {
+                close(window.window_handle(), cx);
+            }
+            return root;
+        };
         self.shape(seen.aspect, window);
         self.measure(window, cx);
         let view = window.viewport_size();
         let near = window.is_window_hovered() && self.moved.elapsed() < CALM;
-        let up = near || !seen.on || self.hold.is_some();
+        let up = near || !seen.on || self.hold.is_some() || self.carrier.is_some();
         let there = use_spring("small-controls", f32::from(up), Tune::FADE, window, cx).clamp(0., 1.);
         let picture = seen.picture.as_ref().map(|(picture, opacity)| {
             let film = stage::film(picture.clone(), stage::Fit::Contain, px(RADIUS));
@@ -867,6 +1144,28 @@ mod tests {
         assert_eq!(corner.follow(at(400., 100., 100.), WIDE, (60., 10.)), at(460., 40., 70.));
         assert_eq!(corner.follow(at(400., 100., 30.), WIDE, (500., 0.)), at(460., 40., 0.), "the screen ends");
         assert_eq!(left.follow(at(400., 20., 20.), WIDE, (900., 0.)).width, NARROWEST);
+    }
+
+    fn room(k: u64, x: f32, y: f32, w: f32, h: f32) -> Room {
+        Room { id: DisplayId::new(k), at: Bounds::new(point(px(x), px(y)), size(px(w), px(h))) }
+    }
+
+    #[test]
+    fn the_hand_goes_from_screen_to_screen() {
+        // A wide one, a small one higher on its right, and one on its left, turned.
+        let all =
+            [room(1, 0., 0., 2560., 1440.), room(2, 2560., -300., 1280., 720.), room(3, -1080., 0., 1080., 1920.)];
+        let to = |x: f32, y: f32| walk(point(px(x), px(y)), &all).map(|(at, room)| (at, u64::from(room.id)));
+        assert_eq!(to(2600., 100.), Some((point(px(2600.), px(100.)), 2)));
+        assert_eq!(to(-10., 1900.), Some((point(px(-10.), px(1900.)), 3)));
+        assert_eq!(to(2570., 1000.), Some((point(px(2559.), px(1000.)), 1)), "nothing is there");
+        assert_eq!(walk(Point::default(), &[]), None);
+        // Held by its middle, it is under the hand, and whole.
+        let start = at(480., 24., 24.);
+        let there = |x: f32, y: f32, k: usize| carried(start, WIDE, (0.5, 0.5), point(px(x), px(y)), all[k]);
+        assert_eq!(there(3200., 60., 1), at(480., 400., 240.));
+        assert_eq!(there(2561., -299., 1), at(480., 800., 480.));
+        assert_eq!(carried(at(1600., 0., 0.), WIDE, (0.5, 0.5), point(px(3200.), px(60.)), all[1]).width, 1152.);
     }
 
     #[test]
