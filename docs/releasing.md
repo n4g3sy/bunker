@@ -16,7 +16,7 @@ The Arch, Debian and Fedora packages do this as root, in `packaging/update/updat
 
 ## Make a release
 
-1. Merge a pull request with the new version: `Cargo.toml`, `Cargo.lock`, `packaging/arch/PKGBUILD`, the `<release>` of `data/*.metainfo.xml`, and `packaging/release.md`, which is the release page.
+1. Merge a pull request with the new version: `Cargo.toml`, `Cargo.lock`, `packaging/arch/PKGBUILD`, the `<release>` of `data/*.metainfo.xml`, and `packaging/release.md`, which is the release page. Keep that one short: what changed, and anything people have to do. The README has the rest.
 2. Run **Actions > Package** on `main` with **Draft a release** ticked.
 3. Download `SHA256SUMS` from the draft, and sign it on the computer that has the key:
 
