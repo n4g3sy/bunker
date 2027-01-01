@@ -150,20 +150,39 @@ jobs:
           bundle: bunker.flatpak
           branch: stable
           artifact-name: bunker-flatpak
+      # The app refuses every update when this does not run, also the one that would repair it.
+      - name: The Flatpak can check a signature
+        run: |
+          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          dbus-run-session flatpak install --user --noninteractive ./bunker.flatpak
+          dbus-run-session flatpak run --command=sh io.github.n4g3sy.Bunker -c '
+            set -e
+            test -s /app/lib/bunker/signers
+            cd "$(mktemp -d)"
+            ssh-keygen -q -t ed25519 -N "" -f key
+            echo test > text
+            ssh-keygen -q -Y sign -f key -n bunker-release text
+            echo "bunker namespaces=\"bunker-release\" $(cat key.pub)" > signers
+            ssh-keygen -Y verify -f signers -I bunker -n bunker-release -s text.sig < text
+            if echo other | ssh-keygen -Y verify -f signers -I bunker -n bunker-release -s text.sig; then
+              echo "a changed text was accepted"
+              exit 1
+            fi'
   draft:
     if: inputs.release && github.ref == 'refs/heads/main'
     needs: [arch, debian, ubuntu, fedora, flatpak]
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      id-token: write
+      attestations: write
+      artifact-metadata: write
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v7
         with:
           path: built
-      - name: Draft the release
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Collect the packages
         run: |
           version=$(packaging/version)
           # The names stay the same from one release to the next: the README links to them.
@@ -174,6 +193,15 @@ jobs:
           mv built/bunker-flatpak/*.flatpak out/bunker.flatpak
           # The version is in what gets signed: an older release cannot pass for this one.
           (cd out && { echo "# Bunker $version"; sha256sum -- *.zst *.deb *.rpm *.flatpak; } > SHA256SUMS)
+      # Somebody who changes the draft cannot change this: it is checked before the release is signed.
+      - uses: actions/attest@v4
+        with:
+          subject-path: out/SHA256SUMS
+      - name: Draft the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(packaging/version)
           # The tag is made when somebody publishes the draft, once it is signed: see docs/releasing.md.
           # A pre-release until Bunker was tried on more graphics cards and distros.
           gh release create "v$version" --draft --prerelease --target "$GITHUB_SHA" --title "Bunker $version" \
