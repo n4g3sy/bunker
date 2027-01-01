@@ -50,7 +50,7 @@ pub async fn refresh(client: &Client, store: &Path, id: i64, window: Window) -> 
     let fresh = download(client, store, &origin, &have).await?;
     let store = store.to_owned();
     blocking(move || match fresh {
-        Fresh::Same => Ok(Refreshed::Same),
+        Fresh::Same => Store::open(&store)?.still(id, &origin, &have).map(|()| Refreshed::Same),
         Fresh::Guide(file, version) => {
             Store::open(&store)?.put_guide_of(id, Some(&origin), reader(file)?, window, &version).map(Refreshed::Guide)
         }

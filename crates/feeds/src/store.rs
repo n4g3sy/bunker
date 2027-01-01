@@ -242,6 +242,14 @@ impl Store {
         self.sources()?.into_iter().find(|s| s.id == id).ok_or(Error::Gone)
     }
 
+    /// The server says that the copy of a source, which is of this `version`, is the latest: it is as good as a new one.
+    pub(crate) fn still(&mut self, id: i64, origin: &Origin, version: &Version) -> Result<()> {
+        let tx = self.0.transaction()?;
+        stamp(&tx, id, Some(origin), version)?;
+        tx.commit()?;
+        Ok(())
+    }
+
     /// Forgets a source with its channels or its programmes.
     pub fn remove(&self, id: i64) -> Result<()> {
         self.0.execute("DELETE FROM source WHERE id = ?1", [id])?;

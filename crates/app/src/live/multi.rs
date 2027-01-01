@@ -10,7 +10,7 @@ use gpui::{
     uniform_list,
 };
 use library::Art;
-use player::{EndReason, LoadRequest, PlayerEvent};
+use player::{EndReason, PlayerEvent};
 use ui::anim::use_spring;
 use ui::spring::Tune;
 use ui::theme::Type;
@@ -20,7 +20,7 @@ use super::fixtures::MATCHES;
 use super::list::{List, Of};
 use super::look::{action, logo, press, square};
 use super::order::Ghost;
-use super::watch::{CALM, Stage, WELL, pause, request, tv_safe};
+use super::watch::{CALM, Held, Stage, WELL, pause, tv_safe};
 use super::{EDGE, GAP, GROUP_H, GROUPS, Live, MENU, Told};
 use crate::desktop::{Now, Remote};
 use crate::engine::Engine;
@@ -169,13 +169,7 @@ impl Layout {
 /// A channel in its window, and its player.
 struct Seat {
     id: u64,
-    channel: usize,
-    playlist: i64,
-    key: Key,
-    /// Kept here: the channel may leave the playlist, or the page show another one.
-    name: SharedString,
-    logo: Option<Art>,
-    request: LoadRequest,
+    held: Held,
     engine: Option<Engine>,
     /// Its player is being made.
     starting: bool,
@@ -252,12 +246,10 @@ impl Multi {
         (self.on, self.full, self.studio, self.aim, self.note) = (false, false, None, None, None);
     }
 
-    /// The playlist was read again: the numbers of its channels changed.
-    pub fn renumber(&mut self, before: &List, now: &List) {
-        for seat in self.seats.iter_mut().flatten() {
-            let old = before.channels.get(seat.channel);
-            seat.channel = old.and_then(|old| now.same(old)).unwrap_or(usize::MAX);
-        }
+    /// The page shows `list`, another playlist or a newer copy of the same one. A window that plays goes on, and takes
+    /// what changed the next time it asks for its channel.
+    pub fn follow(&mut self, playlist: Option<i64>, list: &List) {
+        self.seats.iter_mut().flatten().for_each(|seat| seat.held.follow(playlist, list));
     }
 
     fn shown(&self) -> &[Option<Seat>] {
@@ -273,7 +265,7 @@ impl Multi {
     }
 
     fn window_of(&self, channel: usize) -> Option<usize> {
-        self.shown().iter().position(|seat| seat.as_ref().is_some_and(|s| s.channel == channel))
+        self.shown().iter().position(|seat| seat.as_ref().is_some_and(|s| s.held.channel == channel))
     }
 
     /// The sound follows its channel, and goes to another when that one left.
@@ -342,7 +334,11 @@ impl Live {
 
     /// The channel that plays keeps playing here, and the page asks for another.
     pub(super) fn watch_beside(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(channel) = self.watch.as_ref().map(|w| w.channel) else { return };
+        let Some(channel) = self.watch.as_ref().map(|w| w.held.channel) else { return };
+        // The page may show another playlist than the one of the channel.
+        if self.list.channels.get(channel).is_none() {
+            return;
+        }
         self.stop_watching(window, cx);
         self.put_beside(channel, cx);
     }
@@ -382,7 +378,7 @@ impl Live {
                 continue;
             };
             let key = Key { name: kept.name, guide: kept.guide, nth: kept.nth };
-            if let Some(channel) = self.list.channels.iter().position(|c| c.key() == key) {
+            if let Some(channel) = self.list.find(&key) {
                 self.multi.seats[k] = self.seat(channel);
             }
         }
@@ -390,11 +386,16 @@ impl Live {
 
     fn keep_multi(&mut self, cx: &mut Context<Self>) {
         let channel = |seat: &Seat| KeptChannel {
-            playlist: seat.playlist,
-            list: self.playlists.iter().find(|p| p.id == seat.playlist).map(|p| p.name.to_string()).unwrap_or_default(),
-            name: seat.key.name.clone(),
-            guide: seat.key.guide.clone(),
-            nth: seat.key.nth,
+            playlist: seat.held.playlist,
+            list: self
+                .playlists
+                .iter()
+                .find(|p| p.id == seat.held.playlist)
+                .map(|p| p.name.to_string())
+                .unwrap_or_default(),
+            name: seat.held.key.name.clone(),
+            guide: seat.held.key.guide.clone(),
+            nth: seat.held.key.nth,
         };
         let channels = self.multi.seats.iter().map(|seat| seat.as_ref().map(channel)).collect();
         let kept = Kept { layout: self.multi.layout.id().into(), channels };
@@ -431,16 +432,11 @@ impl Live {
     // ---- the channels --------------------------------------------------------------------
 
     fn seat(&mut self, channel: usize) -> Option<Seat> {
-        let (playlist, item) = self.playlist.zip(self.list.channels.get(channel))?;
+        let held = Held::new(self.playlist?, &self.list, channel)?;
         self.multi.last += 1;
         Some(Seat {
             id: self.multi.last,
-            channel,
-            playlist,
-            key: item.key(),
-            name: item.name.clone(),
-            logo: item.logo.clone(),
-            request: request(item),
+            held,
             engine: None,
             starting: false,
             stage: Stage::Opening,
@@ -642,7 +638,7 @@ impl Live {
         let Some(engine) = &seat.engine else { return };
         seat.since = Instant::now();
         engine.tell(|p| p.set_mute(silent));
-        engine.tell(|p| p.load(&seat.request));
+        engine.tell(|p| p.load(&seat.held.request));
         cx.notify();
     }
 
@@ -653,8 +649,8 @@ impl Live {
             PlayerEvent::Restarted => {
                 log::info!("a channel of the multiview plays after {:?}", seat.since.elapsed());
                 (seat.stage, seat.since) = (Stage::Playing, Instant::now());
-                let channel = seat.channel;
-                self.remember(channel);
+                let (playlist, name) = (seat.held.playlist, seat.held.name.clone());
+                self.remember(playlist, name);
             }
             PlayerEvent::Ended(EndReason::Eof) => self.seat_lost(id, "it ended", cx),
             PlayerEvent::Failed(error) => self.seat_lost(id, &error, cx),
@@ -732,7 +728,7 @@ impl Live {
     /// For the desktop: the channel that is heard.
     pub(super) fn multi_now(&self) -> Option<Now> {
         let seat = self.multi.shown().get(self.multi.sound)?.as_ref()?;
-        Some(Now { title: seat.name.to_string(), length: 0., position: 0., playing: true })
+        Some(Now { title: seat.held.name.to_string(), length: 0., position: 0., playing: true })
     }
 
     pub(super) fn multi_remote(&mut self, remote: Remote, window: &mut Window, cx: &mut Context<Self>) {
@@ -1051,8 +1047,9 @@ impl Live {
         }
         let before = seat.before;
         let picture = seat.engine.as_ref().and_then(|e| e.film()?.picture()).filter(|p| p.sequence() > before);
-        let (id, name, art, stage, tries) = (seat.id, seat.name.clone(), seat.logo.clone(), seat.stage, seat.tries);
-        let programme = self.list.on(seat.channel, &self.on).map(|p| SharedString::from(p.title.clone()));
+        let (id, name, art, stage, tries) =
+            (seat.id, seat.held.name.clone(), seat.held.logo.clone(), seat.stage, seat.tries);
+        let programme = self.list.on(seat.held.channel, &self.on).map(|p| SharedString::from(p.title.clone()));
         let shown = picture.is_some();
         let radius = if full { 0. } else { RADIUS };
         // From one layout to the next, with the picture already at its last size.

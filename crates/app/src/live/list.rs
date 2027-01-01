@@ -162,10 +162,14 @@ impl List {
         Ok(list)
     }
 
-    /// The channel that was `old` in another copy of the playlist.
-    pub fn same(&self, old: &Channel) -> Option<usize> {
-        let same = self.channels.iter().position(|c| c.address == old.address);
-        same.or_else(|| self.channels.iter().position(|c| c.name == old.name))
+    pub fn find(&self, key: &Key) -> Option<usize> {
+        let is = |c: &Channel| c.name.as_ref() == key.name && c.guide == key.guide && c.nth == key.nth;
+        self.channels.iter().position(is)
+    }
+
+    /// The channel at this address.
+    pub fn at(&self, address: &str) -> Option<usize> {
+        self.channels.iter().position(|c| c.address.reveal() == address)
     }
 
     /// The channels that have a star, when `keys` do.
