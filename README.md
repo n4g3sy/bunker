@@ -39,7 +39,7 @@ Multiview shows up to four channels at once, with the sound of the one you choos
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="brand/banners/sport-night.svg"><img src="brand/banners/sport-day.svg" width="100%" alt="Sport: find the channel with your match"></picture>
 
-Follow your teams and leagues to see their matches for the week, with live scores you can hide. Bunker looks through your channels, shows which ones have the match and how sure it is, and opens the one you pick.
+Follow your teams and leagues to see their matches for the week, with live scores you can hide. Bunker looks through your channels, shows which ones have the match and how sure it is, and opens the one you pick. Turn on Multiview there to pick matches instead of channels, and watch up to four at once.
 
 <table>
 <tr>

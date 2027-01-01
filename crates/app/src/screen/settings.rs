@@ -814,7 +814,7 @@ impl Screen {
                             .into(),
                         ),
                         ..line(
-                            tr("Plusieurs chaînes à la fois", "Live TV channels at once"),
+                            tr("Plusieurs chaînes à la fois", "Channels at once in Multiview"),
                             self.choice("multiview", multi, many, |s, k| s.multiview = MULTIVIEW[k.min(3)], cx),
                         )
                     },

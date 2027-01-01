@@ -1107,6 +1107,47 @@ fn several_channels_share_the_page_once_they_are_allowed(cx: &mut TestAppContext
 }
 
 #[gpui::test]
+fn matches_are_picked_for_the_multiview(cx: &mut TestAppContext) {
+    let mut w = Walk::start(cx);
+    let list = w.playlist("list.m3u");
+    w.click("go-live");
+    w.click("first-playlist");
+    w.types(&list);
+    w.keys("enter");
+    w.lists_become(&[tr("Ma liste", "My playlist")]);
+    let channels = |w: &mut Walk| {
+        let kept = w.get(|s| s.settings.multi.channels.clone());
+        kept.into_iter().map(|c| c.map(|c| c.name).unwrap_or_default()).collect::<Vec<_>>()
+    };
+    w.screen.update(w.cx, |s, cx| {
+        let games: [(&str, &str, &[usize]); 3] = [("A", "B", &[0]), ("C", "D", &[1, 0]), ("E", "F", &[])];
+        s.live.as_ref().unwrap().update(cx, |live, cx| live.open_sport_with(&games, cx));
+    });
+    w.pass();
+    w.click("view-sport-multi");
+    w.click("allow-2");
+    w.click("pick-1");
+    assert_eq!(channels(&mut w), ["Two", "", "", ""]);
+    // No channel has this one.
+    w.click("pick-2");
+    assert_eq!(channels(&mut w), ["Two", "", "", ""]);
+    w.click("pick-0");
+    assert_eq!(channels(&mut w), ["Two", "One", "", ""]);
+    // More windows than were allowed, without the settings.
+    w.click("grid");
+    assert_eq!(w.get(|s| (s.settings.multiview, s.settings.multi.layout.clone())), (4, "grid".into()));
+    w.click("multi-clear");
+    w.click("pick-more-1");
+    w.click("pick-1-1");
+    assert_eq!(channels(&mut w), ["One", "", "", ""]);
+    // Back to the matches, and from one of them to the multiview.
+    w.keys("escape");
+    w.click("game-1");
+    w.click("beside-0-0");
+    assert_eq!(channels(&mut w), ["One", "Two", "", ""]);
+}
+
+#[gpui::test]
 fn a_channel_goes_on_in_a_small_window_until_there_are_several(cx: &mut TestAppContext) {
     let mut w = Walk::start(cx);
     let list = w.playlist("list.m3u");
