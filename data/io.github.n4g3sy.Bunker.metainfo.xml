@@ -20,6 +20,11 @@
   <url type="bugtracker">https://github.com/n4g3sy/bunker/issues</url>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="1.0.2" date="2027-01-01">
+      <description>
+        <p>Playlists refresh by themselves, and live TV and Silo playback have nine fixes.</p>
+      </description>
+    </release>
     <release version="1.0.1" date="2027-01-01">
       <description>
         <p>Updates are signed, and Bunker checks the signature before it installs one.</p>
