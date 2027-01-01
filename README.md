@@ -118,7 +118,9 @@ Bunker tells you 30, 10 and 5 minutes before a team you follow plays, and again 
 
 ## Install
 
-The first release is being prepared, with packages for Arch, Debian, Ubuntu and Fedora, and a Flatpak for everything else. Until it's out, you can build Bunker from source. You need:
+The first release is being prepared, with packages for Arch, Debian, Ubuntu and Fedora, and a Flatpak for everything else. From then on, Bunker tells you when there's a new version and installs it from **Settings > About**.
+
+Until it's out, you can build Bunker from source. You need:
 
 - a Wayland desktop
 - a graphics card with a Vulkan driver, such as `vulkan-radeon` for AMD
@@ -194,7 +196,7 @@ Your Silo sign-in is never in the file, so you sign in again once. Playlist link
 ## Questions
 
 **Is it finished?**<br>
-Everything on this page works, but Bunker is new and still being tested, so expect bugs.
+Every feature on this page is built, but Bunker is new and still being tested, so expect bugs.
 
 **Does Bunker include any channels or films?**<br>
 No, and it never will. It plays what you already have.
