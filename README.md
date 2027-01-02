@@ -122,14 +122,22 @@ Bunker tells you 30, 10 and 5 minutes before a team you follow plays, and again 
 
 Bunker needs a Wayland desktop and a graphics card with a Vulkan driver. Download the file for your distro, then run its command in the folder you saved it to.
 
-Version 1.0.2 is a pre-release. It's tested on Arch with an AMD graphics card, but not yet on NVIDIA, Intel or a real PC with the other distros.
+Version 1.0.3 is a pre-release. It's tested on Arch with an AMD graphics card, but not yet on NVIDIA, Intel or a real PC with the other distros.
 
 | Distro | Download | Command |
 |:--|:--|:--|
-| Arch, CachyOS, EndeavourOS | [bunker-x86_64.pkg.tar.zst](https://github.com/n4g3sy/bunker/releases/download/v1.0.2/bunker-x86_64.pkg.tar.zst) | `sudo pacman -U bunker-x86_64.pkg.tar.zst` |
-| Debian 13, Ubuntu 26.04 or later | [bunker-amd64.deb](https://github.com/n4g3sy/bunker/releases/download/v1.0.2/bunker-amd64.deb) | `sudo apt install ./bunker-amd64.deb` |
-| Fedora | [bunker-x86_64.rpm](https://github.com/n4g3sy/bunker/releases/download/v1.0.2/bunker-x86_64.rpm) | `sudo dnf install ./bunker-x86_64.rpm` |
-| Any other, including Ubuntu 24.04 | [bunker.flatpak](https://github.com/n4g3sy/bunker/releases/download/v1.0.2/bunker.flatpak) | `flatpak install --user bunker.flatpak` |
+| Arch, CachyOS, EndeavourOS | [bunker-x86_64.pkg.tar.zst](https://github.com/n4g3sy/bunker/releases/download/v1.0.3/bunker-x86_64.pkg.tar.zst) | `sudo pacman -U bunker-x86_64.pkg.tar.zst` |
+| Debian 13, Ubuntu 26.04 or later | [bunker-amd64.deb](https://github.com/n4g3sy/bunker/releases/download/v1.0.3/bunker-amd64.deb) | `sudo apt install ./bunker-amd64.deb` |
+| Fedora | [bunker-x86_64.rpm](https://github.com/n4g3sy/bunker/releases/download/v1.0.3/bunker-x86_64.rpm) | `sudo dnf install ./bunker-x86_64.rpm` |
+| Any other, including Ubuntu 24.04 | [bunker.flatpak](https://github.com/n4g3sy/bunker/releases/download/v1.0.3/bunker.flatpak) | `flatpak install --user bunker.flatpak` |
+
+**On 64-bit ARM (ARM64)**, use these instead. They haven't been tried on a real ARM device yet, so [tell us how Bunker runs](https://github.com/n4g3sy/bunker/issues) on yours.
+
+| Distro | Download | Command |
+|:--|:--|:--|
+| Debian 13, Ubuntu 26.04 or later | [bunker-arm64.deb](https://github.com/n4g3sy/bunker/releases/download/v1.0.3/bunker-arm64.deb) | `sudo apt install ./bunker-arm64.deb` |
+| Fedora | [bunker-aarch64.rpm](https://github.com/n4g3sy/bunker/releases/download/v1.0.3/bunker-aarch64.rpm) | `sudo dnf install ./bunker-aarch64.rpm` |
+| Any other, including Ubuntu 24.04 | [bunker-aarch64.flatpak](https://github.com/n4g3sy/bunker/releases/download/v1.0.3/bunker-aarch64.flatpak) | `flatpak install --user bunker-aarch64.flatpak` |
 
 The first time it opens, Bunker helps you connect your Silo server, add a playlist and pick a theme. You can skip any step.
 
