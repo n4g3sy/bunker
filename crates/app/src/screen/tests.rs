@@ -1107,6 +1107,26 @@ fn another_server_waits_for_a_sign_in(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_views_fit_in_the_smallest_window(cx: &mut TestAppContext) {
+    let mut w = Walk::start(cx);
+    let list = w.playlist("list.m3u");
+    w.click("go-live");
+    w.click("first-playlist");
+    w.types(&list);
+    w.keys("enter");
+    w.lists_become(&[tr("Ma liste", "My playlist")]);
+    for wide in [828., 1000., 1100., 1200., 1300., 1440.] {
+        w.cx.simulate_resize(size(px(wide), px(621.)));
+        w.pass();
+        let all = w.cx.update(|window, _| window.viewport_size().width);
+        let of = |w: &mut Walk, name: &'static str| w.cx.debug_bounds(name).unwrap();
+        let (last, lists) = (of(&mut w, "view-multi"), of(&mut w, "playlists"));
+        assert!(last.right() <= all, "{wide}: {last:?}");
+        assert!(lists.size.width >= px(60.) && lists.right() < of(&mut w, "refresh").left(), "{wide}: {lists:?}");
+    }
+}
+
+#[gpui::test]
 fn several_channels_share_the_page_once_they_are_allowed(cx: &mut TestAppContext) {
     let mut w = Walk::start(cx);
     let list = w.playlist("list.m3u");
