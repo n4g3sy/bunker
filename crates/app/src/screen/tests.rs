@@ -326,6 +326,40 @@ fn a_series_is_marked_by_hand(cx: &mut TestAppContext) {
     assert!(w.get(gone));
 }
 
+/// GNOME draws no frame: Bunker does, and the page under it still answers where it is pressed.
+#[gpui::test]
+fn a_desktop_without_frames_gets_a_title_bar(cx: &mut TestAppContext) {
+    let mut w = Walk::start(cx);
+    w.click("go-movies");
+    let title = w.get(|s| s.state.list[0]);
+    let poster: &'static str = format!("wall-{title}").leak();
+    let zoom = w.get(|s| s.settings.zoom());
+    let (bare, height) = (w.cx.debug_bounds(poster).unwrap(), w.get(|s| s.motion.frame.h));
+    assert!(w.cx.debug_bounds("titlebar").is_none(), "this desktop draws it");
+
+    let window = w.cx.update(|window, _| window.window_handle());
+    w.cx.simulate_window_decorations_change(window, gpui::Decorations::Client { tiling: gpui::Tiling::default() });
+    w.pass();
+    let framed = w.cx.debug_bounds(poster).unwrap();
+    assert_eq!(framed.top() - bare.top(), px(ui::frame::BAR));
+    assert_eq!(height - w.get(|s| s.motion.frame.h), ui::frame::BAR);
+    let on = framed.origin + gpui::point(px(20.), px(20.));
+    let pressed = on.map(|side| side * zoom);
+    w.cx.simulate_mouse_move(pressed, None, Modifiers::none());
+    w.cx.simulate_mouse_down(pressed, MouseButton::Right, Modifiers::none());
+    w.cx.simulate_mouse_up(pressed, MouseButton::Right, Modifiers::none());
+    w.pass();
+    assert_eq!(w.get(|s| s.quick.as_ref().unwrap().at), on - gpui::point(px(0.), px(ui::frame::BAR)));
+    w.keys("escape");
+
+    for button in ["window-minimise", "window-maximise", "window-close"] {
+        assert!(w.cx.debug_bounds(button).is_some(), "`{button}`");
+    }
+    w.cx.simulate_window_decorations_change(window, gpui::Decorations::Server);
+    w.pass();
+    assert_eq!(w.cx.debug_bounds(poster).unwrap(), bare);
+}
+
 #[gpui::test]
 fn a_poster_has_a_menu(cx: &mut TestAppContext) {
     let mut w = Walk::start(cx);

@@ -580,7 +580,7 @@ impl Screen {
         if !self.setup.entered.done(900) && !cx.reduce_motion() {
             window.request_animation_frame();
         }
-        let frame = window.viewport_size();
+        let frame = ui::frame::view(window);
         let (w, h): (f32, f32) = (frame.width.into(), frame.height.into());
         let inside = match self.setup.stage {
             Stage::Done => self.setup_done(window, cx),

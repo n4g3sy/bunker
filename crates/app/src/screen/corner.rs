@@ -33,7 +33,7 @@ impl Screen {
     /// Its picture.
     pub(super) fn under_still(&self, window: &Window, cx: &gpui::App) -> Option<AnyElement> {
         let still = self.under()?.still.as_ref()?;
-        let view = window.viewport_size();
+        let view = ui::frame::view(window);
         let image = art::get(still, view.width.into(), view.height.into(), window, cx)?;
         Some(div().absolute().inset_0().child(art::instant(image, 0.)).into_any_element())
     }

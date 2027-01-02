@@ -319,7 +319,7 @@ impl Screen {
     }
 
     fn sketched_hero(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let view = window.viewport_size();
+        let view = ui::frame::view(window);
         let film = self.hero().map(|k| &self.library.titles[k]);
         let image = film.and_then(|f| f.backdrop.as_ref());
         let image = image.and_then(|a| art::get(a, view.width.into(), view.height.into(), window, cx));

@@ -121,7 +121,10 @@ impl Screen {
         let color = if self.fronted() || self.titled() { night::ring() } else { color };
         let act: Act = Rc::new(act);
         canvas(
-            move |bounds, _, _| seen.borrow_mut().push(Spot { id, bounds, line, act }),
+            move |bounds: Bounds<Pixels>, window, _| {
+                let bounds = Bounds::new(ui::frame::inside(bounds.origin, window), bounds.size);
+                seen.borrow_mut().push(Spot { id, bounds, line, act });
+            },
             move |bounds, (), window, _| {
                 if on && radius > 0. {
                     let ring = outline(bounds.dilate(px(AWAY)), color, gpui::BorderStyle::Solid);
@@ -220,6 +223,7 @@ impl Screen {
             (_, Some(spot)) => nearest(spot.bounds, places(), key).map(|k| &all[k]),
         };
         let (page, at) = (self.scroller().bounds(), self.scroller().offset());
+        let page = Bounds::new(ui::frame::inside(page.origin, window), page.size);
         let max = self.scroller().max_offset().y;
         let Some(spot) = to else {
             // Nothing above the first line but the top of the page.

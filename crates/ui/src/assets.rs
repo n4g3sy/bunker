@@ -17,8 +17,8 @@ icons!(
     "anime", "back", "book", "calendar", "camera", "cc", "check", "close", "corner", "cup", "down", "enlarge", "eye",
     "film", "fold", "folder", "fwd", "gear", "grid", "guide", "heart", "history", "home", "inbox", "info", "left",
     "live", "logo", "max", "min", "minus", "moon", "multi", "mute", "next", "pause", "people", "pin", "pip", "play",
-    "plus", "prev", "quiet", "refresh", "right", "search", "shuffle", "stack", "stalk", "star", "swap", "tmdb",
-    "tomato", "tune", "tv", "undo", "uneye", "unstar", "up", "vol",
+    "plus", "prev", "quiet", "refresh", "right", "search", "shuffle", "square", "squares", "stack", "stalk", "star",
+    "swap", "tmdb", "tomato", "tune", "tv", "undo", "uneye", "unstar", "up", "vol",
 );
 
 /// The icons, built into the program.

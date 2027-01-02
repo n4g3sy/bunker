@@ -464,9 +464,10 @@ impl Screen {
                 .child(div().flex_1().min_w_0().medium(15.).truncate().text_color(t.fg).child(hit.name.clone()))
                 .child(div().flex_none().body(13.5).text_color(t.muted).child(hit.note.clone()))
                 // Only when the pointer moves: lines that come under it do not take the choice from the keyboard.
-                .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, _, cx| {
-                    if event.position != this.pointer {
-                        this.pointer = event.position;
+                .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, window, cx| {
+                    let at = ui::frame::inside(event.position, window);
+                    if at != this.pointer {
+                        this.pointer = at;
                         this.mark_hit(k, cx);
                     }
                 }))

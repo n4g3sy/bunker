@@ -34,7 +34,7 @@ struct Still {
 impl Still {
     /// Asked at the size of the window: a picture that moves must not be decoded again.
     fn image(&self, window: &Window, cx: &App) -> Option<Arc<RenderImage>> {
-        let view = window.viewport_size();
+        let view = ui::frame::view(window);
         art::get(self.art.as_ref()?, view.width.into(), view.height.into(), window, cx)
     }
 }
@@ -109,6 +109,7 @@ impl Picture {
             // Where the spring is, not where the layout rounds it.
             let bounds = Bounds::new(point(px(b.x), px(b.y)), size(px(b.w), px(b.h)));
             let paint = move |_: Bounds<Pixels>, _: (), window: &mut Window, _: &mut App| {
+                let bounds = bounds + point(px(0.), ui::frame::top(window));
                 let natural = image.size(0);
                 let (w, h) = (natural.width.0 as f32, natural.height.0.max(1) as f32);
                 let ratio = (f32::from(bounds.size.width) / w).max(f32::from(bounds.size.height) / h) * grow;

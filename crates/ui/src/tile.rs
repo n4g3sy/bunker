@@ -55,13 +55,14 @@ impl Tile {
         }
     }
 
-    /// Covers its parent, whose edges cut it. The place is one of the window all the same.
-    pub fn draw(self, theme: &Theme) -> impl IntoElement + use<> {
+    /// Covers its parent, whose edges cut it. The place is one of the page all the same.
+    pub fn draw(mut self, theme: &Theme) -> impl IntoElement + use<> {
         let blank = theme.tile;
         let opacity = self.opacity;
         let paint = canvas(
             |_, _, _| (),
             move |_, (), window, cx| {
+                self.place[1] += f32::from(crate::frame::top(window));
                 window.with_exact_paint(|window| self.paint(blank, window, cx));
                 let [x, y, ..] = self.place;
                 for caption in self.captions {

@@ -506,7 +506,7 @@ impl Live {
         if self.small {
             return None;
         }
-        let view = window.viewport_size();
+        let view = ui::frame::view(window);
         let (vw, vh) = (f32::from(view.width), f32::from(view.height));
         let watch = self.watch.as_mut()?;
         let (w, h) = if vw / vh > watch.aspect { (vh * watch.aspect, vh) } else { (vw, vw / watch.aspect) };

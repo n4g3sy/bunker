@@ -606,7 +606,7 @@ impl Live {
         if self.sport.teams.is_some() {
             return self.teams_page(window, cx);
         }
-        let wide = f32::from(window.viewport_size().width) - MENU;
+        let wide = f32::from(ui::frame::view(window).width) - MENU;
         let aside = (wide * 0.3).clamp(320., 416.);
         let rows = list(
             self.sport.scroll.clone(),

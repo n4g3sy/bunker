@@ -182,7 +182,7 @@ impl Screen {
         let place = seen.clone();
         let leave = seen.clone();
         let act = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
-            this.motion.lift_off(title, leave.get());
+            this.motion.lift_off(title, on_page(leave.get(), window));
             this.open_title(title, window, cx);
         };
         let spot = self.spot((group, title), RADIUS, Some((k, w + GAP)), cx, act);
@@ -205,14 +205,14 @@ impl Screen {
                 if this.dragged() {
                     return;
                 }
-                this.motion.lift_off(title, place.get());
+                this.motion.lift_off(title, on_page(place.get(), window));
                 this.open_title(title, window, cx);
             }))
             .on_mouse_down(
                 gpui::MouseButton::Right,
                 cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
                     cx.stop_propagation();
-                    this.open_quick(title, event.position, window, cx);
+                    this.open_quick(title, ui::frame::inside(event.position, window), window, cx);
                 }),
             )
             .child(tile.draw_within(grown, seen, &t))
@@ -224,6 +224,11 @@ impl Screen {
             })
             .into_any_element()
     }
+}
+
+/// A place of the window, as one of the page.
+fn on_page([x, y, w, h]: [f32; 4], window: &Window) -> [f32; 4] {
+    [x, y - f32::from(ui::frame::top(window)), w, h]
 }
 
 /// Height of a poster of this width.

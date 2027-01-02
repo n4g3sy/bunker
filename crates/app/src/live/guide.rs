@@ -264,7 +264,7 @@ impl Live {
     // ---- drawing -------------------------------------------------------------------------
 
     pub(super) fn guide_page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        self.guide.width = (f32::from(window.viewport_size().width) - MENU - GROUPS - SIDE).max(HOUR as f32 / SCALE);
+        self.guide.width = (f32::from(ui::frame::view(window).width) - MENU - GROUPS - SIDE).max(HOUR as f32 / SCALE);
         let now = Timestamp::now();
         let (from, span) = (self.guide.from(now), self.guide.span());
         let rows = uniform_list(

@@ -359,7 +359,7 @@ impl Screen {
                 MouseButton::Right,
                 cx.listener(move |this, event: &MouseDownEvent, window, cx| {
                     cx.stop_propagation();
-                    this.open_quick(title, event.position, window, cx);
+                    this.open_quick(title, ui::frame::inside(event.position, window), window, cx);
                 }),
             )
             .on_click(cx.listener(move |this, _, window, cx| open(this, window, cx)))
@@ -430,7 +430,7 @@ impl Screen {
                 MouseButton::Right,
                 cx.listener(move |this, event: &MouseDownEvent, window, cx| {
                     cx.stop_propagation();
-                    this.open_quick(title, event.position, window, cx);
+                    this.open_quick(title, ui::frame::inside(event.position, window), window, cx);
                 }),
             )
             .on_click(cx.listener(move |this, _, window, cx| open(this, window, cx)))

@@ -21,7 +21,7 @@ pub(super) struct Quick {
     id: String,
     /// One of its episodes.
     episode: Option<String>,
-    at: Point<Pixels>,
+    pub(super) at: Point<Pixels>,
     hot: Option<usize>,
 }
 
