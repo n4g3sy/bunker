@@ -1,21 +1,17 @@
-**Fixes for live TV and Silo playback.** Playlists now keep themselves up to date, and changing one no longer upsets the others.
+**ARM64 packages, and a title bar on GNOME.** Bunker now installs on 64-bit ARM, and its window can be moved and resized on Ubuntu.
 
-### Live TV
-- **Added:** playlists and guides refresh by themselves every 12 hours while Bunker is open. (#49)
-- **Fixed:** changing a playlist could lose a working login or bring old channels back. (#48)
-- **Fixed:** changing or removing a guide could affect another playlist that uses it. (#50)
-- **Fixed:** Picture in Picture and multiview could get stuck after a playlist was switched or changed. (#47, #51)
-- **Fixed:** multiview only remembered channels from the first playlist. (#52)
-- **Fixed:** programme times were wrong for channels with a time shift in the playlist. (#53)
+### Changes
+- **Added:** ARM64 packages for Debian and Ubuntu, Fedora, and Flatpak. They haven't been tested on a real ARM device yet, so please report how they run.
+- **Fixed:** on GNOME, which Ubuntu uses, the window couldn't be moved, resized or closed with the mouse. Bunker now has its own title bar there.
+- **Fixed:** the Live TV buttons were cut off in a narrow window.
 
-### Films and series
-- **Fixed:** a film left paused could move your resume point back on every device. (#45)
-- **Fixed:** films that the server takes a while to convert were cut off before they started. (#46)
-- **Fixed:** the next episode could start with a different subtitle track from the one you chose. (#54)
+### Which file
+- **ARM64:** `bunker-arm64.deb`, `bunker-aarch64.rpm` or `bunker-aarch64.flatpak`
+- **Everything else:** `bunker-amd64.deb`, `bunker-x86_64.rpm`, `bunker-x86_64.pkg.tar.zst` or `bunker.flatpak`
 
 ### Updating
 In Bunker, open **Settings > About** and press **Update**. If you still have 1.0.0, install this version by hand once.
 
-Thanks to blurbery, who reported all of these.
+Thanks to AbandonedTrolley, who reported the window and asked for ARM64.
 
 [How to install](https://github.com/n4g3sy/bunker#readme) · [Report a problem](https://github.com/n4g3sy/bunker/issues)
