@@ -37,6 +37,7 @@ use ui::anim::{use_opening, use_spring};
 use ui::input::Changed;
 use ui::spring::Tune;
 use ui::theme::{Type, mix};
+use ui::tooltip::Tip;
 use ui::{TextField, icon, night};
 
 use crate::desktop::{Now, Remote};
@@ -66,6 +67,8 @@ const MENU: f32 = menu::NARROW;
 const GROUPS: f32 = 228.;
 const EDGE: f32 = 24.;
 const GAP: f32 = 12.;
+/// Under this width, the bar over the channels has no room for the names of the views.
+const NAMED: f32 = 820.;
 /// Narrower than this, one channel less in a line.
 const CARD: f32 = 240.;
 const CARD_H: f32 = 158.;
@@ -1095,6 +1098,7 @@ impl Live {
     fn bar(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let name = self.playlists.iter().find(|p| Some(p.id) == self.playlist).map(|p| p.name.clone());
         let quiet = (night::card(), night::raised(), night::muted());
+        let slim = slim(window);
         div()
             .flex_none()
             .px(px(EDGE))
@@ -1106,6 +1110,7 @@ impl Live {
                 press("playlists", "Playlists")
                     .h(px(44.))
                     .max_w(px(320.))
+                    .when(slim, |d| d.flex_shrink(1.).min_w_0())
                     .px(px(16.))
                     .flex()
                     .items_center()
@@ -1118,7 +1123,9 @@ impl Live {
                     .text_color(night::ink())
                     .child(icon("stack", 18., night::muted()))
                     .child(div().min_w_0().truncate().child(name.unwrap_or_default()))
-                    .child(div().text_color(night::faint()).child(thousands(self.list.channels.len())))
+                    .children(
+                        (!slim).then(|| div().text_color(night::faint()).child(thousands(self.list.channels.len()))),
+                    )
                     .child(icon("fold", 16., night::faint()))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.menu = !this.menu;
@@ -1146,7 +1153,12 @@ impl Live {
         let sport = self.sport_on;
         let views = if sport { &SPORT[..] } else { &VIEWS[..] };
         let font = Font { weight: FontWeight::SEMIBOLD, ..gpui::font(ui::theme::SANS) };
+        // On the Sport page, what is next to them makes room.
+        let slim = !sport && slim(window);
         let width = |(_, label, _): &(&'static str, &'static str, &'static str)| {
+            if slim {
+                return 2. * 15. + 17.;
+            }
             (ui::controls::text_width(&(*label).into(), font.clone(), 14., window) + 2. * 15. + 17. + 8.).ceil()
         };
         let widths: Vec<_> = views.iter().map(width).collect();
@@ -1161,7 +1173,7 @@ impl Live {
             let on = here == k;
             let under = use_spring((id, 1usize), f32::from(on), Tune::PANEL, window, cx).clamp(0., 1.);
             let ink = mix(night::muted(), night::bg(), under);
-            press(id, label)
+            let view = press(id, label)
                 .relative()
                 .w(px(widths[k]))
                 .h(px(36.))
@@ -1175,7 +1187,7 @@ impl Live {
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(ink)
                 .child(icon(glyph, 17., ink))
-                .child(label)
+                .when(!slim, |d| d.child(label))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     window.focus(&this.focus, cx);
                     match k {
@@ -1183,7 +1195,11 @@ impl Live {
                         _ if this.sport_on => this.leave_multi(cx),
                         _ => this.show_guide(k == 1, cx),
                     }
-                }))
+                }));
+            match slim {
+                true => Tip::new(label).below().on(&id.into(), view, window, cx),
+                false => view,
+            }
         });
         let views: Vec<_> = views.collect();
         div()
@@ -1480,6 +1496,11 @@ impl Focusable for Live {
     fn focus_handle(&self, _: &gpui::App) -> FocusHandle {
         self.focus.clone()
     }
+}
+
+/// Whether the bar over the channels is short of room.
+fn slim(window: &Window) -> bool {
+    f32::from(ui::frame::view(window).width) - MENU - GROUPS - 2. * EDGE < NAMED
 }
 
 impl Render for Live {
