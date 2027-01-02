@@ -16,7 +16,8 @@ pub const HERE: &str = env!("CARGO_PKG_VERSION");
 /// The last releases, without the drafts.
 pub const RELEASES: &str = "https://api.github.com/repos/n4g3sy/bunker/releases?per_page=20";
 const FILES: &str = "https://github.com/n4g3sy/bunker/releases/download";
-const FLATPAK: &str = "bunker.flatpak";
+/// The first one was made for x86_64 alone, and kept its name.
+const FLATPAK: &str = if cfg!(target_arch = "aarch64") { "bunker-aarch64.flatpak" } else { "bunker.flatpak" };
 /// Where the packages put the app, and what updates it: see `packaging/update`.
 pub const PROGRAM: &str = "/usr/bin/bunker";
 const HELPER: &str = "/usr/lib/bunker/update";
@@ -319,8 +320,7 @@ mod tests {
             std::fs::read(dir.join("text.sig")).unwrap()
         };
         let abc = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
-        let sums =
-            |version: &str, sum: &str| format!("# Bunker {version}\n00  bunker-amd64.deb\n{sum}  bunker.flatpak\n");
+        let sums = |version: &str, sum: &str| format!("# Bunker {version}\n00  bunker-amd64.deb\n{sum}  {FLATPAK}\n");
         let good = sums("2.0.0", abc);
         let signature = sign("ours", "bunker-release", &good);
         assert_eq!(brought(&dir, &good, Some(&signature)), Some(b"abc".to_vec()));

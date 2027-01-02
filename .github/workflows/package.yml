@@ -47,7 +47,13 @@ jobs:
           path: packaging/arch/bunker-*.pkg.tar.zst
           retention-days: 14
   debian:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: amd64, runner: ubuntu-latest }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
     container: debian:13
     timeout-minutes: 60
     steps:
@@ -80,24 +86,36 @@ jobs:
           ! ldd /usr/bin/bunker | grep 'not found'
       - uses: actions/upload-artifact@v7
         with:
-          name: bunker-debian
+          name: bunker-debian-${{ matrix.arch }}
           path: bunker_*.deb
           retention-days: 14
   ubuntu:
     needs: debian
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: amd64, runner: ubuntu-latest }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
     container: ubuntu:26.04
     steps:
       - uses: actions/download-artifact@v7
         with:
-          name: bunker-debian
+          name: bunker-debian-${{ matrix.arch }}
       - name: The package of Debian installs, and finds its libraries
         run: |
           apt-get update -qq
           DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends ./bunker_*.deb
           ! ldd /usr/bin/bunker | grep 'not found'
   fedora:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x86_64, runner: ubuntu-latest }
+          - { arch: aarch64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
     container: fedora:latest
     timeout-minutes: 60
     steps:
@@ -120,15 +138,21 @@ jobs:
             -D "checkout $PWD" -D "version_ $(packaging/version)"
       - name: It installs, and finds its libraries
         run: |
-          dnf install -y -q --setopt=install_weak_deps=False rpm/x86_64/bunker-*.rpm
+          dnf install -y -q --setopt=install_weak_deps=False rpm/${{ matrix.arch }}/bunker-*.rpm
           ! ldd /usr/bin/bunker | grep 'not found'
       - uses: actions/upload-artifact@v7
         with:
-          name: bunker-fedora
-          path: rpm/x86_64/bunker-*.rpm
+          name: bunker-fedora-${{ matrix.arch }}
+          path: rpm/${{ matrix.arch }}/bunker-*.rpm
           retention-days: 14
   flatpak:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x86_64, runner: ubuntu-latest }
+          - { arch: aarch64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
     container:
       image: ghcr.io/flathub-infra/flatpak-github-actions:freedesktop-26.08
       options: --privileged
@@ -149,7 +173,8 @@ jobs:
           manifest-path: packaging/flatpak.yml
           bundle: bunker.flatpak
           branch: stable
-          artifact-name: bunker-flatpak
+          arch: ${{ matrix.arch }}
+          artifact-name: bunker-flatpak-${{ matrix.arch }}
       # The app refuses every update when this does not run, also the one that would repair it.
       - name: The Flatpak can check a signature
         run: |
@@ -188,9 +213,10 @@ jobs:
           # The names stay the same from one release to the next: the README links to them.
           mkdir out
           mv built/bunker-arch/*.pkg.tar.zst out/bunker-x86_64.pkg.tar.zst
-          mv built/bunker-debian/*.deb out/bunker-amd64.deb
-          mv built/bunker-fedora/*.rpm out/bunker-x86_64.rpm
-          mv built/bunker-flatpak/*.flatpak out/bunker.flatpak
+          for arch in amd64 arm64; do mv "built/bunker-debian-$arch/"*.deb "out/bunker-$arch.deb"; done
+          for arch in x86_64 aarch64; do mv "built/bunker-fedora-$arch/"*.rpm "out/bunker-$arch.rpm"; done
+          mv built/bunker-flatpak-x86_64/*.flatpak out/bunker.flatpak
+          mv built/bunker-flatpak-aarch64/*.flatpak out/bunker-aarch64.flatpak
           # The version is in what gets signed: an older release cannot pass for this one.
           (cd out && { echo "# Bunker $version"; sha256sum -- *.zst *.deb *.rpm *.flatpak; } > SHA256SUMS)
       # Somebody who changes the draft cannot change this: it is checked before the release is signed.
