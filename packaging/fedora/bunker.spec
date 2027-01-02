@@ -9,7 +9,7 @@ Release:        1%{?dist}
 Summary:        Player for your Silo server and your IPTV playlists
 License:        MIT
 URL:            https://github.com/n4g3sy/bunker
-ExclusiveArch:  x86_64
+ExclusiveArch:  x86_64 aarch64
 # The libraries it is linked to are found by rpmbuild. These are opened while it runs.
 Requires:       hicolor-icon-theme
 Requires:       mpv-libs%{?_isa} >= 0.38

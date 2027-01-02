@@ -4,7 +4,7 @@
 set -euo pipefail
 umask 022
 bin=$(realpath "$1") out=$(realpath "$2") here=$(realpath "$(dirname "$0")")
-version=$("$here/../version")
+version=$("$here/../version") arch=$(dpkg --print-architecture)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 root=$work/root
@@ -17,13 +17,13 @@ mv "$root/usr/share/doc/bunker/LICENSE" "$root/usr/share/doc/bunker/copyright"
 rm -r "$root/usr/share/licenses"
 # The libraries it is linked to, with the versions it needs.
 mkdir "$work/debian"
-printf 'Source: bunker\n\nPackage: bunker\nArchitecture: amd64\n' > "$work/debian/control"
+printf 'Source: bunker\n\nPackage: bunker\nArchitecture: %s\n' "$arch" > "$work/debian/control"
 libraries=$(cd "$work" && dpkg-shlibdeps -O "$root/usr/bin/bunker" | sed -n 's/^shlibs:Depends=//p')
 mkdir "$root/DEBIAN"
 cat > "$root/DEBIAN/control" <<CONTROL
 Package: bunker
 Version: $version
-Architecture: amd64
+Architecture: $arch
 Maintainer: n4g3sy <349240751+n4g3sy@users.noreply.github.com>
 Installed-Size: $(du -sk "$root/usr" | cut -f1)
 Depends: $libraries, libmpv2 (>= 0.38), libvulkan1, libwayland-client0, openssh-client, mesa-vulkan-drivers | vulkan-icd, hicolor-icon-theme
@@ -37,4 +37,4 @@ Description: Player for your Silo server and your IPTV playlists
  playlists and Xtream logins, with a TV guide. It is a native Wayland
  application with hardware decoding through mpv. It comes with no content.
 CONTROL
-dpkg-deb --build --root-owner-group "$root" "$out/bunker_${version}_amd64.deb"
+dpkg-deb --build --root-owner-group "$root" "$out/bunker_${version}_$arch.deb"

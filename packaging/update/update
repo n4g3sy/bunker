@@ -23,11 +23,11 @@ if owns pacman -Qqo /usr/bin/bunker; then
   here=$(pacman -Q bunker | sed 's/.* //; s/-.*//')
   install_it() { pacman -U --noconfirm "$1"; }
 elif owns rpm -qf --qf '%{NAME}' /usr/bin/bunker; then
-  file=bunker-x86_64.rpm
+  file=bunker-$(rpm -q --qf '%{ARCH}' bunker).rpm
   here=$(rpm -q --qf '%{VERSION}' bunker)
   install_it() { dnf install -y "$1"; }
 elif command -v dpkg-query > /dev/null && dpkg-query -S /usr/bin/bunker 2> /dev/null | grep -q '^bunker:'; then
-  file=bunker-amd64.deb
+  file=bunker-$(dpkg-query -W -f '${Architecture}' bunker).deb
   here=$(dpkg-query -W -f '${Version}' bunker)
   install_it() { DEBIAN_FRONTEND=noninteractive apt-get install -y "$1"; }
 else

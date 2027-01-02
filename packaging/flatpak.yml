@@ -99,8 +99,13 @@ modules:
       - install -Dm755 deno -t /app/bin/
     sources:
       - type: archive
+        only-arches: [x86_64]
         url: https://registry.npmjs.org/@deno/linux-x64-glibc/-/linux-x64-glibc-2.9.10.tgz
         sha256: 1b794e106a4a1c6d2d3587112c72f8d8931fbd9db38935c077d53115ee561faf
+      - type: archive
+        only-arches: [aarch64]
+        url: https://registry.npmjs.org/@deno/linux-arm64-glibc/-/linux-arm64-glibc-2.9.10.tgz
+        sha256: cf0ba73c46c7a1622aa7178a77d3a90512b47491d4e264111d6d252510a0313f
 
   - name: yt-dlp
     buildsystem: simple
@@ -133,6 +138,7 @@ modules:
         # Takes the place of the flags of .cargo/config.toml, which ask for mold.
         RUSTFLAGS: -Cforce-frame-pointers=no -Lnative=/app/lib
         CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER: cc
+        CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: cc
     build-commands:
       - cargo build --release --locked -p bunker
       - packaging/install.sh target/release/bunker /app
